@@ -550,6 +550,7 @@ export async function updateMemoryProfile(patch: {
   userName?: string;
   enabled?: boolean;
   dreamEnabled?: boolean;
+  dreamHour?: number;
   identity?: string;
   relationship?: string;
   coreValues?: string;

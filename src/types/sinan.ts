@@ -276,6 +276,7 @@ export interface LivingMemoryConfig {
   userName: string;
   enabled: boolean;
   dreamEnabled: boolean;
+  dreamHour?: number;
   lastDreamDate?: string;
 }
 

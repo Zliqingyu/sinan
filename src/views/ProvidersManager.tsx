@@ -22,6 +22,7 @@ import {
 import type { Lang } from '../i18n/translations';
 import type { ApiModelConfig, ApiProtocol, ApiProviderConfig } from '../types/sinan';
 import { testApiProvider } from '../utils/llmClient';
+import { apiFetch } from '../utils/apiClient';
 
 interface ProvidersManagerProps {
   lang: Lang;
@@ -80,6 +81,8 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [newModelInput, setNewModelInput] = useState('');
   const [newModelReasoning, setNewModelReasoning] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchModelError, setFetchModelError] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<ProviderCategory | 'all'>('all');
 
@@ -505,9 +508,54 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
             </div>
 
             <div className="pt-1 border-t" style={{ borderColor: 'var(--divider)' }}>
-              <div className="text-[12px] font-semibold mb-2" style={{ color: 'var(--fg-2)' }}>
-                {en ? `Models (${editingProvider.models.length})` : `模型（${editingProvider.models.length}）`}
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-[12px] font-semibold" style={{ color: 'var(--fg-2)' }}>
+                  {en ? `Models (${editingProvider.models.length})` : `模型（${editingProvider.models.length}）`}
+                </div>
+                <button
+                  type="button"
+                  disabled={fetchingModels}
+                  onClick={async () => {
+                    setFetchingModels(true);
+                    setFetchModelError('');
+                    try {
+                      const res = await apiFetch<{ models: string[] }>('/api/providers/models', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          protocol: editingProvider.protocol,
+                          baseUrl: editingProvider.baseUrl,
+                          apiKey: editingProvider.apiKey,
+                          providerId: editingProvider.id,
+                        }),
+                      });
+                      const known = new Set(editingProvider.models.map((m) => m.id));
+                      const added = res.models.filter((id) => !known.has(id)).map((id) => ({ id }));
+                      if (added.length) {
+                        onUpdateProvider(editingProvider.id, {
+                          models: [...editingProvider.models, ...added],
+                        });
+                        onToast(en ? `Fetched ${added.length} models` : `拉取到 ${added.length} 个模型`);
+                      } else {
+                        onToast(en ? 'No new models' : '没有新模型');
+                      }
+                    } catch (err) {
+                      setFetchModelError(err instanceof Error ? err.message : 'fetch failed');
+                    } finally {
+                      setFetchingModels(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                  {en ? 'Fetch models' : '拉取模型'}
+                </button>
               </div>
+              {fetchModelError && (
+                <div className="text-[11.5px] mb-2" style={{ color: 'var(--err, #e5534b)' }}>
+                  {fetchModelError}
+                </div>
+              )}
               <div className="space-y-1.5 mb-2.5">
                 {editingProvider.models.map((m, idx) => (
                   <div

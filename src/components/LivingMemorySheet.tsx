@@ -56,6 +56,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   const [userName, setUserName] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [dreamEnabled, setDreamEnabled] = useState(true);
+  const [dreamHour, setDreamHour] = useState(3);
   const [identity, setIdentity] = useState('');
   const [relationship, setRelationship] = useState('');
   const [voice, setVoice] = useState('');
@@ -85,6 +86,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
     setUserName(overview.config.userName);
     setEnabled(overview.config.enabled);
     setDreamEnabled(overview.config.dreamEnabled);
+    setDreamHour(overview.config.dreamHour ?? 3);
     setIdentity(overview.identity);
     setRelationship(overview.relationship);
     setVoice(overview.voice);
@@ -99,6 +101,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
         userName: userName.trim() || undefined,
         enabled,
         dreamEnabled,
+        dreamHour,
         identity,
         relationship,
         voice,
@@ -281,6 +284,21 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                     {en
                       ? 'Runs once a night on your own API key to distill the day — uses tokens.'
                       : '每晚用你自己的 API key 整理当天记忆，一次调用，会消耗 tokens。'}
+                  </span>
+                  <span className="text-[11px] leading-4 flex items-center gap-1.5" style={{ color: 'var(--fg-2)' }}>
+                    {en ? 'Start after' : '几点开始'}
+                    <select
+                      value={dreamHour}
+                      onChange={(e) => setDreamHour(Number(e.target.value))}
+                      className="px-1.5 py-0.5 rounded-md border text-[11px]"
+                      style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}:00
+                        </option>
+                      ))}
+                    </select>
                   </span>
                 </span>
                 <input

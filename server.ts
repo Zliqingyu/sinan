@@ -70,6 +70,7 @@ import {
   sftpWriteFile,
 } from './server/sshManager.ts';
 import type {
+  ApiProtocol,
   ApiProviderConfig,
   AppPrefs,
   AuditEntry,
@@ -464,6 +465,34 @@ app.delete('/api/providers/:id', requireAuth, (req, res) => {
   res.json({ ok: true, providers: listProvidersMasked() });
 });
 
+app.post('/api/providers/models', requireAuth, async (req, res) => {
+  const body = (req.body || {}) as {
+    protocol?: ApiProtocol;
+    baseUrl?: string;
+    apiKey?: string;
+    providerId?: string;
+  };
+  if (!body.protocol || !body.baseUrl) {
+    res.status(400).json({ error: 'Missing protocol or baseUrl' });
+    return;
+  }
+  let key = (body.apiKey || '').trim();
+  if (!key && body.providerId) {
+    key = getProviderInternal(body.providerId)?.apiKey?.trim() || '';
+  }
+  try {
+    const { listProviderModels } = await import('./server/providerModels.ts');
+    const models = await listProviderModels({
+      protocol: body.protocol,
+      baseUrl: body.baseUrl,
+      apiKey: key,
+    });
+    res.json({ models });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to list models' });
+  }
+});
+
 app.post('/api/providers/test', requireAuth, async (req, res) => {
   const { provider, lang = 'zh' } = req.body as {
     provider: ApiProviderConfig;
@@ -852,7 +881,7 @@ async function runScheduledDream(): Promise<void> {
   try {
     const cfg = getLivingConfig();
     if (!cfg.enabled || !cfg.dreamEnabled) return;
-    if (new Date().getHours() < 3) return; // 凌晨 3 点后才做
+    if (new Date().getHours() < (cfg.dreamHour ?? 3)) return; // 到设定的小时后才做
     if (cfg.lastDreamDate === todayLocal()) return; // 今天已经做过
     const candidates = listProvidersMasked().filter((p) => p.hasKey);
     if (!candidates.length) return; // 没有可用 key 就不花钱

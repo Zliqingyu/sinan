@@ -79,6 +79,7 @@ export function getLivingConfig(): LivingMemoryConfig {
       userName: raw.userName || '主人',
       enabled: raw.enabled ?? true,
       dreamEnabled: raw.dreamEnabled ?? true,
+      dreamHour: raw.dreamHour ?? 3,
       lastDreamDate: raw.lastDreamDate,
     };
   } catch {
@@ -87,6 +88,7 @@ export function getLivingConfig(): LivingMemoryConfig {
       userName: '主人',
       enabled: true,
       dreamEnabled: true,
+      dreamHour: 3,
     };
   }
 }
@@ -99,6 +101,7 @@ export function saveLivingConfig(patch: Partial<LivingMemoryConfig>): LivingMemo
     agentName: (patch.agentName ?? cur.agentName).trim() || '司南',
     userName: (patch.userName ?? cur.userName).trim() || '主人',
   };
+  next.dreamHour = Math.min(23, Math.max(0, Math.round(next.dreamHour ?? 3)));
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
   return next;
 }
@@ -118,6 +121,7 @@ export function initLivingMemory(): void {
           userName: '主人',
           enabled: true,
           dreamEnabled: true,
+          dreamHour: 3,
         } satisfies LivingMemoryConfig,
         null,
         2,
@@ -605,6 +609,7 @@ export function updateLivingMemoryProfile(body: {
   userName?: string;
   enabled?: boolean;
   dreamEnabled?: boolean;
+  dreamHour?: number;
   identity?: string;
   relationship?: string;
   coreValues?: string;
@@ -615,6 +620,7 @@ export function updateLivingMemoryProfile(body: {
     ...(body.userName !== undefined ? { userName: body.userName } : {}),
     ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
     ...(body.dreamEnabled !== undefined ? { dreamEnabled: body.dreamEnabled } : {}),
+    ...(body.dreamHour !== undefined ? { dreamHour: body.dreamHour } : {}),
   });
   if (typeof body.identity === 'string') writeRel('Brain/Immutable/Identity.md', body.identity);
   if (typeof body.relationship === 'string') writeRel('Brain/Immutable/Relationship.md', body.relationship);
