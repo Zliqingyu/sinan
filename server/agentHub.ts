@@ -29,6 +29,37 @@ interface ConnectedAgent {
 
 const activeAgents = new Map<string, ConnectedAgent>();
 
+const watchdogs = new Map<string, NodeJS.Timeout>();
+
+function stopWatchdog(deviceId: string) {
+  const timer = watchdogs.get(deviceId);
+  if (timer) clearInterval(timer);
+  watchdogs.delete(deviceId);
+}
+
+// 45 秒没有任何消息就判死：TCP 半开连接不会自己报错，只能靠心跳兜底
+function startWatchdog(deviceId: string, ws: WebSocket) {
+  stopWatchdog(deviceId);
+  watchdogs.set(
+    deviceId,
+    setInterval(() => {
+      const entry = activeAgents.get(deviceId);
+      if (!entry || entry.ws !== ws) {
+        stopWatchdog(deviceId);
+        return;
+      }
+      if (Date.now() - entry.lastSeen > 45_000) {
+        try {
+          ws.close(4002, 'heartbeat timeout');
+        } catch {
+          // already closing
+        }
+        stopWatchdog(deviceId);
+      }
+    }, 15_000),
+  );
+}
+
 export function isAgentConnected(deviceId: string): boolean {
   const conn = activeAgents.get(deviceId);
   return Boolean(conn && conn.ws.readyState === conn.ws.OPEN);
@@ -57,6 +88,7 @@ export function attachAgentSocket(
 
   ws.on('close', () => {
     if (!boundDeviceId) return;
+    stopWatchdog(boundDeviceId);
     const entry = activeAgents.get(boundDeviceId);
     if (entry && entry.ws === ws) {
       for (const [, p] of entry.pendingFs) {
@@ -94,6 +126,14 @@ export function attachAgentSocket(
     }
 
     const type = String(msg.type || '');
+    if (boundDeviceId) {
+      const conn = activeAgents.get(boundDeviceId);
+      if (conn) conn.lastSeen = Date.now();
+    }
+    if (type === 'heartbeat') {
+      send({ type: 'heartbeat:ack', ts: Date.now() });
+      return;
+    }
 
     if (type === 'pair') {
       const code = String(msg.code || '').trim().toUpperCase();
@@ -159,6 +199,7 @@ export function attachAgentSocket(
         lastSeen: Date.now(),
         pendingFs: new Map(),
       });
+      startWatchdog(saved.id, ws);
 
       send({ type: 'paired', deviceId: saved.id, deviceToken });
       broadcast({ type: 'device:paired', payload: saved });
@@ -208,6 +249,7 @@ export function attachAgentSocket(
         lastSeen: Date.now(),
         pendingFs: new Map(),
       });
+      startWatchdog(updated.id, ws);
       send({ type: 'welcome', deviceId: updated.id });
       broadcast({ type: 'device:updated', payload: updated });
       return;
@@ -501,7 +543,13 @@ function connectWs(urlStr) {
       };
 
       const api = {
-        sendJson: (obj) => sendFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')),
+        sendJson: (obj) => {
+          try {
+            sendFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+          } catch {
+            // socket already closed; close handler will reconnect
+          }
+        },
         close: () => {
           try { sendFrame(0x8, Buffer.alloc(0)); } catch {}
           socket.destroy();
@@ -647,6 +695,8 @@ async function start() {
   console.log('[sinan-agent] Connecting to', hub);
   const ws = await connectWs(hub);
   let hbTimer = null;
+  let livenessTimer = null;
+  let lastMsgAt = Date.now();
 
   if (PAIR_CODE && (!cfg.deviceToken || cfg.hub !== hub)) {
     ws.sendJson({
@@ -663,6 +713,7 @@ async function start() {
       uptime: Math.floor(os.uptime() / 60) + 'm',
     });
   } else if (cfg.deviceToken) {
+    console.log('[sinan-agent] Using saved device token for', cfg.deviceId || '(unknown)');
     ws.sendJson({
       type: 'hello',
       deviceToken: cfg.deviceToken,
@@ -678,6 +729,7 @@ async function start() {
   ws.onMessage(async (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    lastMsgAt = Date.now();
 
     if (msg.type === 'paired') {
       saveCfg({ hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
@@ -832,19 +884,27 @@ async function start() {
           uptime: Math.floor(os.uptime() / 60) + 'm',
         });
       }, 15000);
+      // 服务端 45 秒没任何回应（含 heartbeat:ack）就重连
+      livenessTimer = setInterval(() => {
+        if (Date.now() - lastMsgAt > 45000) {
+          console.log('[sinan-agent] hub silent >45s, reconnecting...');
+          try { ws.close(); } catch {}
+        }
+      }, 15000);
     }
   });
 
   ws.onClose(() => {
     if (hbTimer) clearInterval(hbTimer);
+    if (livenessTimer) clearInterval(livenessTimer);
     console.log('[sinan-agent] Disconnected, retrying in 5s...');
-    setTimeout(() => void start(), 5000);
+    setTimeout(() => { void start().catch(() => {}); }, 5000);
   });
 }
 
 void start().catch((err) => {
   console.error('[sinan-agent] Fatal:', err.message);
-  setTimeout(() => void start(), 5000);
+  setTimeout(() => { void start().catch(() => {}); }, 5000);
 });
 `;
 }
