@@ -777,6 +777,7 @@ export function issuePairingCode(baseUrl: string): PairingInfo {
     ...existing,
     code,
     ttl: '10 分钟',
+    expiresAt: now + 10 * 60 * 1000,
     commands: {
       windows: `irm ${cleanOrigin}/api/agent/install.ps1?code=${code} | iex`,
       linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,

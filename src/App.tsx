@@ -1560,8 +1560,8 @@ export default function App() {
             onMemoryOverviewChange={setMemoryOverview}
             onResolveMemoryProposal={handleResolveMemoryProposal}
             onSyncProposalStatus={handleSyncProposalStatus}
-            allowChatDeviceControl={prefs.allowChatDeviceControl !== false}
-            onToggleChatDeviceControl={(next) => updatePrefs({ allowChatDeviceControl: next })}
+            chatControlMode={prefs.chatControlMode || (prefs.allowChatDeviceControl === false ? 'off' : 'full')}
+            onChangeChatControlMode={(next) => updatePrefs({ chatControlMode: next })}
             onResolveDeviceAction={handleResolveDeviceAction}
             onCopy={copyText}
             onToast={toast}

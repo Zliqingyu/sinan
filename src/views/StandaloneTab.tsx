@@ -83,8 +83,8 @@ interface StandaloneTabProps {
     approve: boolean,
   ) => void;
   onSyncProposalStatus: (proposalId: string, status: 'applied' | 'rejected') => void;
-  allowChatDeviceControl: boolean;
-  onToggleChatDeviceControl: (next: boolean) => void;
+  chatControlMode: 'off' | 'readonly' | 'full';
+  onChangeChatControlMode: (next: 'off' | 'readonly' | 'full') => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -145,8 +145,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onResolveMemoryProposal,
   onSyncProposalStatus,
   onResolveDeviceAction,
-  allowChatDeviceControl,
-  onToggleChatDeviceControl,
+  chatControlMode,
+  onChangeChatControlMode,
   onBack,
   onCopy,
   onToast,
@@ -1825,24 +1825,30 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                 ))}
               </select>
 
-              <label className="min-h-[40px] flex items-center justify-between gap-2 cursor-pointer mt-1">
-                <span className="flex flex-col">
+              <div className="mt-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium" style={{ color: 'var(--fg)' }}>
-                    {en ? 'Allow chat to control computers' : '允许 Chat 远程操作电脑'}
+                    {en ? 'Chat control mode' : 'Chat 远程操作模式'}
                   </span>
-                  <span className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
-                    {en
-                      ? 'On: the model runs commands and agents directly on paired computers. Off: computer tools are refused.'
-                      : '开启后，模型可以直接在已连接电脑上执行命令/运行 agent；关闭后电脑工具一律拒绝。'}
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={allowChatDeviceControl}
-                  onChange={(e) => onToggleChatDeviceControl(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-              </label>
+                  <select
+                    value={chatControlMode}
+                    onChange={(e) =>
+                      onChangeChatControlMode(e.target.value as 'off' | 'readonly' | 'full')
+                    }
+                    className="min-h-[32px] px-2 rounded-lg border text-[12px]"
+                    style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                  >
+                    <option value="full">{en ? 'Allow (run commands)' : '允许执行'}</option>
+                    <option value="readonly">{en ? 'Read-only' : '只读'}</option>
+                    <option value="off">{en ? 'Off' : '关闭'}</option>
+                  </select>
+                </div>
+                <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
+                  {en
+                    ? 'Allow: commands, writes and agents run directly on paired computers. Read-only: inspect files only. Off: computer tools are refused.'
+                    : '允许：命令、写文件、agent 直接在已连接电脑上执行；只读：只能看文件；关闭：电脑工具一律拒绝。'}
+                </p>
+              </div>
             </div>
           </div>
 

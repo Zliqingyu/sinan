@@ -188,6 +188,23 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onCreateSession,
   onOpenSessionChat,
 }) => {
+
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const pairLeftMs =
+    typeof pairing.expiresAt === 'number' ? Math.max(0, pairing.expiresAt - now) : null;
+  const pairLabel =
+    pairLeftMs === null
+      ? lz(lang, pairing.ttl)
+      : pairLeftMs > 0
+        ? `${Math.floor(pairLeftMs / 60000)}:${String(Math.floor(pairLeftMs / 1000) % 60).padStart(2, '0')}`
+        : lang === 'en'
+          ? 'expired'
+          : '已过期';
+
   const en = lang === 'en';
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [longPressDev, setLongPressDev] = useState<Device | null>(null);
@@ -341,7 +358,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-[1fr_200px] gap-3">
             <div className="rounded-2xl border p-3.5 flex flex-col justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
               <div className="text-[12px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Pairing Code' : '配对码'} · {lz(lang, pairing.ttl)}
+                {en ? 'Pairing Code (temporary)' : '配对码（临时密码）'} · {pairLabel}
               </div>
               <div
                 className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed font-mono-tabular text-[20px] font-bold tracking-wider"

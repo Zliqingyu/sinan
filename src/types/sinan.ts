@@ -174,6 +174,7 @@ export interface ConnLog {
 export interface PairingInfo {
   code: string;
   ttl: string;
+  expiresAt?: number;
   fingerprint: string;
   newDevice: string;
   commands: {
@@ -348,6 +349,7 @@ export interface AppPrefs {
   memFilters: boolean;
   lang: 'zh' | 'en';
   allowChatDeviceControl?: boolean;
+  chatControlMode?: 'off' | 'readonly' | 'full';
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';

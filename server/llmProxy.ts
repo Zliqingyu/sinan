@@ -82,10 +82,18 @@ function noteUsage(usage: TokenUsage, evt: Record<string, unknown>): void {
   }
 }
 
-function chatDeviceControlAllowed(): boolean {
-  const prefs = getKv<{ allowChatDeviceControl?: boolean }>('prefs');
-  return prefs?.allowChatDeviceControl !== false; // 能连上就代表已授权；用户可关掉
+function chatControlMode(): 'off' | 'readonly' | 'full' {
+  const prefs = getKv<{ chatControlMode?: string; allowChatDeviceControl?: boolean }>('prefs');
+  if (prefs?.allowChatDeviceControl === false && !prefs?.chatControlMode) return 'off';
+  const mode = prefs?.chatControlMode;
+  if (mode === 'off' || mode === 'readonly') return mode;
+  return 'full'; // 能连上就代表已授权；用户可改成只读或关闭
 }
+
+const MODE_DENIED: Record<'off' | 'readonly', string> = {
+  off: 'Chat 远程操作已关闭',
+  readonly: 'Chat 处于只读模式，只能查看文件',
+};
 
 function writeSse(res: Response, obj: unknown) {
   if (!res.writableEnded) {
@@ -588,6 +596,9 @@ async function executeChatTool(
     }
 
     if (name === 'computer_list_files') {
+      if (chatControlMode() === 'off') {
+        return finish('error', 'Chat 远程操作已关闭', { error: 'chat control mode: off' });
+      }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const listing = await listComputerFiles(devId, String(args.path || '.'));
       const count = listing.node.dirs.length + listing.node.files.length;
@@ -595,6 +606,9 @@ async function executeChatTool(
     }
 
     if (name === 'computer_read_file') {
+      if (chatControlMode() === 'off') {
+        return finish('error', 'Chat 远程操作已关闭', { error: 'chat control mode: off' });
+      }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const file = await readComputerFile(devId, String(args.path || ''));
       return finish('done', `${file.deviceName} · ${file.path}`, {
@@ -614,8 +628,11 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online computers' });
       }
-      if (!chatDeviceControlAllowed()) {
-        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      {
+        const mode = chatControlMode();
+        if (mode !== 'full') {
+          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
+        }
       }
       const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
       for (const devId of targets) {
@@ -657,8 +674,11 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online wss computers' });
       }
-      if (!chatDeviceControlAllowed()) {
-        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      {
+        const mode = chatControlMode();
+        if (mode !== 'full') {
+          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
+        }
       }
       const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
       for (const devId of targets) {
@@ -688,8 +708,11 @@ async function executeChatTool(
     }
 
     if (name === 'computer_write_file') {
-      if (!chatDeviceControlAllowed()) {
-        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      {
+        const mode = chatControlMode();
+        if (mode !== 'full') {
+          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
+        }
       }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const action = createPendingDeviceAction({

@@ -29,6 +29,7 @@ Sinan ships the Living Agent OS memory contract natively — no Python, no MCP s
 - Memory home defaults to `data/living-agent`; set `SINAN_AGENT_HOME=/path/to/Agent-OS` to point it at an existing repo (`Brain/`, `MemoryPack/`)
 - Durable memory still needs the user's confirmation (proposal card), same as the MCP original
 - **Semantic search (optional)**: set an embeddings provider + model in the memory sheet, then rebuild the index. Unset or failing, recall falls back to keyword search.
+- **Chat control mode**: 允许执行（直接在已连接电脑上跑命令/agent）/ 只读 / 关闭；能连上就代表已授权，不需要额外密码或逐条确认
 - **Git sync (optional, off by default)**: enable it and give a remote/branch; memory writes are committed and pushed in the background.
 
 ## Install as an app (PWA)
