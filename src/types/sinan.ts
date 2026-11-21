@@ -347,6 +347,7 @@ export interface AppPrefs {
   density: 'cozy' | 'compact';
   memFilters: boolean;
   lang: 'zh' | 'en';
+  allowChatDeviceControl?: boolean;
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';

@@ -636,6 +636,18 @@ export function listStandaloneSessions(): StandaloneSession[] {
   return rows.map((r) => JSON.parse(r.data) as StandaloneSession);
 }
 
+export function getStandaloneSession(id: string): StandaloneSession | null {
+  const row = db.prepare('SELECT data FROM standalone_sessions WHERE id = ?').get(id) as
+    | { data: string }
+    | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.data) as StandaloneSession;
+  } catch {
+    return null;
+  }
+}
+
 export function upsertStandaloneSession(ses: StandaloneSession): void {
   db.prepare('INSERT OR REPLACE INTO standalone_sessions (id, data, updated_ms) VALUES (?, ?, ?)').run(
     ses.id,

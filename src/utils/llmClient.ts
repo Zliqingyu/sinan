@@ -297,6 +297,7 @@ export async function streamStandaloneChat(params: {
   lang?: 'zh' | 'en';
   attachments?: ChatAttachment[];
   history: StandaloneMessage[];
+  sessionId?: string;
   userText: string;
   signal: AbortSignal;
   callbacks: StreamCallbacks;
@@ -315,6 +316,7 @@ export async function streamStandaloneChat(params: {
     lang = 'zh',
     attachments = [],
     history,
+    sessionId,
     userText,
     signal,
     callbacks,
@@ -362,6 +364,7 @@ export async function streamStandaloneChat(params: {
         contextLimit,
         attachments,
         history,
+        sessionId,
         lang,
       }),
     });

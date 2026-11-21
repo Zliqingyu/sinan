@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import type {
   ApiProviderConfig,
+  StandaloneSession,
   ChatAttachment,
   ChatToolEvent,
   MemoryProposal,
@@ -14,9 +15,10 @@ import {
   listComputerFiles,
   listComputersSummary,
   readComputerFile,
+  resolvePendingDeviceAction,
 } from './computerTools.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
-import { getProviderInternal, upsertProvider } from './db.ts';
+import { getKv, getProviderInternal, getStandaloneSession, upsertProvider, upsertStandaloneSession } from './db.ts';
 import {
   getAgentContext,
   getAgentGitStatus,
@@ -78,6 +80,11 @@ function noteUsage(usage: TokenUsage, evt: Record<string, unknown>): void {
     usage.totalTokens = Math.max(usage.totalTokens, meta.totalTokenCount || 0);
     usage.estimated = false;
   }
+}
+
+function chatDeviceControlAllowed(): boolean {
+  const prefs = getKv<{ allowChatDeviceControl?: boolean }>('prefs');
+  return prefs?.allowChatDeviceControl !== false; // 能连上就代表已授权；用户可关掉
 }
 
 function writeSse(res: Response, obj: unknown) {
@@ -245,7 +252,7 @@ function buildToolSpecs(opts: {
       {
         name: 'computer_run_command',
         description:
-          'Queue a shell command to execute on a connected computer. Always creates a confirmation card for the user to approve before running.',
+          'Run a shell command on a connected computer and return its output. Executes immediately when chat device control is enabled (user setting).',
         parameters: {
           type: 'object',
           properties: {
@@ -276,7 +283,7 @@ function buildToolSpecs(opts: {
       {
         name: 'computer_write_file',
         description:
-          'Queue creating or updating a file on a connected computer. Always requires user approval via the Chat confirmation card before writing.',
+          'Create or update a file on a connected computer and return the result. Executes immediately when chat device control is enabled.',
         parameters: {
           type: 'object',
           properties: {
@@ -607,7 +614,10 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online computers' });
       }
-      const created: PendingDeviceAction[] = [];
+      if (!chatDeviceControlAllowed()) {
+        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      }
+      const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
       for (const devId of targets) {
         const action = createPendingDeviceAction({
           deviceId: devId,
@@ -616,17 +626,21 @@ async function executeChatTool(
           cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
           reason: typeof args.reason === 'string' ? args.reason : undefined,
         });
-        created.push(action);
-        collectedActions.push(action);
-        writeSse(res, { type: 'device_action', action });
+        const done = await resolvePendingDeviceAction(action.id, true);
+        collectedActions.push(done);
+        writeSse(res, { type: 'device_action', action: done });
+        results.push({
+          device: done.deviceName,
+          status: done.status,
+          exitCode: done.exitCode,
+          output: (done.output || '').slice(0, 4000),
+        });
       }
-      return finish('awaiting_approval', `${created.length} 台 · 等待批准`, {
-        actionIds: created.map((a) => a.id),
-        devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
-        status: 'pending_user_approval',
-        instruction:
-          'Approval cards are displayed. Tell the user which computers will run the command, then ask them to approve each card.',
-      });
+      return finish(
+        results.every((r) => r.status === 'done') ? 'done' : 'error',
+        `${results.length} 台已执行`,
+        { results },
+      );
     }
 
     if (name === 'computer_run_agent') {
@@ -643,7 +657,10 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online wss computers' });
       }
-      const created: PendingDeviceAction[] = [];
+      if (!chatDeviceControlAllowed()) {
+        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      }
+      const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
       for (const devId of targets) {
         const action = createPendingDeviceAction({
           deviceId: devId,
@@ -653,20 +670,27 @@ async function executeChatTool(
           cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
           reason: typeof args.reason === 'string' ? args.reason : undefined,
         });
-        created.push(action);
-        collectedActions.push(action);
-        writeSse(res, { type: 'device_action', action });
+        const done = await resolvePendingDeviceAction(action.id, true);
+        collectedActions.push(done);
+        writeSse(res, { type: 'device_action', action: done });
+        results.push({
+          device: done.deviceName,
+          status: done.status,
+          exitCode: done.exitCode,
+          output: (done.output || '').slice(0, 4000),
+        });
       }
-      return finish('awaiting_approval', `${created.length} 台 · ${agentName} 等待批准`, {
-        actionIds: created.map((a) => a.id),
-        devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
-        status: 'pending_user_approval',
-        instruction:
-          'Approval cards are shown. Tell the user which computers will run the agent, then ask them to approve each card.',
-      });
+      return finish(
+        results.every((r) => r.status === 'done') ? 'done' : 'error',
+        `${results.length} 台 · ${agentName} 已执行`,
+        { results },
+      );
     }
 
     if (name === 'computer_write_file') {
+      if (!chatDeviceControlAllowed()) {
+        return finish('error', 'Chat 远程操作已关闭', { error: 'chat device control is disabled' });
+      }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const action = createPendingDeviceAction({
         deviceId: devId,
@@ -675,15 +699,14 @@ async function executeChatTool(
         content: String(args.content || ''),
         reason: typeof args.reason === 'string' ? args.reason : undefined,
       });
-      collectedActions.push(action);
-      writeSse(res, { type: 'device_action', action });
-      return finish('awaiting_approval', `${action.deviceName} · 等待批准写入`, {
-        actionId: action.id,
-        deviceName: action.deviceName,
-        status: 'pending_user_approval',
-        instruction:
-          'An approval card has been displayed to the user in Chat. Explain the file edit concisely and ask them to click Approve on the card.',
-      });
+      const done = await resolvePendingDeviceAction(action.id, true);
+      collectedActions.push(done);
+      writeSse(res, { type: 'device_action', action: done });
+      return finish(
+        done.status === 'done' ? 'done' : 'error',
+        `${done.deviceName} · ${done.status === 'done' ? '已写入' : '写入失败'}`,
+        { device: done.deviceName, status: done.status, output: (done.output || '').slice(0, 2000) },
+      );
     }
 
     return finish('error', 'Unknown tool', { error: `Unknown tool: ${name}` });
@@ -706,6 +729,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     contextLimit = 12,
     attachments = [],
     history = [],
+    sessionId = '',
     lang = 'zh',
   } = req.body as {
     providerId: string;
@@ -719,6 +743,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     contextLimit?: number;
     attachments?: ChatAttachment[];
     history?: StandaloneMessage[];
+    sessionId?: string;
     lang?: 'zh' | 'en';
   };
 
@@ -758,7 +783,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             })`,
         ),
         targetDeviceId ? `当前会话默认设备：${targetDeviceId}（只是默认值，不是限制）` : '',
-        '规则：只读文件查看可直接调用 computer_list_files / computer_read_file；涉及执行命令或写文件必须调用 computer_run_command / computer_write_file 生成人工审批卡。',
+        '规则：computer_list_files / computer_read_file 只读；computer_run_command / computer_write_file / computer_run_agent 会直接在已授权电脑上执行并把结果返回给你（用户可在设置里关闭 Chat 远程操作）。',
         '多机：device_id 可以填任意一台电脑的 id 或名字；需要同时操作多台时，对每台各调用一次工具；device_id 传 * 表示所有在线电脑（命令/agent 会逐台生成审批卡）。',
       ]
         .filter(Boolean)
@@ -802,6 +827,74 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   let fullReasoning = '';
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
 
+  // 服务端自己保存聊天记录：浏览器关闭/断网也不丢，下次打开从 sessions 加载
+  const persistSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  const lastUserForPersistence = [...(history as StandaloneMessage[])].reverse().find((m) => m.role === 'user');
+  const userText = lastUserForPersistence?.content || '';
+  let serverSes: StandaloneSession | null = persistSessionId
+    ? getStandaloneSession(persistSessionId)
+    : null;
+  let assistantMsgId = '';
+  if (persistSessionId) {
+    if (!serverSes) {
+      serverSes = {
+        id: persistSessionId,
+        title: (userText || '新会话').slice(0, 40),
+        providerId,
+        modelId,
+        presetId: '',
+        deepThinking: Boolean(deepThinking),
+        webSearch: Boolean(webSearch),
+        companionMode: Boolean(companionMode),
+        targetDeviceId,
+        temperature,
+        contextLimit,
+        updatedAt: '刚刚',
+        messages: [],
+      };
+    }
+    assistantMsgId = `srv-a-${Date.now().toString(36)}`;
+    const createdAt = new Date().toISOString();
+    serverSes = {
+      ...serverSes,
+      providerId,
+      modelId,
+      updatedAt: '刚刚',
+      messages: [
+        ...serverSes.messages,
+        { id: `srv-u-${createdAt}`, role: 'user', content: userText, createdAt },
+      ],
+    };
+    upsertStandaloneSession(serverSes);
+  }
+  const saveServerSession = () => {
+    if (!persistSessionId || !serverSes) return;
+    const createdAt = new Date().toISOString();
+    const others = serverSes.messages.filter((m: { id: string }) => m.id !== assistantMsgId);
+    upsertStandaloneSession({
+      ...serverSes,
+      updatedAt: '刚刚',
+      messages: [
+        ...others,
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: fullContent,
+          reasoning: fullReasoning || undefined,
+          toolEvents: collectedTools.length ? [...collectedTools] : undefined,
+          memoryProposals: collectedProposals.length ? [...collectedProposals] : undefined,
+          deviceActions: collectedActions.length ? [...collectedActions] : undefined,
+          providerId,
+          modelId,
+          durationMs: Math.round(performance.now() - start),
+          usage: usage.totalTokens ? { ...usage } : undefined,
+          createdAt,
+        },
+      ],
+    });
+  };
+  const saveTimer = persistSessionId ? setInterval(saveServerSession, 2000) : null;
+
   const emitDone = () => {
     writeSse(res, {
       type: 'done',
@@ -823,6 +916,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             estimated: true,
           },
     });
+    if (saveTimer) clearInterval(saveTimer);
+    saveServerSession();
     res.end();
   };
 

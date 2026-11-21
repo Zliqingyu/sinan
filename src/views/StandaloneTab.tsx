@@ -83,6 +83,8 @@ interface StandaloneTabProps {
     approve: boolean,
   ) => void;
   onSyncProposalStatus: (proposalId: string, status: 'applied' | 'rejected') => void;
+  allowChatDeviceControl: boolean;
+  onToggleChatDeviceControl: (next: boolean) => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -143,6 +145,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onResolveMemoryProposal,
   onSyncProposalStatus,
   onResolveDeviceAction,
+  allowChatDeviceControl,
+  onToggleChatDeviceControl,
   onBack,
   onCopy,
   onToast,
@@ -1820,6 +1824,25 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   </option>
                 ))}
               </select>
+
+              <label className="min-h-[40px] flex items-center justify-between gap-2 cursor-pointer mt-1">
+                <span className="flex flex-col">
+                  <span className="text-[12px] font-medium" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Allow chat to control computers' : '允许 Chat 远程操作电脑'}
+                  </span>
+                  <span className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
+                    {en
+                      ? 'On: the model runs commands and agents directly on paired computers. Off: computer tools are refused.'
+                      : '开启后，模型可以直接在已连接电脑上执行命令/运行 agent；关闭后电脑工具一律拒绝。'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={allowChatDeviceControl}
+                  onChange={(e) => onToggleChatDeviceControl(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </label>
             </div>
           </div>
 

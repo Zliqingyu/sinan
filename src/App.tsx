@@ -913,6 +913,7 @@ export default function App() {
         contextLimit: ses.contextLimit ?? 12,
         attachments: effectiveAttachments,
         history: baseMessages,
+        sessionId,
         userText,
         lang: prefs.lang,
         signal: ctrl.signal,
@@ -1559,6 +1560,8 @@ export default function App() {
             onMemoryOverviewChange={setMemoryOverview}
             onResolveMemoryProposal={handleResolveMemoryProposal}
             onSyncProposalStatus={handleSyncProposalStatus}
+            allowChatDeviceControl={prefs.allowChatDeviceControl !== false}
+            onToggleChatDeviceControl={(next) => updatePrefs({ allowChatDeviceControl: next })}
             onResolveDeviceAction={handleResolveDeviceAction}
             onCopy={copyText}
             onToast={toast}
