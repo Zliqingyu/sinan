@@ -1160,6 +1160,30 @@ export default function App() {
               return upd;
             }),
           );
+          if (approve && (updated.status === 'done' || updated.status === 'failed')) {
+            const label =
+              updated.kind === 'run_agent'
+                ? `运行 ${updated.agent || 'agent'}`
+                : updated.kind === 'write_file'
+                  ? '写入文件'
+                  : '执行命令';
+            const resultText = [
+              '[电脑执行结果]',
+              `设备：${updated.deviceName}`,
+              `操作：${label}`,
+              `状态：${updated.status}`,
+              updated.exitCode !== undefined && updated.exitCode !== null
+                ? `退出码：${updated.exitCode}`
+                : '',
+              '输出：',
+              (updated.output || '(无输出)').slice(0, 4000),
+              '',
+              '请根据这个结果继续；如果任务已经完成，用一两句话总结。',
+            ]
+              .filter(Boolean)
+              .join('\n');
+            sendStandalonePrompt(sessionId, resultText);
+          }
           toast(
             updated.status === 'done'
               ? en

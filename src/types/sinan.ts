@@ -259,7 +259,8 @@ export interface PendingDeviceAction {
   id: string;
   deviceId: string;
   deviceName: string;
-  kind: 'command' | 'write_file' | 'mkdir';
+  kind: 'command' | 'write_file' | 'mkdir' | 'run_agent';
+  agent?: string;
   command?: string;
   cwd?: string;
   path?: string;

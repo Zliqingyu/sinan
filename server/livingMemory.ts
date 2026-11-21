@@ -474,6 +474,103 @@ export function wakeAndBuildCompanionPrompt(userMessage: string, lang: 'zh' | 'e
   return { systemBlock, recalledHits };
 }
 
+
+/** 做梦也要走用户自己配置的 API：四种协议都支持，失败再退回确定性蒸馏。 */
+async function dreamChat(
+  provider: ApiProviderConfig,
+  sourceLabel: string,
+  sourceLines: string[],
+): Promise<string> {
+  const system =
+    '你是 Living Agent OS 的夜间做梦整理器。仅根据用户记录蒸馏 JSON：{"living":"1-3句客观经历总结","reflection":"仅当出现真实教训/协作改进时写1句，否则空字符串"}。禁止编造。';
+  const user = `日期：${sourceLabel}\n今日记录：\n${sourceLines.join('\n')}`;
+  const base = (await assertSafeExternalUrl(provider.baseUrl)).toString().replace(/\/+$/, '');
+  const modelId = provider.models[0]?.id || '';
+
+  if (provider.protocol === 'anthropic-messages') {
+    const root = base.replace(/\/v1$/, '');
+    const resp = await fetch(`${root}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': provider.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: modelId || 'claude-haiku-5-5',
+        max_tokens: 800,
+        system,
+        messages: [{ role: 'user', content: user }],
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = (await resp.json()) as { content?: { type?: string; text?: string }[] };
+    return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text || '').join('');
+  }
+
+  if (provider.protocol === 'gemini-native') {
+    const root = base.replace(/\/(v1beta|v1)$/, '');
+    const model = modelId || 'gemini-2.5-flash';
+    const resp = await fetch(
+      `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { temperature: 0.2 },
+        }),
+        signal: AbortSignal.timeout(20000),
+      },
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = (await resp.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  }
+
+  if (provider.protocol === 'openai-responses') {
+    const root = /\/(v1|v4)$/.test(base) ? base : `${base}/v1`;
+    const resp = await fetch(`${root}/responses`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${provider.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelId || 'gpt-5.6-luna',
+        instructions: system,
+        input: user,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = (await resp.json()) as { output_text?: string };
+    return data.output_text || '';
+  }
+
+  const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+    body: JSON.stringify({
+      model: modelId || 'deepseek-chat',
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return data.choices?.[0]?.message?.content || '';
+}
+
 export async function runNightlyDream(
   provider?: ApiProviderConfig | null,
 ): Promise<{ ok: boolean; summary: string; livingAdded: boolean; reflectionAdded: boolean }> {
@@ -514,46 +611,14 @@ export async function runNightlyDream(
   let livingBullet = '';
   let reflectionBullet = '';
 
-  if (provider && provider.apiKey.trim() && provider.protocol === 'openai-chat') {
+  if (provider && provider.apiKey.trim()) {
     try {
-      const validated = await assertSafeExternalUrl(provider.baseUrl);
-      const base = validated.toString().replace(/\/+$/, '');
-      const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-      const modelId = provider.models[0]?.id || 'deepseek-chat';
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${provider.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: modelId,
-          temperature: 0.2,
-          messages: [
-            {
-              role: 'system',
-              content:
-                '你是 Living Agent OS 的夜间做梦整理器。仅根据用户记录蒸馏 JSON：{"living":"1-3句客观经历总结","reflection":"仅当出现真实教训/协作改进时写1句，否则空字符串"}。禁止编造。',
-            },
-            {
-              role: 'user',
-              content: `日期：${sourceLabel}\n今日记录：\n${sourceLines.join('\n')}`,
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const text = data.choices?.[0]?.message?.content || '';
-        const jsonMatch = text.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[0]) as { living?: string; reflection?: string };
-          livingBullet = (parsed.living || '').trim();
-          reflectionBullet = (parsed.reflection || '').trim();
-        }
+      const text = await dreamChat(provider, sourceLabel, sourceLines);
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as { living?: string; reflection?: string };
+        livingBullet = (parsed.living || '').trim();
+        reflectionBullet = (parsed.reflection || '').trim();
       }
     } catch {
       // fallback cleanly to deterministic distillation

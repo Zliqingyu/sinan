@@ -258,6 +258,22 @@ function buildToolSpecs(opts: {
         },
       },
       {
+        name: 'computer_run_agent',
+        description:
+          'Run a coding agent installed on a connected computer (claude / codex / gemini / pi) with a prompt, and return its final output. Always creates an approval card first; the agent runs on the user\'s machine with their permissions.',
+        parameters: {
+          type: 'object',
+          properties: {
+            device_id: { type: 'string', description: 'Optional device ID or name.' },
+            agent: { type: 'string', enum: ['claude', 'codex', 'gemini', 'pi'], description: 'Which CLI agent to run.' },
+            prompt: { type: 'string', description: 'Instruction for that agent.' },
+            cwd: { type: 'string', description: 'Optional working directory on that computer.' },
+            reason: { type: 'string', description: 'Why this is needed.' },
+          },
+          required: ['agent', 'prompt', 'reason'],
+        },
+      },
+      {
         name: 'computer_write_file',
         description:
           'Queue creating or updating a file on a connected computer. Always requires user approval via the Chat confirmation card before writing.',
@@ -394,6 +410,8 @@ function toolDisplayLabel(name: string, args: Record<string, unknown>, lang: 'zh
       return en ? `Request Cmd: ${String(args.command || '')}` : `申请执行命令：${String(args.command || '')}`;
     case 'computer_write_file':
       return en ? `Request Write: ${String(args.path || '')}` : `申请写入文件：${String(args.path || '')}`;
+    case 'computer_run_agent':
+      return en ? `Run ${String(args.agent || 'agent')}: ${String(args.prompt || '')}` : `让电脑上的 ${String(args.agent || 'agent')} 执行：${String(args.prompt || '')}`;
     default:
       return name;
   }
@@ -595,6 +613,30 @@ async function executeChatTool(
         status: 'pending_user_approval',
         instruction:
           'An approval card has been displayed to the user in Chat. Tell the user concisely what command is ready and ask them to click Approve on the card.',
+      });
+    }
+
+    if (name === 'computer_run_agent') {
+      const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
+      const agentName = String(args.agent || 'claude');
+      const prompt = String(args.prompt || '');
+      if (!prompt) return finish('error', '缺少 prompt', { error: 'missing prompt' });
+      const action = createPendingDeviceAction({
+        deviceId: devId,
+        kind: 'run_agent',
+        agent: agentName,
+        command: prompt,
+        cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
+        reason: typeof args.reason === 'string' ? args.reason : undefined,
+      });
+      collectedActions.push(action);
+      writeSse(res, { type: 'device_action', action });
+      return finish('awaiting_approval', `${action.deviceName} · ${agentName} 等待批准`, {
+        actionId: action.id,
+        deviceName: action.deviceName,
+        status: 'pending_user_approval',
+        instruction:
+          'An approval card is shown. Tell the user which agent will run and on which computer, then ask them to approve.',
       });
     }
 

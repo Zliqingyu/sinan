@@ -1035,9 +1035,13 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                                     ? en
                                       ? 'Run Command'
                                       : '执行电脑命令'
-                                    : en
-                                      ? 'Write File'
-                                      : '写入电脑文件'}
+                                    : act.kind === 'run_agent'
+                                      ? en
+                                        ? `Run ${act.agent || 'agent'}`
+                                        : `运行 ${act.agent || 'agent'}`
+                                      : en
+                                        ? 'Write File'
+                                        : '写入电脑文件'}
                                 </span>
                               </div>
                               {act.reason && (

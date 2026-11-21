@@ -355,7 +355,7 @@ export function attachAgentSocket(
       return;
     }
 
-    if (type === 'fs:res' || type === 'exec:res') {
+    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res') {
       const reqId = String(msg.reqId || '');
       const pending = conn?.pendingFs.get(reqId);
       if (pending) {
@@ -518,6 +518,28 @@ export async function requestAgentExec(
       timer,
     });
     conn.ws.send(JSON.stringify({ type: 'exec:req', reqId, command, cwd, timeoutMs }));
+  });
+}
+
+export async function requestAgentPrompt(
+  deviceId: string,
+  agentId: string,
+  prompt: string,
+  cwd?: string,
+  timeoutMs = 180000,
+): Promise<{ exitCode: number | null; output: string }> {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
+    throw new Error('Agent is offline');
+  }
+  const reqId = `ag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return new Promise<{ exitCode: number | null; output: string }>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      conn.pendingFs.delete(reqId);
+      reject(new Error('Agent prompt timeout'));
+    }, Math.min(timeoutMs, 600000) + 2000);
+    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
+    conn.ws.send(JSON.stringify({ type: 'agent:req', reqId, agentId, prompt, cwd, timeoutMs }));
   });
 }
 
@@ -969,6 +991,34 @@ async function start() {
       } catch (err) {
         ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
       }
+    } else if (msg.type === 'agent:req') {
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi' };
+      const bin = binMap[msg.agentId] || '';
+      const binPath = bin ? await detectBin(bin) : null;
+      if (!binPath) {
+        ws.sendJson({ type: 'agent:res', reqId: msg.reqId, error: 'Agent not installed on this computer' });
+        return;
+      }
+      const cliArgs = bin === 'claude'
+        ? ['-p', String(msg.prompt || ''), '--output-format', 'text']
+        : [String(msg.prompt || '')];
+      const child = spawn(binPath, cliArgs, { cwd: msg.cwd || os.homedir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      const timer = setTimeout(() => {
+        try { child.kill('SIGTERM'); } catch {}
+      }, Math.min(Number(msg.timeoutMs) || 180000, 600000));
+      child.stdout.on('data', (d) => {
+        out += d.toString('utf8');
+        if (out.length > 32000) out = out.slice(-32000);
+      });
+      child.stderr.on('data', (d) => {
+        out += d.toString('utf8');
+        if (out.length > 32000) out = out.slice(-32000);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        ws.sendJson({ type: 'agent:res', reqId: msg.reqId, data: { output: out.slice(0, 32000), exitCode: code } });
+      });
     } else if (msg.type === 'sinan:exec') {
       const { sessionId, prompt, cwd, agentId, agentTag } = msg;
       const toolId = 't-' + Date.now().toString(36);
@@ -1013,7 +1063,7 @@ async function start() {
           cmd: bin + ' ' + JSON.stringify(clean),
         });
         const startTs = Date.now();
-        const child = spawn(binPath, cliArgs, { cwd: cwd || os.homedir(), env: process.env });
+        const child = spawn(binPath, cliArgs, { cwd: cwd || os.homedir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
         runningChildren.set(sessionId, child);
         let output = '';
         let streamedText = '';

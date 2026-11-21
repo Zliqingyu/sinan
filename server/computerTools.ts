@@ -1,5 +1,5 @@
 import type { Device, DirNode, PendingDeviceAction } from '../src/types/sinan.ts';
-import { isAgentConnected, requestAgentExec, requestAgentFs } from './agentHub.ts';
+import { isAgentConnected, requestAgentExec, requestAgentFs, requestAgentPrompt } from './agentHub.ts';
 import { appendAudit, getDevicePublic, getKv, listDevices, setKv } from './db.ts';
 import { sftpListDir, sftpMkdir, sftpReadTextFile, sftpWriteFile, sshExecCommand } from './sshManager.ts';
 
@@ -116,8 +116,9 @@ export async function readComputerFile(deviceId: string | undefined, filePath: s
 
 export function createPendingDeviceAction(params: {
   deviceId?: string;
-  kind: 'command' | 'write_file' | 'mkdir';
+  kind: 'command' | 'write_file' | 'mkdir' | 'run_agent';
   command?: string;
+  agent?: string;
   cwd?: string;
   path?: string;
   content?: string;
@@ -137,6 +138,7 @@ export function createPendingDeviceAction(params: {
     deviceId: dev.id,
     deviceName: dev.name,
     kind: params.kind,
+    agent: params.agent?.trim(),
     command: params.command?.trim(),
     cwd: params.cwd?.trim() || dev.workdirs[0],
     path: params.path?.trim(),
@@ -207,7 +209,20 @@ export async function resolvePendingDeviceAction(
     let output = '';
     let exitCode: number | null = 0;
 
-    if (cur.kind === 'command') {
+    if (cur.kind === 'run_agent') {
+      const prompt = cur.command || '';
+      if (!prompt) throw new Error('Empty prompt');
+      if (!hasWss) throw new Error('Running an agent requires the WSS agent (SSH fallback not supported)');
+      const res = await requestAgentPrompt(dev.id, cur.agent || 'claude', prompt, cur.cwd, 180000);
+      output = res.output || `(exit ${res.exitCode ?? 0})`;
+      exitCode = res.exitCode;
+      appendAudit({
+        t: '刚刚',
+        dev: dev.name,
+        act: `Chat 运行 ${cur.agent || 'agent'}: ${prompt.slice(0, 50)}`,
+        res: exitCode === 0 ? 'ok' : 'err',
+      });
+    } else if (cur.kind === 'command') {
       const cmd = cur.command || '';
       if (!cmd) throw new Error('Empty command');
       const res = hasWss
