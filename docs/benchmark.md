@@ -18,16 +18,23 @@ The point of this page is the method, not the bragging: everything here can be r
 
 Provider latency dominates; the proxy itself is a few hundred milliseconds, including the companion/system prompt assembly.
 
-## Competitors — not measured here (yet)
+## Competitors — footprint measured, latency not
 
-| Product | Kind | Why not measured |
-|---|---|---|
-| Chatbox | Electron desktop | needs a desktop session + manual provider setup |
-| Cherry Studio | Electron desktop | same |
-| Khoj | self-hosted server | needs Docker + embeddings + vector DB |
-| LibreChat | self-hosted server | needs MongoDB |
+Runtime latency for the competitors was **not** measured here: Chatbox and Cherry Studio are Electron desktop apps (no desktop session on this box), LibreChat needs Docker + MongoDB, Khoj needs Postgres + pgvector. This VPS has 2 cores / 3.8 GB RAM and no Docker daemon. Invented numbers would be worse than blanks.
 
-I would rather leave these blank than publish invented numbers. If you install one of them, the same three metrics apply: **cold start, idle RSS, first-token latency with the same provider and prompt**.
+What is verifiable today:
+
+| Product | Form | License | Install footprint | Code size (TS/JS/Py) |
+|---|---|---|---|---|
+| **Sinan** | local Node + PWA | private | 1.37 MB web bundle + Node | ~16.5k lines |
+| Chatbox | Electron + web | GPL-3.0 | distributed via its site (no GitHub assets) | ~14k lines |
+| Cherry Studio | Electron | AGPL-3.0 | 248 MB (.deb) / 295 MB (AppImage) | ~223k lines |
+| LibreChat | Node + MongoDB | MIT | 971 MB (Docker image) | ~160k lines |
+| Khoj | Python + Postgres | AGPL-3.0 | 6.6 MB wheel (deps extra) | ~83k lines |
+
+Feature matrix, what is safe to borrow, and the license traps: see [competitors.md](competitors.md).
+
+To finish the latency column, install one competitor on a desktop machine and run the same three metrics: **cold start, idle RSS, first-token latency with the same provider and prompt**.
 
 ## Reproduce
 
