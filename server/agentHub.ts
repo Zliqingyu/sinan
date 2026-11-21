@@ -82,6 +82,7 @@ export function attachAgentSocket(
 
   // 每次连接一把临时会话密钥（X25519 + HKDF + AES-GCM），长期设备令牌只用于握手
   let sessionKey: Buffer | null = null;
+  const seenEventIds = new Set<string>();
   const hubKeys = crypto.generateKeyPairSync('x25519');
   const hubPub = hubKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   const sid = crypto.randomBytes(8).toString('hex');
@@ -367,9 +368,24 @@ export function attachAgentSocket(
     }
 
     if (type === 'sinan:event') {
+      const eventId = typeof msg.id === 'string' ? msg.id : '';
+      if (eventId) {
+        if (seenEventIds.has(eventId)) {
+          send({ type: 'ack', id: eventId });
+          return;
+        }
+        seenEventIds.add(eventId);
+        if (seenEventIds.size > 2000) {
+          const first = seenEventIds.values().next().value;
+          if (first) seenEventIds.delete(first);
+        }
+      }
       const sesId = String(msg.sessionId || '');
       const ses = getSinanSession(sesId);
-      if (!ses) return;
+      if (!ses) {
+        if (eventId) send({ type: 'ack', id: eventId });
+        return;
+      }
 
       const kind = String(msg.kind || '');
       let nextSes: SinanSession = ses;
@@ -433,6 +449,7 @@ export function attachAgentSocket(
 
       upsertSinanSession(nextSes);
       broadcast({ type: 'sinan:session', payload: nextSes });
+      if (eventId) send({ type: 'ack', id: eventId });
     }
   });
 }
@@ -525,6 +542,23 @@ const HUB_URL = getArg('hub') || process.env.SINAN_HUB || '';
 const PAIR_CODE = getArg('code') || process.env.SINAN_CODE || '';
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
+const OUTBOX_FILE = path.join(CFG_DIR, 'outbox.json');
+
+// 断线期间的结果先存本地，重连后按 id 补发；hub 侧按 id 去重并回 ack
+function loadOutbox() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(OUTBOX_FILE, 'utf8'));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+function saveOutbox(list) {
+  try {
+    fs.mkdirSync(CFG_DIR, { recursive: true });
+    fs.writeFileSync(OUTBOX_FILE, JSON.stringify(list.slice(-500)), { mode: 0o600 });
+  } catch {}
+}
 
 function loadCfg() {
   try {
@@ -615,11 +649,22 @@ function connectWs(urlStr) {
       };
 
       let sessionKey = null;
+      let outbox = loadOutbox();
+      let outboxSeq = 0;
       const api = {
         setSessionKey: (k) => { sessionKey = k; },
+        flushOutbox: () => {
+          for (const ev of outbox) api.sendJson(ev);
+        },
         sendJson: (obj) => {
           try {
             let payload = obj;
+            if (obj && obj.type === 'sinan:event' && !obj.id) {
+              obj.id = 'ev-' + Date.now().toString(36) + '-' + (++outboxSeq);
+              outbox.push(obj);
+              if (outbox.length > 500) outbox.shift();
+              saveOutbox(outbox);
+            }
             if (sessionKey) {
               const iv = crypto.randomBytes(12);
               const cipher = crypto.createCipheriv('aes-256-gcm', sessionKey, iv);
@@ -694,6 +739,14 @@ function connectWs(urlStr) {
                 return;
               }
             }
+            try {
+              const peek = JSON.parse(text);
+              if (peek && peek.type === 'ack' && typeof peek.id === 'string') {
+                const before = outbox.length;
+                outbox = outbox.filter((ev) => ev.id !== peek.id);
+                if (outbox.length !== before) saveOutbox(outbox);
+              }
+            } catch {}
             listeners.message.forEach((fn) => fn(text));
           }
         }
@@ -856,6 +909,7 @@ async function start() {
       } else {
         console.log('[sinan-agent] Online as', msg.deviceId);
       }
+      ws.flushOutbox();
       if (msg.hubPub && msg.sid) {
         try {
           const peer = crypto.createPublicKey({
@@ -877,6 +931,7 @@ async function start() {
         ws.setSessionKey(pendingKey);
         console.log('[sinan-agent] session encrypted (X25519 + AES-GCM)');
       }
+      ws.flushOutbox();
     } else if (msg.type === 'session:error') {
       console.log('[sinan-agent] hub rejected session key, staying on TLS only');
     } else if (msg.type === 'error') {
