@@ -8,6 +8,18 @@ This contains everything you need to run your app locally.
 
 View your app in AI Studio: https://ai.studio/apps/08df6184-5ff3-4e27-b048-4d9c21109ef5
 
+## 一行把这台机器接进来
+
+```bash
+curl -fsSL "<HUB>/api/agent/install.sh?code=<CODE>" | bash
+```
+
+Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
+
+配对码在控制台「设备 → 添加设备」生成，一次性。用 Claude Code 的话，仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
+
+实测数据（冷启动 / 空闲内存 / 首字延迟）见 [docs/benchmark.md](docs/benchmark.md)，可用 `node scripts/bench.mjs` 复现。
+
 ## Agent OS memory (built in)
 
 Sinan ships the Living Agent OS memory contract natively — no Python, no MCP sidecar:
