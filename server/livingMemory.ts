@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import type {
   ApiProviderConfig,
   LivingMemoryConfig,
@@ -9,7 +10,10 @@ import type {
 } from '../src/types/sinan.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
 
-const HOME_DIR = path.resolve(process.cwd(), 'data', 'living-agent');
+// 默认用应用自己的 data/living-agent; 指向已有 Agent OS 仓库时设 SINAN_AGENT_HOME
+const HOME_DIR = path.resolve(
+  process.env.SINAN_AGENT_HOME || path.join(process.cwd(), 'data', 'living-agent'),
+);
 const CONFIG_PATH = path.join(HOME_DIR, 'config.json');
 
 const TARGET_FILE_MAP: Record<MemoryProposalTarget, string> = {
@@ -617,4 +621,88 @@ export function updateLivingMemoryProfile(body: {
   if (typeof body.coreValues === 'string') writeRel('Brain/Immutable/CoreValues.md', body.coreValues);
   if (typeof body.voice === 'string') writeRel('Brain/Voice.md', body.voice);
   return getLivingMemoryOverview();
+}
+
+// ── 内置 Agent OS 工具 (对应 Living-OS MCP 的 agent_time / agent_get_context / agent_git_status) ──
+
+export function agentHome(): string {
+  return HOME_DIR;
+}
+
+function readRelSafe(rel: string): string {
+  try {
+    return fs.readFileSync(resolveSafeMemoryPath(rel), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export interface AgentContextResult {
+  home: string;
+  todayDate: string;
+  today: string;
+  livingTail: string;
+  agentName: string;
+  userName: string;
+  dreamEnabled: boolean;
+}
+
+export function getAgentContext(): AgentContextResult {
+  const cfg = getLivingConfig();
+  const today = readRelSafe('Brain/Today.md');
+  const living = readRelSafe(`Brain/Living/${new Date().getFullYear()}.md`);
+  return {
+    home: HOME_DIR,
+    todayDate: todayDateStr(),
+    today: today.slice(-4000),
+    livingTail: living.trim().split('\n').slice(-40).join('\n'),
+    agentName: cfg.agentName,
+    userName: cfg.userName,
+    dreamEnabled: cfg.dreamEnabled,
+  };
+}
+
+export interface ServerTimeResult {
+  iso: string;
+  local: string;
+  timezone: string;
+  epochMs: number;
+  utcOffsetMinutes: number;
+}
+
+export function serverTime(): ServerTimeResult {
+  const now = new Date();
+  return {
+    iso: now.toISOString(),
+    local: now.toString(),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    epochMs: now.getTime(),
+    utcOffsetMinutes: -now.getTimezoneOffset(),
+  };
+}
+
+export interface AgentGitStatus {
+  ok: boolean;
+  home: string;
+  branch?: string;
+  clean?: boolean;
+  changed?: string[];
+  error?: string;
+}
+
+export function getAgentGitStatus(): AgentGitStatus {
+  try {
+    const out = execFileSync('git', ['status', '--porcelain=v1', '-b'], {
+      cwd: HOME_DIR,
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const lines = out.split('\n').filter(Boolean);
+    const branch = (lines[0] || '').replace(/^##\s*/, '');
+    const changed = lines.slice(1);
+    return { ok: true, home: HOME_DIR, branch, clean: changed.length === 0, changed };
+  } catch (e) {
+    return { ok: false, home: HOME_DIR, error: String((e as Error).message).slice(0, 300) };
+  }
 }

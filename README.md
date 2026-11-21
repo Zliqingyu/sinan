@@ -8,6 +8,15 @@ This contains everything you need to run your app locally.
 
 View your app in AI Studio: https://ai.studio/apps/08df6184-5ff3-4e27-b048-4d9c21109ef5
 
+## Agent OS memory (built in)
+
+Sinan ships the Living Agent OS memory contract natively — no Python, no MCP sidecar:
+
+- `server/livingMemory.ts`: wake / recall / read / note / propose / dream, rollover, safe path handling
+- Model tools in companion mode: `memory_recall`, `memory_read_lines`, `memory_note_today`, `memory_propose`, `agent_time`, `agent_context`, `agent_git_status`
+- Memory home defaults to `data/living-agent`; set `SINAN_AGENT_HOME=/path/to/Agent-OS` to point it at an existing repo (`Brain/`, `MemoryPack/`)
+- Durable memory still needs the user's confirmation (proposal card), same as the MCP original
+
 ## Run Locally
 
 **Prerequisites:**  Node.js

@@ -18,10 +18,13 @@ import {
 import { assertSafeExternalUrl } from './crypto.ts';
 import { getProviderInternal, upsertProvider } from './db.ts';
 import {
+  getAgentContext,
+  getAgentGitStatus,
   noteToday,
   proposeMemory,
   readMemoryLines,
   recallMemory,
+  serverTime,
   wakeAndBuildCompanionPrompt,
 } from './livingMemory.ts';
 import { fetchWebPageText, searchInternet } from './webTools.ts';
@@ -110,6 +113,24 @@ function buildToolSpecs(opts: {
           },
           required: ['title', 'change', 'future_effect', 'target'],
         },
+      },
+      {
+        name: 'agent_time',
+        description:
+          'Current server time with timezone. Call this before stating any specific time (now, today, how long since something).',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'agent_context',
+        description:
+          'Load the Agent OS context: home path, today date, today memory, recent living memory tail, and the configured agent/user names.',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'agent_git_status',
+        description:
+          'Check the Agent OS memory repository status (branch, uncommitted changes). Read-only.',
+        parameters: { type: 'object', properties: {} },
       },
     );
   }
@@ -271,6 +292,12 @@ function toolDisplayLabel(name: string, args: Record<string, unknown>, lang: 'zh
       return en ? 'Note in Today.md' : '记入今日记忆';
     case 'memory_propose':
       return en ? `Propose: ${String(args.title || '')}` : `长期记忆提案：${String(args.title || '')}`;
+    case 'agent_time':
+      return en ? 'Check time' : '查看时间';
+    case 'agent_context':
+      return en ? 'Load Agent OS context' : '读取 Agent OS 上下文';
+    case 'agent_git_status':
+      return en ? 'Check memory repo' : '检查记忆仓库状态';
     case 'web_search':
       return en ? `Web Search: ${String(args.query || '')}` : `联网搜索：${String(args.query || '')}`;
     case 'web_fetch':
@@ -359,6 +386,21 @@ async function executeChatTool(
         status: 'pending_user_confirmation',
         note: 'Proposal card shown to user. Wait for user confirmation on the card.',
       });
+    }
+
+    if (name === 'agent_time') {
+      const t = serverTime();
+      return finish('done', t.iso.slice(11, 19), t);
+    }
+
+    if (name === 'agent_context') {
+      const ctx = getAgentContext();
+      return finish('done', ctx.todayDate, ctx);
+    }
+
+    if (name === 'agent_git_status') {
+      const s = getAgentGitStatus();
+      return finish('done', s.ok ? (s.clean ? '工作区干净' : `${s.changed?.length || 0} 处未提交`) : '不是 git 仓库', s);
     }
 
     if (name === 'web_search') {
