@@ -1,4 +1,4 @@
-import type { WebSource } from '../src/types/sinan.ts';
+import type { ApiProviderConfig, WebSource } from '../src/types/sinan.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
 
 function decodeHtmlEntities(input: string): string {
@@ -170,4 +170,102 @@ export async function fetchWebPageText(rawUrl: string): Promise<{
     title,
     text: plain,
   };
+}
+
+// ── 用用户自己的 API key 做联网搜索 (Gemini grounding / Anthropic web_search) ──
+// 不支持自带搜索的协议返回空数组, 由调用方回退到 DuckDuckGo。
+
+function providerBase(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '').replace(/\/(v1beta|v1)$/, '');
+}
+
+export async function searchWithProvider(
+  provider: ApiProviderConfig,
+  modelId: string,
+  query: string,
+  limit = 5,
+): Promise<WebSource[]> {
+  const key = provider.apiKey.trim();
+  if (!key || !query.trim()) return [];
+  try {
+    if (provider.protocol === 'gemini-native') {
+      return await geminiGroundedSearch(providerBase(provider.baseUrl), key, modelId, query, limit);
+    }
+    if (provider.protocol === 'anthropic-messages') {
+      return await anthropicWebSearch(providerBase(provider.baseUrl), key, modelId, query, limit);
+    }
+  } catch {
+    // 任何失败都静默回退, 不打断对话
+  }
+  return [];
+}
+
+async function geminiGroundedSearch(
+  base: string,
+  key: string,
+  modelId: string,
+  query: string,
+  limit: number,
+): Promise<WebSource[]> {
+  const url = `${base}/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: query }] }],
+      tools: [{ google_search: {} }],
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as {
+    candidates?: { groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] } }[];
+  };
+  const chunks = data.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const out: WebSource[] = [];
+  for (const c of chunks) {
+    const web = c.web;
+    if (!web?.uri || out.some((s) => s.url === web.uri)) continue;
+    out.push({ title: web.title || web.uri, url: web.uri });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function anthropicWebSearch(
+  base: string,
+  key: string,
+  modelId: string,
+  query: string,
+  limit: number,
+): Promise<WebSource[]> {
+  const resp = await fetch(`${base}/v1/messages`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: modelId,
+      max_tokens: 1024,
+      messages: [{ role: 'user', content: query }],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: Math.min(Math.max(limit, 1), 5) }],
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as {
+    content?: { type?: string; content?: { type?: string; url?: string; title?: string }[] }[];
+  };
+  const out: WebSource[] = [];
+  for (const block of data.content ?? []) {
+    if (block.type !== 'web_search_tool_result') continue;
+    for (const r of block.content ?? []) {
+      if (r.type !== 'web_search_result' || !r.url || out.some((s) => s.url === r.url)) continue;
+      out.push({ title: r.title || r.url, url: r.url });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
 }

@@ -272,9 +272,16 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
               </label>
-              <label className="min-h-[44px] px-3 flex items-center justify-between gap-2 cursor-pointer">
-                <span className="text-[13px] font-medium" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Nightly Dream Consolidation' : '夜间做梦整理记忆'}
+              <label className="min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 cursor-pointer">
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-[13px] font-medium" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Nightly Dream Consolidation' : '夜间做梦整理记忆'}
+                  </span>
+                  <span className="text-[11px] leading-4" style={{ color: 'var(--fg-2)' }}>
+                    {en
+                      ? 'Runs once a night on your own API key to distill the day — uses tokens.'
+                      : '每晚用你自己的 API key 整理当天记忆，一次调用，会消耗 tokens。'}
+                  </span>
                 </span>
                 <input
                   type="checkbox"

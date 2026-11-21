@@ -27,7 +27,7 @@ import {
   serverTime,
   wakeAndBuildCompanionPrompt,
 } from './livingMemory.ts';
-import { fetchWebPageText, searchInternet } from './webTools.ts';
+import { fetchWebPageText, searchInternet, searchWithProvider } from './webTools.ts';
 
 function normalizeBase(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '');
@@ -139,7 +139,8 @@ function buildToolSpecs(opts: {
     specs.push(
       {
         name: 'web_search',
-        description: 'Search the live internet for up-to-date information, docs, news, or facts.',
+        description:
+          'Search the live internet for up-to-date information, docs, news, or facts. Uses the configured provider API key native search (Gemini grounding / Anthropic web_search) when available, otherwise DuckDuckGo.',
         parameters: {
           type: 'object',
           properties: {
@@ -327,6 +328,8 @@ async function executeChatTool(
   collectedTools: ChatToolEvent[],
   collectedProposals: MemoryProposal[],
   collectedActions: PendingDeviceAction[],
+  provider: ApiProviderConfig,
+  modelId: string,
 ): Promise<string> {
   const toolId = `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const evt: ChatToolEvent = {
@@ -404,7 +407,12 @@ async function executeChatTool(
     }
 
     if (name === 'web_search') {
-      const items = await searchInternet(String(args.query || ''), Number(args.limit) || 5);
+      const q = String(args.query || '');
+      const n = Number(args.limit) || 5;
+      // 先用用户自己的 API key 原生搜索, 不支持或失败再退回 DuckDuckGo
+      let items = await searchWithProvider(provider, modelId, q, n);
+      const native = items.length > 0;
+      if (!native) items = await searchInternet(q, n);
       for (const s of items) {
         if (!collectedSources.some((x) => x.url === s.url)) {
           collectedSources.push(s);
@@ -413,7 +421,10 @@ async function executeChatTool(
       if (collectedSources.length) {
         writeSse(res, { type: 'sources', sources: collectedSources });
       }
-      return finish('done', `${items.length} 条结果`, { results: items });
+      return finish('done', `${items.length} 条结果${native ? '（API 自带搜索）' : ''}`, {
+        results: items,
+        source: native ? 'provider' : 'duckduckgo',
+      });
     }
 
     if (name === 'web_fetch') {
@@ -780,6 +791,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedTools,
             collectedProposals,
             collectedActions,
+            provider,
+            modelId,
           );
           loopMessages.push({
             role: 'tool',
@@ -948,6 +961,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedTools,
             collectedProposals,
             collectedActions,
+            provider,
+            modelId,
           );
           toolResults.push({
             type: 'tool_result',
@@ -1091,6 +1106,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedTools,
             collectedProposals,
             collectedActions,
+            provider,
+            modelId,
           );
           inputItems.push({
             type: 'function_call_output',
@@ -1230,6 +1247,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           collectedTools,
           collectedProposals,
           collectedActions,
+          provider,
+          modelId,
         );
         let parsedResp: Record<string, unknown> = { result: resultStr };
         try {
