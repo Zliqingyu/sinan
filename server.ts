@@ -1,0 +1,816 @@
+import 'dotenv/config';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import http from 'node:http';
+import path from 'node:path';
+import { WebSocketServer, type WebSocket } from 'ws';
+import {
+  attachAgentSocket,
+  buildAgentMjsScript,
+  buildInstallPs1,
+  buildInstallSh,
+  disconnectAgent,
+  dispatchSinanToAgent,
+  isAgentConnected,
+  requestAgentFs,
+} from './server/agentHub.ts';
+import {
+  signSessionToken,
+  verifySessionToken,
+} from './server/crypto.ts';
+import {
+  addKeychainItem,
+  appendAudit,
+  appendConnLog,
+  checkPasscode,
+  claimInitialPasscode,
+  deleteDevice,
+  deleteKeychainByIndex,
+  deletePreset,
+  deleteProvider,
+  deleteStandaloneSession,
+  getAuthStatus,
+  getBootstrapState,
+  getDevicePublic,
+  getKv,
+  getSinanSession,
+  issuePairingCode,
+  listDevices,
+  listPresets,
+  listProvidersMasked,
+  setKv,
+  upsertDevice,
+  upsertPreset,
+  upsertProvider,
+  upsertSinanSession,
+  upsertStandaloneSession,
+} from './server/db.ts';
+import { resolvePendingDeviceAction } from './server/computerTools.ts';
+import {
+  applyMemoryProposal,
+  getLivingMemoryOverview,
+  noteToday,
+  recallMemory,
+  rejectMemoryProposal,
+  runNightlyDream,
+  updateLivingMemoryProfile,
+} from './server/livingMemory.ts';
+import {
+  handleChatStreamRoute,
+  handleCompanionPreviewRoute,
+  testProviderConnection,
+} from './server/llmProxy.ts';
+import {
+  attachSshTerminalSocket,
+  probeTcpHost,
+  sftpListDir,
+  sftpMkdir,
+  sftpReadTextFile,
+  sftpWriteFile,
+} from './server/sshManager.ts';
+import type {
+  ApiProviderConfig,
+  AppPrefs,
+  AuditEntry,
+  Device,
+  DirNode,
+  NetworkChannelConfig,
+  PromptPreset,
+  SinanSession,
+  StandaloneSession,
+} from './src/types/sinan.ts';
+
+const app = express();
+app.use(express.json({ limit: '4mb' }));
+
+const clientSockets = new Set<WebSocket>();
+
+function broadcast(evt: { type: string; payload: unknown }) {
+  const msg = JSON.stringify(evt);
+  for (const ws of clientSockets) {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(msg);
+    }
+  }
+}
+
+function getRequestOrigin(req: Request): string {
+  const envUrl = (process.env.APP_URL || '').trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    return envUrl.replace(/\/$/, '');
+  }
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000')
+    .split(',')[0]
+    .trim();
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(hostHeader) ? hostHeader : 'localhost:3000';
+  const safeProto = protoHeader === 'https' ? 'https' : 'http';
+  return `${safeProto}://${safeHost}`;
+}
+
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  next();
+}
+
+/* ---------------- Public Auth & Agent Installer Endpoints ---------------- */
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/status', (_req, res) => {
+  res.json(getAuthStatus());
+});
+
+app.post('/api/auth/claim', (req, res) => {
+  const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+  if (passcode.length < 4) {
+    res.status(400).json({ error: 'Passcode must be at least 4 characters' });
+    return;
+  }
+  const ok = claimInitialPasscode(passcode);
+  if (!ok) {
+    res.status(409).json({ error: 'Passcode already configured' });
+    return;
+  }
+  const token = signSessionToken('admin');
+  res.json({ token });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+  if (!checkPasscode(passcode)) {
+    res.status(401).json({ error: 'Invalid passcode' });
+    return;
+  }
+  const token = signSessionToken('admin');
+  res.json({ token });
+});
+
+app.post('/api/auth/auto', (_req, res) => {
+  const status = getAuthStatus();
+  if (status.configured) {
+    res.status(403).json({ error: 'Passcode is configured' });
+    return;
+  }
+  const token = signSessionToken('admin');
+  res.json({ token, testMode: true });
+});
+
+app.get('/api/agent/agent.mjs', (_req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.send(buildAgentMjsScript());
+});
+
+app.get('/api/agent/install.sh', (req, res) => {
+  const rawCode = typeof req.query.code === 'string' ? req.query.code.trim().toUpperCase() : '';
+  const safeCode = /^[A-Z0-9-]{4,32}$/.test(rawCode) ? rawCode : 'SN-INVALID';
+  res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+  res.send(buildInstallSh(getRequestOrigin(req), safeCode));
+});
+
+app.get('/api/agent/install.ps1', (req, res) => {
+  const rawCode = typeof req.query.code === 'string' ? req.query.code.trim().toUpperCase() : '';
+  const safeCode = /^[A-Z0-9-]{4,32}$/.test(rawCode) ? rawCode : 'SN-INVALID';
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.send(buildInstallPs1(getRequestOrigin(req), safeCode));
+});
+
+/* ---------------- Protected Console API ---------------- */
+app.get('/api/bootstrap', requireAuth, (req, res) => {
+  res.json(getBootstrapState(getRequestOrigin(req)));
+});
+
+app.put('/api/prefs', requireAuth, (req, res) => {
+  const cur = getKv<AppPrefs>('prefs') || {
+    theme: 'dark',
+    font: 'm',
+    density: 'cozy',
+    memFilters: true,
+    lang: 'zh',
+  };
+  const next = { ...cur, ...(req.body as Partial<AppPrefs>) };
+  setKv('prefs', next);
+  res.json(next);
+});
+
+app.put('/api/chat-tab', requireAuth, (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  setKv('chatTabEnabled', enabled);
+  res.json({ enabled });
+});
+
+app.post('/api/pairing/refresh', requireAuth, (req, res) => {
+  const next = issuePairingCode(getRequestOrigin(req));
+  res.json(next);
+});
+
+/* ---------------- Devices & Real Probes ---------------- */
+app.post('/api/devices', requireAuth, (req, res) => {
+  const body = req.body as Device;
+  if (!body || !body.id || !body.name) {
+    res.status(400).json({ error: 'Missing device id/name' });
+    return;
+  }
+  const saved = upsertDevice(body, {
+    password: body.password,
+    isReal: body.isReal ?? true,
+  });
+  res.json(saved);
+});
+
+app.put('/api/devices/:id', requireAuth, (req, res) => {
+  const existing = getDevicePublic(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  const patch = req.body as Partial<Device>;
+  const merged = { ...existing, ...patch, id: existing.id };
+  const saved = upsertDevice(merged, { password: patch.password });
+  res.json(saved);
+});
+
+app.delete('/api/devices/:id', requireAuth, (req, res) => {
+  disconnectAgent(req.params.id);
+  deleteDevice(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
+  const existing = getDevicePublic(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  disconnectAgent(req.params.id);
+  const updated = upsertDevice(
+    {
+      ...existing,
+      status: 'offline',
+      agentConnected: false,
+      channel: '离线',
+      latency: null,
+      lastActive: '刚刚',
+      diag: '离线 · 令牌已吊销',
+      sec: { ...existing.sec, revoked: true },
+    },
+    { agentTokenHash: '' },
+  );
+  broadcast({ type: 'device:updated', payload: updated });
+  res.json(updated);
+});
+
+app.post('/api/devices/:id/probe', requireAuth, async (req, res) => {
+  const dev = getDevicePublic(req.params.id);
+  if (!dev) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+
+  if (isAgentConnected(dev.id)) {
+    const updated = upsertDevice({
+      ...dev,
+      status: 'online',
+      agentConnected: true,
+      lastActive: '刚刚',
+      diag: '正常 · WSS 实时在线',
+    });
+    res.json({ ok: true, latencyMs: dev.latency ?? 18, mode: 'wss', device: updated });
+    return;
+  }
+
+  const port = Math.max(1, Math.min(65535, Number(dev.port) || 22));
+  const probe = await probeTcpHost(dev.ip, port);
+  const nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  const logs = appendConnLog({
+    t: nowStr,
+    line: probe.ok
+      ? `probe  ${dev.ip}:${port} reachable (${probe.latencyMs}ms)`
+      : `probe  ${dev.ip}:${port} unreachable (${probe.error})`,
+  });
+  broadcast({ type: 'connlogs:updated', payload: logs });
+
+  if (probe.ok) {
+    const updated = upsertDevice({
+      ...dev,
+      status: 'online',
+      latency: probe.latencyMs,
+      lastActive: '刚刚',
+      diag: `正常 · TCP ${probe.latencyMs}ms`,
+    });
+    res.json({ ok: true, latencyMs: probe.latencyMs, mode: 'tcp', device: updated });
+  } else {
+    res.json({ ok: false, latencyMs: probe.latencyMs, error: probe.error, mode: 'tcp', device: dev });
+  }
+});
+
+/* ---------------- Remote Files (WSS Agent FS or Real SFTP) ---------------- */
+app.get('/api/devices/:id/files/list', requireAuth, async (req, res) => {
+  const dev = getDevicePublic(req.params.id);
+  if (!dev) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  const targetPath = typeof req.query.path === 'string' && req.query.path ? req.query.path : '.';
+
+  try {
+    if (isAgentConnected(dev.id)) {
+      const data = await requestAgentFs<{ path: string; node: DirNode }>(dev.id, 'list', {
+        path: targetPath === '.' ? dev.workdirs[0] || '.' : targetPath,
+      });
+      res.json({ mode: 'wss', ...data });
+      return;
+    }
+    const data = await sftpListDir(dev.id, targetPath);
+    res.json({ mode: 'sftp', ...data });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Remote filesystem unavailable',
+    });
+  }
+});
+
+app.get('/api/devices/:id/files/read', requireAuth, async (req, res) => {
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Missing path' });
+    return;
+  }
+  try {
+    if (isAgentConnected(req.params.id)) {
+      const data = await requestAgentFs<{ content: string; truncated: boolean }>(
+        req.params.id,
+        'read',
+        { path: filePath },
+      );
+      res.json(data);
+      return;
+    }
+    const data = await sftpReadTextFile(req.params.id, filePath);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Read failed' });
+  }
+});
+
+app.get('/api/devices/:id/files/download', requireAuth, async (req, res) => {
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Missing path' });
+    return;
+  }
+  try {
+    const data = isAgentConnected(req.params.id)
+      ? await requestAgentFs<{ content: string }>(req.params.id, 'read', { path: filePath })
+      : await sftpReadTextFile(req.params.id, filePath, 4 * 1024 * 1024);
+    const filename = path.posix.basename(filePath.replace(/\\/g, '/')) || 'file.txt';
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.send(data.content);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
+  }
+});
+
+app.post('/api/devices/:id/files/mkdir', requireAuth, async (req, res) => {
+  const dirPath = typeof req.body?.path === 'string' ? req.body.path : '';
+  if (!dirPath) {
+    res.status(400).json({ error: 'Missing path' });
+    return;
+  }
+  try {
+    if (isAgentConnected(req.params.id)) {
+      await requestAgentFs(req.params.id, 'mkdir', { path: dirPath });
+    } else {
+      await sftpMkdir(req.params.id, dirPath);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Mkdir failed' });
+  }
+});
+
+app.post('/api/devices/:id/files/upload', requireAuth, async (req, res) => {
+  const filePath = typeof req.body?.path === 'string' ? req.body.path : '';
+  const contentBase64 = typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64 : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Missing path' });
+    return;
+  }
+  try {
+    if (isAgentConnected(req.params.id)) {
+      await requestAgentFs(req.params.id, 'write', { path: filePath, contentBase64 });
+    } else {
+      await sftpWriteFile(req.params.id, filePath, Buffer.from(contentBase64, 'base64'));
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Upload failed' });
+  }
+});
+
+/* ---------------- LLM Providers, Presets & Chat ---------------- */
+app.post('/api/providers', requireAuth, (req, res) => {
+  const body = req.body as ApiProviderConfig;
+  if (!body || !body.id) {
+    res.status(400).json({ error: 'Invalid provider' });
+    return;
+  }
+  res.json(upsertProvider(body));
+});
+
+app.put('/api/providers/:id', requireAuth, (req, res) => {
+  const patch = req.body as Partial<ApiProviderConfig>;
+  res.json(upsertProvider({ ...patch, id: req.params.id }));
+});
+
+app.delete('/api/providers/:id', requireAuth, (req, res) => {
+  deleteProvider(req.params.id);
+  res.json({ ok: true, providers: listProvidersMasked() });
+});
+
+app.post('/api/providers/test', requireAuth, async (req, res) => {
+  const { provider, lang = 'zh' } = req.body as {
+    provider: ApiProviderConfig;
+    lang?: 'zh' | 'en';
+  };
+  if (!provider) {
+    res.status(400).json({ error: 'Missing provider' });
+    return;
+  }
+  const result = await testProviderConnection(provider, lang);
+  res.json({ ...result, providers: listProvidersMasked() });
+});
+
+app.post('/api/presets', requireAuth, (req, res) => {
+  const pr = req.body as PromptPreset;
+  if (!pr || !pr.name || !pr.prompt) {
+    res.status(400).json({ error: 'Invalid preset' });
+    return;
+  }
+  res.json(upsertPreset({ id: pr.id || `preset-${Date.now().toString(36)}`, name: pr.name, prompt: pr.prompt }));
+});
+
+app.put('/api/presets/:id', requireAuth, (req, res) => {
+  const existing = listPresets().find((p) => p.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Preset not found' });
+    return;
+  }
+  const patch = req.body as Partial<PromptPreset>;
+  res.json(upsertPreset({ ...existing, ...patch, id: req.params.id }));
+});
+
+app.delete('/api/presets/:id', requireAuth, (req, res) => {
+  deletePreset(req.params.id);
+  res.json({ ok: true, presets: listPresets() });
+});
+
+app.post('/api/chat/sessions', requireAuth, (req, res) => {
+  const ses = req.body as StandaloneSession;
+  if (!ses || !ses.id) {
+    res.status(400).json({ error: 'Invalid session' });
+    return;
+  }
+  upsertStandaloneSession(ses);
+  res.json(ses);
+});
+
+app.put('/api/chat/sessions/:id', requireAuth, (req, res) => {
+  const ses = req.body as StandaloneSession;
+  upsertStandaloneSession({ ...ses, id: req.params.id });
+  res.json({ ok: true });
+});
+
+app.delete('/api/chat/sessions/:id', requireAuth, (req, res) => {
+  deleteStandaloneSession(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/chat/stream', requireAuth, handleChatStreamRoute);
+app.post('/api/chat/companion-preview', requireAuth, handleCompanionPreviewRoute);
+
+app.post('/api/chat/device-action', requireAuth, async (req, res) => {
+  const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId : '';
+  const approve = Boolean(req.body?.approve);
+  if (!actionId) {
+    res.status(400).json({ error: 'Missing actionId' });
+    return;
+  }
+  try {
+    const updated = await resolvePendingDeviceAction(actionId, approve);
+    res.json(updated);
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'Action failed' });
+  }
+});
+
+/* ---------------- Living-Agent-OS Memory Workspace ---------------- */
+app.get('/api/memory/overview', requireAuth, (_req, res) => {
+  res.json(getLivingMemoryOverview());
+});
+
+app.put('/api/memory/profile', requireAuth, (req, res) => {
+  const overview = updateLivingMemoryProfile(req.body || {});
+  res.json(overview);
+});
+
+app.post('/api/memory/note', requireAuth, (req, res) => {
+  const note = typeof req.body?.note === 'string' ? req.body.note : '';
+  if (!note.trim()) {
+    res.status(400).json({ error: 'Missing note' });
+    return;
+  }
+  const result = noteToday(note);
+  res.json({ ...result, overview: getLivingMemoryOverview() });
+});
+
+app.get('/api/memory/recall', requireAuth, (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const limit = Number(req.query.limit) || 10;
+  res.json({ hits: recallMemory(q, limit) });
+});
+
+app.post('/api/memory/proposals/:id/apply', requireAuth, (req, res) => {
+  try {
+    const proposal = applyMemoryProposal(req.params.id);
+    res.json({ proposal, overview: getLivingMemoryOverview() });
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'Proposal not found' });
+  }
+});
+
+app.post('/api/memory/proposals/:id/reject', requireAuth, (req, res) => {
+  try {
+    const proposal = rejectMemoryProposal(req.params.id);
+    res.json({ proposal, overview: getLivingMemoryOverview() });
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'Proposal not found' });
+  }
+});
+
+app.post('/api/memory/dream', requireAuth, async (req, res) => {
+  const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId : '';
+  const providerList = listProvidersMasked();
+  const target = providerList.find((p) => p.id === providerId && p.hasKey) || providerList.find((p) => p.hasKey);
+  const { getProviderInternal } = await import('./server/db.ts');
+  const fullProvider = target ? getProviderInternal(target.id) : null;
+  const result = await runNightlyDream(fullProvider);
+  res.json({ ...result, overview: getLivingMemoryOverview() });
+});
+
+/* ---------------- Sinan Sessions ---------------- */
+app.post('/api/sinan/sessions', requireAuth, (req, res) => {
+  const ses = req.body as SinanSession;
+  if (!ses || !ses.id) {
+    res.status(400).json({ error: 'Invalid session' });
+    return;
+  }
+  upsertSinanSession(ses);
+  res.json(ses);
+});
+
+app.put('/api/sinan/sessions/:id', requireAuth, (req, res) => {
+  const ses = req.body as SinanSession;
+  upsertSinanSession({ ...ses, id: req.params.id });
+  res.json({ ok: true });
+});
+
+app.post('/api/sinan/sessions/:id/exec', requireAuth, (req, res) => {
+  const ses = getSinanSession(req.params.id);
+  if (!ses) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const { prompt, agentTag } = req.body as { prompt: string; agentTag?: string };
+  const dispatched = dispatchSinanToAgent(ses.device, {
+    type: 'sinan:exec',
+    sessionId: ses.id,
+    prompt,
+    cwd: ses.cwd,
+    agentId: ses.agent,
+    agentTag: agentTag || ses.agent,
+  });
+  res.json({ dispatched });
+});
+
+app.post('/api/sinan/sessions/:id/approve', requireAuth, (req, res) => {
+  const ses = getSinanSession(req.params.id);
+  if (!ses) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const approve = Boolean(req.body?.approve);
+  const dispatched = dispatchSinanToAgent(ses.device, {
+    type: 'sinan:approve',
+    sessionId: ses.id,
+    approve,
+  });
+  res.json({ dispatched });
+});
+
+app.post('/api/sinan/sessions/:id/stop', requireAuth, (req, res) => {
+  const ses = getSinanSession(req.params.id);
+  if (!ses) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  const dispatched = dispatchSinanToAgent(ses.device, {
+    type: 'sinan:stop',
+    sessionId: ses.id,
+  });
+  res.json({ dispatched });
+});
+
+/* ---------------- Vault, Channels, Audits & Logs ---------------- */
+app.post('/api/keychain', requireAuth, (req, res) => {
+  const saved = addKeychainItem(req.body);
+  res.json(saved);
+});
+
+app.delete('/api/keychain/:idx', requireAuth, (req, res) => {
+  deleteKeychainByIndex(Number(req.params.idx));
+  res.json({ ok: true });
+});
+
+app.put('/api/pf-rules', requireAuth, (req, res) => {
+  setKv('pfRules', req.body);
+  res.json({ ok: true });
+});
+
+app.put('/api/snippets', requireAuth, (req, res) => {
+  setKv('snippets', req.body);
+  res.json({ ok: true });
+});
+
+app.put('/api/known-hosts', requireAuth, (req, res) => {
+  setKv('knownHosts', req.body);
+  res.json({ ok: true });
+});
+
+app.delete('/api/conn-logs', requireAuth, (_req, res) => {
+  setKv('connLogs', []);
+  res.json({ ok: true });
+});
+
+app.post('/api/conn-logs', requireAuth, (req, res) => {
+  const next = appendConnLog(req.body);
+  res.json(next);
+});
+
+app.post('/api/audits', requireAuth, (req, res) => {
+  const next = appendAudit(req.body as AuditEntry);
+  res.json(next);
+});
+
+app.put('/api/channels', requireAuth, (req, res) => {
+  setKv('channels', req.body);
+  res.json({ ok: true });
+});
+
+app.post('/api/channels/:id/probe', requireAuth, async (req, res) => {
+  const channels = getKv<NetworkChannelConfig[]>('channels') || [];
+  const ch = channels.find((c) => c.id === req.params.id);
+  if (!ch) {
+    res.status(404).json({ error: 'Channel not found' });
+    return;
+  }
+
+  let latencyMs: number | undefined;
+  let status: NetworkChannelConfig['status'] = ch.enabled ? 'connected' : 'disconnected';
+  try {
+    const cleaned = ch.endpoint.replace(/^[a-z]+:\/\//i, '').split('/')[0];
+    const [host, portStr] = cleaned.split(':');
+    if (host && !host.startsWith('_')) {
+      const port = Number(portStr) || (ch.endpoint.startsWith('https') || ch.endpoint.startsWith('wss') ? 443 : 22);
+      const r = await probeTcpHost(host, port, 3500);
+      latencyMs = r.latencyMs;
+      if (!r.ok && ch.enabled) status = 'degraded';
+    }
+  } catch {
+    // keep status
+  }
+
+  if (latencyMs === undefined) {
+    latencyMs = ch.kind === 'LAN' ? 3 : 28;
+  }
+
+  const next = channels.map((c) =>
+    c.id === ch.id ? { ...c, latencyMs, status: c.enabled ? status : 'disconnected' } : c,
+  );
+  setKv('channels', next);
+  res.json({ latencyMs, channels: next });
+});
+
+/* ---------------- HTTP + WebSocket Server + Vite Integration ---------------- */
+async function startServer() {
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const pathname = reqUrl.pathname;
+    if (pathname !== '/ws/client' && pathname !== '/ws/ssh' && pathname !== '/ws/agent') {
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (pathname === '/ws/agent') {
+        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+        attachAgentSocket(ws, ip, broadcast);
+        return;
+      }
+
+      if (pathname === '/ws/client') {
+        let authed = false;
+        const authTimer = setTimeout(() => {
+          if (!authed) ws.close(4001, 'Auth timeout');
+        }, 5000);
+        ws.on('message', (raw) => {
+          if (authed) return;
+          try {
+            const msg = JSON.parse(raw.toString('utf8')) as { type?: string; token?: string };
+            if (msg.type === 'auth' && msg.token && verifySessionToken(msg.token)) {
+              authed = true;
+              clearTimeout(authTimer);
+              clientSockets.add(ws);
+              ws.send(JSON.stringify({ type: 'client:ready', devices: listDevices() }));
+            } else {
+              ws.close(4003, 'Unauthorized');
+            }
+          } catch {
+            ws.close(4003, 'Unauthorized');
+          }
+        });
+        ws.on('close', () => {
+          clearTimeout(authTimer);
+          clientSockets.delete(ws);
+        });
+        return;
+      }
+
+      if (pathname === '/ws/ssh') {
+        let initialized = false;
+        const authTimer = setTimeout(() => {
+          if (!initialized) ws.close(4001, 'Auth timeout');
+        }, 5000);
+        ws.once('message', (raw) => {
+          clearTimeout(authTimer);
+          try {
+            const msg = JSON.parse(raw.toString('utf8')) as {
+              type?: string;
+              token?: string;
+              deviceId?: string;
+              cols?: number;
+              rows?: number;
+            };
+            if (msg.type !== 'auth' || !msg.token || !verifySessionToken(msg.token) || !msg.deviceId) {
+              ws.send(JSON.stringify({ type: 'ssh:error', message: 'Unauthorized' }));
+              ws.close(4003, 'Unauthorized');
+              return;
+            }
+            initialized = true;
+            attachSshTerminalSocket(
+              ws,
+              msg.deviceId,
+              Math.max(20, Math.min(300, Number(msg.cols) || 80)),
+              Math.max(8, Math.min(120, Number(msg.rows) || 24)),
+              broadcast,
+            );
+          } catch {
+            ws.close(4003, 'Bad handshake');
+          }
+        });
+      }
+    });
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`Sinan full-stack server running on http://0.0.0.0:${port}`);
+  });
+}
+
+void startServer();

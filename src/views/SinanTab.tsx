@@ -1,0 +1,1289 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Compass,
+  Copy,
+  Download,
+  FolderOpen,
+  Maximize2,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Search,
+  Square,
+  Terminal,
+  Zap,
+} from 'lucide-react';
+import { MarkdownLite } from '../components/MarkdownLite';
+import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
+import { AppHeader } from '../components/UiPrimitives';
+import { QUICK_PROMPTS } from '../data/mockData';
+import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
+import type { AgentDef, AuditEntry, Device, RouteState, SinanSession } from '../types/sinan';
+
+interface SinanTabProps {
+  lang: Lang;
+  route: Extract<RouteState, { tab: 'sinan' }>;
+  devices: Device[];
+  agents: AgentDef[];
+  sessions: SinanSession[];
+  audits: AuditEntry[];
+  streamingSessionId: string | null;
+  sesFilter: { device: string; agent: string; q: string };
+  onChangeFilter: (patch: Partial<{ device: string; agent: string; q: string }>) => void;
+  onNavigate: (r: RouteState) => void;
+  onBack: () => void;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
+  onCopy: (text: string, msg?: string) => void;
+  onCreateSession: (devId: string, agentId: string, task: string, cwd?: string) => void;
+  onSendMessage: (sesId: string, text: string) => void;
+  onStopStream: (sesId: string) => void;
+  onUpdateSessionCwd: (sesId: string, cwd: string) => void;
+  onToolDecision: (sesId: string, msgIdx: number, approve: boolean) => void;
+  onOpenAudit: () => void;
+}
+
+export const SinanTab: React.FC<SinanTabProps> = ({
+  lang,
+  route,
+  devices,
+  agents,
+  sessions,
+  audits,
+  streamingSessionId,
+  sesFilter,
+  onChangeFilter,
+  onNavigate,
+  onBack,
+  onToast,
+  onCopy,
+  onCreateSession,
+  onSendMessage,
+  onStopStream,
+  onUpdateSessionCwd,
+  onToolDecision,
+  onOpenAudit,
+}) => {
+  const en = lang === 'en';
+  const [devSheetOpen, setDevSheetOpen] = useState(false);
+  const [agSheetOpen, setAgSheetOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState<'run' | 'audit' | null>(null);
+  const [newSesOpen, setNewSesOpen] = useState(false);
+  const [newDevId, setNewDevId] = useState('');
+  const [newCwd, setNewCwd] = useState('');
+  const [newAgId, setNewAgId] = useState('claude');
+  const [newTask, setNewTask] = useState('');
+
+  // Chat state
+  const [composerText, setComposerText] = useState('');
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [fullLogModal, setFullLogModal] = useState<{ title: string; content: string } | null>(null);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const [quickCmdSheetOpen, setQuickCmdSheetOpen] = useState(false);
+  const [cwdSheetOpen, setCwdSheetOpen] = useState(false);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeSession = useMemo(() => {
+    if (route.view !== 'chat') return null;
+    return sessions.find((s) => s.id === route.id) ?? null;
+  }, [route, sessions]);
+
+  useEffect(() => {
+    if (route.view === 'chat' && transcriptRef.current) {
+      const el = transcriptRef.current;
+      el.scrollTop = el.scrollHeight;
+      setShowJumpBottom(false);
+    }
+  }, [route.view, activeSession?.id]);
+
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || route.view !== 'chat') return;
+    if (el.scrollTop + el.clientHeight > el.scrollHeight - 200) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeSession?.messages, route.view]);
+
+  const openNewSessionModal = () => {
+    const onlineDevs = devices.filter((d) => d.status === 'online');
+    if (!onlineDevs.length) {
+      onToast(en ? 'No online devices' : '没有在线设备', 'err');
+      return;
+    }
+    const first = onlineDevs[0];
+    setNewDevId(first.id);
+    setNewCwd(first.workdirs[0] || (first.os === 'Windows' ? `C:\\Users\\${first.user}` : `/home/${first.user || 'root'}`));
+    setNewAgId('claude');
+    setNewTask('');
+    setNewSesOpen(true);
+  };
+
+  if (route.view === 'chat' && !activeSession) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader title="Sinan" lang={lang} onBack={onBack} />
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+          <div className="text-[14px] font-medium" style={{ color: 'var(--fg-2)' }}>
+            {en ? 'Session not found' : '会话不存在'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 1. 会话聊天详情页 ---------------- */
+  if (route.view === 'chat' && activeSession) {
+    const dev = devices.find((d) => d.id === activeSession.device);
+    const ag = agents.find((a) => a.id === activeSession.agent);
+    const off = !!dev && dev.status === 'offline';
+    const busy = streamingSessionId === activeSession.id;
+    const st = sesStatusMeta(lang, activeSession.status);
+    const hasConversation = activeSession.messages.some((m) => m.t !== 'sys');
+    const activeCwd =
+      activeSession.cwd ||
+      dev?.workdirs[0] ||
+      (dev ? (dev.os === 'Windows' ? `C:\\Users\\${dev.user}` : `/home/${dev.user || 'root'}`) : '');
+
+    const handleSend = (overrideText?: string) => {
+      const txt = (overrideText ?? composerText).trim();
+      if (!txt || busy) return;
+      if (off) {
+        onToast(en ? 'Device offline' : '设备离线', 'err');
+        return;
+      }
+      if (!overrideText) {
+        setComposerText('');
+        if (textareaRef.current) textareaRef.current.style.height = 'auto';
+      }
+      onSendMessage(activeSession.id, txt);
+    };
+
+    const handleExportSession = () => {
+      const lines = [
+        `# ${lz(lang, activeSession.name)}`,
+        `> ${dev?.name || activeSession.device} · ${ag?.name || activeSession.agent}${activeCwd ? ` · ${activeCwd}` : ''}`,
+        '',
+        ...activeSession.messages.map((m) => {
+          if (m.t === 'sys') return `_${lz(lang, m.text)}_`;
+          if (m.t === 'user') return `**User:** ${m.text}`;
+          if (m.t === 'agent') return `**${m.tag}:**\n\n${m.text}`;
+          return `**Tool [${m.name}]:** \`${m.cmd}\`\n\`\`\`\n${m.out}\n\`\`\``;
+        }),
+      ];
+      onCopy(lines.join('\n\n'), en ? 'Transcript copied' : '已复制会话记录');
+      setChatMenuOpen(false);
+    };
+
+    const localizedQuickPrompts = QUICK_PROMPTS.map((q) => lz(lang, q));
+    const slashQuery =
+      composerText.startsWith('/') && !composerText.includes('\n')
+        ? composerText.slice(1).trim().toLowerCase()
+        : null;
+    const slashCmds =
+      slashQuery !== null
+        ? localizedQuickPrompts.filter((q) => !slashQuery || q.toLowerCase().includes(slashQuery))
+        : [];
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader
+          title={lz(lang, activeSession.name)}
+          sub={`${dev ? dev.name : activeSession.device} · ${ag ? ag.name : activeSession.agent}${activeCwd ? ` · ${activeCwd}` : ''}`}
+          lang={lang}
+          onBack={onBack}
+          right={
+            <div className="flex items-center gap-1 pr-1">
+              <span
+                className="px-2 py-0.5 rounded-md font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
+                style={{ background: st.bg, color: st.fg }}
+              >
+                {activeSession.status === 'running' && (
+                  <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
+                )}
+                {st.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setChatMenuOpen(true)}
+                aria-label={en ? 'Session options' : '会话选项'}
+                className="w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                style={{ color: 'var(--fg-2)' }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+          }
+        />
+
+        {off && (
+          <div
+            className="flex items-center gap-2 px-3.5 py-2 text-[12px] border-b shrink-0"
+            style={{ background: 'var(--warn-weak)', color: 'var(--warn)', borderColor: 'var(--divider)' }}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{en ? 'Device offline · Read-only' : '设备离线 · 仅查看'}</span>
+          </div>
+        )}
+
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div
+            ref={transcriptRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setShowJumpBottom(el.scrollTop + el.clientHeight < el.scrollHeight - 160);
+            }}
+            className="sn-scroll flex-1 px-3.5 md:px-6 py-3"
+          >
+            <div className="max-w-4xl mx-auto w-full space-y-3">
+            {activeSession.messages.map((m, idx) => {
+              if (m.t === 'sys') {
+                return (
+                  <div key={idx} className="flex justify-center py-0.5">
+                    <span
+                      className="px-2.5 py-0.5 rounded-full font-mono-tabular text-[11px]"
+                      style={{ background: 'var(--input)', color: 'var(--fg-3)' }}
+                    >
+                      {lz(lang, m.text)}
+                    </span>
+                  </div>
+                );
+              }
+
+              if (m.t === 'user') {
+                return (
+                  <div key={idx} className="flex flex-col items-end gap-1">
+                    <div
+                      className="max-w-[84%] px-3.5 py-2.5 rounded-[16px] rounded-br-[4px] border text-[13.5px] leading-[1.55] whitespace-pre-wrap break-words"
+                      style={{
+                        background: 'var(--accent-weak)',
+                        borderColor: 'var(--accent)',
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      {m.text}
+                    </div>
+                    <div className="flex items-center gap-3 pr-1">
+                      <button
+                        type="button"
+                        onClick={() => onCopy(m.text, en ? 'Copied' : '已复制')}
+                        className="inline-flex items-center gap-1 text-[10.5px] cursor-pointer"
+                        style={{ color: 'var(--fg-3)' }}
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{en ? 'Copy' : '复制'}</span>
+                      </button>
+                      {!off && !busy && (
+                        <button
+                          type="button"
+                          onClick={() => handleSend(m.text)}
+                          className="inline-flex items-center gap-1 text-[10.5px] cursor-pointer"
+                          style={{ color: 'var(--fg-3)' }}
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>{en ? 'Resend' : '重发'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (m.t === 'agent') {
+                return (
+                  <div key={idx} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                        {m.tag}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onCopy(m.text, en ? 'Copied' : '已复制')}
+                        aria-label={en ? 'Copy reply' : '复制回复'}
+                        className="inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                        style={{ color: 'var(--fg-3)' }}
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{en ? 'Copy' : '复制'}</span>
+                      </button>
+                    </div>
+                    <div
+                      className="px-3.5 py-2.5 rounded-2xl border"
+                      style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      <MarkdownLite lang={lang} text={m.text} onCopyCode={(c) => onCopy(c, en ? 'Code copied' : '已复制代码')} />
+                      {streamingSessionId === activeSession.id && idx === activeSession.messages.length - 1 && (
+                        <span className="sn-cursor" />
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              // Tool Card
+              const key = `${activeSession.id}-${idx}`;
+              const isOpen = expandedTools[key] ?? m.state === 'wait';
+              const fullOut = (m.cmd ? `$ ${m.cmd}\n` : '') + (m.out || '');
+
+              return (
+                <div
+                  key={idx}
+                  className="w-full rounded-2xl border overflow-hidden"
+                  style={{
+                    background: 'var(--raised)',
+                    borderColor: m.state === 'wait' ? 'var(--warn)' : 'var(--divider)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedTools((prev) => ({ ...prev, [key]: !isOpen }))}
+                    className="w-full min-h-[44px] px-3 py-1.5 flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <Terminal className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                    <span className="flex-1 min-w-0 font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg)' }}>
+                      {m.name} · {m.cmd}
+                    </span>
+
+                    {m.state === 'done' && (
+                      <span
+                        className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold shrink-0"
+                        style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}
+                      >
+                        {en ? `Done ${m.ms}` : `完成 ${m.ms}`}
+                      </span>
+                    )}
+                    {m.state === 'running' && (
+                      <span
+                        className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                        style={{ background: 'var(--running-weak)', color: 'var(--running)' }}
+                      >
+                        <RefreshCw className="w-3 h-3 sn-spin" />
+                        <span>{en ? 'Running' : '运行中'}</span>
+                      </span>
+                    )}
+                    {m.state === 'wait' && (
+                      <span
+                        className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold shrink-0"
+                        style={{ background: 'var(--warn-weak)', color: 'var(--warn)' }}
+                      >
+                        {en ? 'Waiting' : '待确认'}
+                      </span>
+                    )}
+                    {m.state === 'fail' && (
+                      <span
+                        className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold shrink-0"
+                        style={{ background: 'var(--err-weak)', color: 'var(--err)' }}
+                      >
+                        {en ? 'Failed' : '失败'}
+                      </span>
+                    )}
+
+                    <ChevronRight
+                      className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+                      style={{ color: 'var(--fg-3)' }}
+                    />
+                  </button>
+
+                  {isOpen && (
+                    <div className="px-3 pb-3 space-y-2">
+                      <div
+                        className="relative rounded-xl border"
+                        style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)' }}
+                      >
+                        <div className="absolute top-1 right-1 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onCopy(fullOut, en ? 'Output copied' : '已复制命令输出')}
+                            aria-label={en ? 'Copy output' : '复制输出'}
+                            className="w-7 h-7 rounded inline-flex items-center justify-center cursor-pointer"
+                            style={{ color: 'var(--fg-3)', background: 'var(--code-bg)' }}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFullLogModal({ title: en ? `${m.name} Output` : `${m.name} 输出详情`, content: fullOut })}
+                            aria-label={en ? 'Expand output' : '全屏查看'}
+                            className="w-7 h-7 rounded inline-flex items-center justify-center cursor-pointer"
+                            style={{ color: 'var(--fg-3)', background: 'var(--code-bg)' }}
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <pre
+                          className="m-0 p-2.5 pr-16 max-h-[140px] overflow-auto font-mono-tabular text-[11px] leading-[1.6] whitespace-pre-wrap break-all"
+                          style={{ color: 'var(--code-fg)' }}
+                        >
+                          {fullOut || (en ? '(Waiting for output…)' : '（等待输出…）')}
+                        </pre>
+                      </div>
+
+                      {m.state === 'wait' && (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onToolDecision(activeSession.id, idx, true)}
+                            className="flex-1 min-h-[42px] rounded-xl text-[13px] font-semibold cursor-pointer"
+                            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                          >
+                            {en ? 'Approve' : '确认执行'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToolDecision(activeSession.id, idx, false)}
+                            className="flex-1 min-h-[42px] rounded-xl border text-[13px] font-medium cursor-pointer"
+                            style={{ borderColor: 'var(--err)', color: 'var(--err)' }}
+                          >
+                            {en ? 'Reject' : '拒绝'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {!hasConversation && (
+              <div className="pt-4 space-y-2">
+                <div className="text-[11.5px] font-medium px-1" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Quick Prompts' : '常用指令'}
+                </div>
+                {localizedQuickPrompts.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={off}
+                    onClick={() => handleSend(q)}
+                    className="w-full px-3.5 py-2.5 rounded-2xl border text-left text-[13px] cursor-pointer disabled:opacity-45"
+                    style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {streamingSessionId === activeSession.id &&
+              activeSession.messages[activeSession.messages.length - 1]?.t !== 'agent' && (
+                <div className="flex justify-start">
+                  <div
+                    className="inline-flex gap-1.5 px-3.5 py-3 rounded-[14px] rounded-bl-[4px] border"
+                    style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+                  >
+                    <i className="w-1.5 h-1.5 rounded-full sn-typing-dot" style={{ background: 'var(--fg-3)' }} />
+                    <i className="w-1.5 h-1.5 rounded-full sn-typing-dot" style={{ background: 'var(--fg-3)' }} />
+                    <i className="w-1.5 h-1.5 rounded-full sn-typing-dot" style={{ background: 'var(--fg-3)' }} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showJumpBottom && (
+            <button
+              type="button"
+              onClick={() => transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' })}
+              aria-label={en ? 'Scroll to bottom' : '跳到底部'}
+              className="absolute right-3.5 bottom-3 z-10 w-10 h-10 rounded-full border grid place-items-center shadow-lg cursor-pointer"
+              style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* 底部输入卡片（支持 `/` 快捷指令与工作目录切换） */}
+        <div
+          className="px-3 md:px-6 pt-1 shrink-0"
+          style={{
+            background: 'var(--bg)',
+            paddingBottom: 'calc(10px + max(var(--safe-bottom), 6px))',
+          }}
+        >
+          <div className="max-w-4xl mx-auto w-full">
+          {slashQuery !== null && slashCmds.length > 0 && (
+            <div
+              className="mb-2 rounded-2xl border overflow-hidden divide-y shadow-lg max-h-[160px] overflow-y-auto"
+              style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+            >
+              {slashCmds.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={off}
+                  onClick={() => {
+                    setComposerText(q);
+                    textareaRef.current?.focus();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-[13px] cursor-pointer"
+                  style={{ color: 'var(--fg)' }}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="rounded-[20px] border p-2.5 space-y-2"
+            style={{ background: 'var(--raised)', borderColor: 'var(--divider)', boxShadow: 'var(--shadow-1)' }}
+          >
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              disabled={off}
+              value={composerText}
+              onChange={(e) => {
+                setComposerText(e.target.value);
+                e.target.style.height = 'auto';
+                e.target.style.height = `${Math.min(108, e.target.scrollHeight)}px`;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              placeholder={off ? (en ? 'Device offline' : '设备离线') : en ? 'Send message' : '发送消息'}
+              aria-label={en ? 'Send message' : '发送消息'}
+              className="w-full min-h-[36px] max-h-[108px] px-1.5 py-1 bg-transparent border-0 text-[14px] leading-snug outline-none resize-none"
+              style={{ color: 'var(--fg)' }}
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {activeCwd && (
+                  <button
+                    type="button"
+                    onClick={() => setCwdSheetOpen(true)}
+                    className="min-h-[32px] max-w-[190px] px-2.5 rounded-full border font-mono-tabular text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      background: 'var(--input)',
+                      borderColor: 'var(--divider)',
+                      color: 'var(--fg-2)',
+                    }}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                    <span className="truncate">{activeCwd}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={off}
+                  onClick={() => setQuickCmdSheetOpen(true)}
+                  aria-label={en ? 'Quick Prompts' : '快捷指令'}
+                  className="w-9 h-9 rounded-full border grid place-items-center cursor-pointer disabled:opacity-40"
+                  style={{
+                    background: 'var(--input)',
+                    borderColor: 'var(--divider)',
+                    color: 'var(--fg-2)',
+                  }}
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={(off && !busy) || (!busy && !composerText.trim())}
+                  onClick={busy ? () => onStopStream(activeSession.id) : () => handleSend()}
+                  aria-label={busy ? (en ? 'Stop' : '停止') : en ? 'Send' : '发送'}
+                  className="w-9 h-9 rounded-full grid place-items-center cursor-pointer disabled:opacity-40"
+                  style={
+                    busy
+                      ? { background: 'transparent', border: '1px solid var(--err)', color: 'var(--err)' }
+                      : { background: 'var(--accent-solid)', color: 'var(--on-accent)' }
+                  }
+                >
+                  {busy ? <Square className="w-3.5 h-3.5" /> : <ArrowUp className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+
+        <BottomSheet
+          open={quickCmdSheetOpen}
+          title={en ? 'Quick Prompts' : '快捷指令'}
+          lang={lang}
+          onClose={() => setQuickCmdSheetOpen(false)}
+        >
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            {localizedQuickPrompts.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => {
+                  setQuickCmdSheetOpen(false);
+                  handleSend(q);
+                }}
+                className="w-full min-h-[46px] px-1 py-2.5 text-left text-[13.5px] cursor-pointer"
+                style={{ color: 'var(--fg)' }}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={cwdSheetOpen}
+          title={en ? 'Working Directory' : '工作路径'}
+          lang={lang}
+          onClose={() => setCwdSheetOpen(false)}
+        >
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            {Array.from(new Set([...(dev?.workdirs || []), ...(activeCwd ? [activeCwd] : [])])).map((dir) => {
+              const selected = activeCwd === dir;
+              return (
+                <button
+                  key={dir}
+                  type="button"
+                  onClick={() => {
+                    onUpdateSessionCwd(activeSession.id, dir);
+                    setCwdSheetOpen(false);
+                    onToast(en ? `Directory: ${dir}` : `已切换路径：${dir}`);
+                  }}
+                  className="w-full min-h-[46px] px-1 flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <Check
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--accent)', opacity: selected ? 1 : 0 }}
+                  />
+                  <span className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
+                    {dir}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={chatMenuOpen}
+          title={en ? 'Session' : '会话管理'}
+          lang={lang}
+          onClose={() => setChatMenuOpen(false)}
+        >
+          <div
+            className="rounded-2xl border overflow-hidden divide-y"
+            style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+          >
+            <button
+              type="button"
+              onClick={handleExportSession}
+              className="w-full min-h-[48px] px-3.5 flex items-center justify-between text-[13.5px] cursor-pointer"
+              style={{ color: 'var(--fg)' }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Download className="w-4 h-4" style={{ color: 'var(--fg-2)' }} />
+                <span>{en ? 'Export Transcript' : '导出会话记录'}</span>
+              </span>
+              <span className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                Markdown
+              </span>
+            </button>
+            {activeSession.status === 'running' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChatMenuOpen(false);
+                  onStopStream(activeSession.id);
+                }}
+                className="w-full min-h-[48px] px-3.5 flex items-center justify-between text-[13.5px] cursor-pointer"
+                style={{ color: 'var(--err)' }}
+              >
+                <span>{en ? 'Stop Session' : '停止会话运行'}</span>
+                <Square className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={!!fullLogModal}
+          title={fullLogModal?.title || (en ? 'Full Output' : '完整输出')}
+          lang={lang}
+          onClose={() => setFullLogModal(null)}
+          rightSlot={
+            fullLogModal ? (
+              <button
+                type="button"
+                onClick={() => onCopy(fullLogModal.content, en ? 'Copied' : '已复制全部内容')}
+                className="px-2.5 py-1.5 text-[12px] font-medium cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                {en ? 'Copy All' : '全部复制'}
+              </button>
+            ) : null
+          }
+        >
+          <pre
+            className="m-0 p-3 rounded-xl border font-mono-tabular text-[11.5px] leading-relaxed whitespace-pre-wrap break-all"
+            style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)', color: 'var(--code-fg)' }}
+          >
+            {fullLogModal?.content}
+          </pre>
+        </BottomSheet>
+      </div>
+    );
+  }
+
+  /* ---------------- 2. Sinan 会话列表页 ---------------- */
+  const filteredSessions = sessions.filter((s) => {
+    if (sesFilter.device !== 'all' && s.device !== sesFilter.device) return false;
+    if (sesFilter.agent !== 'all' && s.agent !== sesFilter.agent) return false;
+    if (sesFilter.q.trim()) {
+      const needle = sesFilter.q.trim().toLowerCase();
+      const hay =
+        lz(lang, s.name).toLowerCase() +
+        ' ' +
+        s.messages.map((m) => ('text' in m ? m.text : `${m.name} ${m.cmd}`)).join(' ').toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  });
+
+  const runningCount = sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length;
+  const devChipLabel =
+    sesFilter.device === 'all'
+      ? en
+        ? 'Devices'
+        : '全部设备'
+      : devices.find((d) => d.id === sesFilter.device)?.name || sesFilter.device;
+  const agChipLabel =
+    sesFilter.agent === 'all'
+      ? en
+        ? 'Agents'
+        : '全部 Agent'
+      : agents.find((a) => a.id === sesFilter.agent)?.name || sesFilter.agent;
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+      <AppHeader
+        title="Sinan"
+        lang={lang}
+        right={
+          <div className="flex items-center gap-1 pr-1">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen('run')}
+              aria-label={en ? 'Running tasks' : '运行中任务'}
+              className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--running)' }}
+            >
+              <Zap className="w-[20px] h-[20px]" />
+              {runningCount > 0 && (
+                <span
+                  className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"
+                  style={{ background: 'var(--running)', color: '#fff' }}
+                >
+                  {runningCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen('audit')}
+              aria-label={en ? 'Audit log' : '审计记录'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--fg-2)' }}
+            >
+              <Clock className="w-[20px] h-[20px]" />
+            </button>
+            <button
+              type="button"
+              onClick={openNewSessionModal}
+              className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+            >
+              <Plus className="w-4 h-4" />
+              <span>{en ? 'New' : '新建'}</span>
+            </button>
+          </div>
+        }
+      />
+
+      <div className="sn-scroll flex-1 pb-6">
+        <div className="max-w-4xl mx-auto w-full">
+        {/* 筛选与搜索栏 */}
+        <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDevSheetOpen(true)}
+            className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            style={{
+              borderColor: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--divider)',
+              background: sesFilter.device !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
+              color: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+            }}
+          >
+            <span className="max-w-[78px] truncate">{devChipLabel}</span>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAgSheetOpen(true)}
+            className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            style={{
+              borderColor: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--divider)',
+              background: sesFilter.agent !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
+              color: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+            }}
+          >
+            <span className="max-w-[76px] truncate">{agChipLabel}</span>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+
+          <div
+            className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5"
+            style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+          >
+            <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+            <input
+              type="search"
+              value={sesFilter.q}
+              onChange={(e) => onChangeFilter({ q: e.target.value })}
+              placeholder={en ? 'Search sessions' : '搜会话'}
+              aria-label={en ? 'Search sessions' : '搜索会话'}
+              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px]"
+              style={{ color: 'var(--fg)' }}
+            />
+          </div>
+        </div>
+
+        {/* 会话列表卡片 */}
+        <div
+          className="mx-4 md:mx-6 rounded-2xl border overflow-hidden divide-y"
+          style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+        >
+          {filteredSessions.length ? (
+            filteredSessions.map((s) => {
+              const dev = devices.find((d) => d.id === s.device);
+              const ag = agents.find((a) => a.id === s.agent);
+              const st = sesStatusMeta(lang, s.status);
+              let preview = '';
+              for (let i = s.messages.length - 1; i >= 0; i--) {
+                const m = s.messages[i];
+                if (m.t === 'user' || m.t === 'agent') {
+                  preview = m.text;
+                  break;
+                }
+                if (m.t === 'tool') {
+                  preview = `[${m.name}] ${m.cmd}`;
+                  break;
+                }
+              }
+              const avBg =
+                ag?.color === 'ok'
+                  ? 'var(--ok-weak)'
+                  : ag?.color === 'run'
+                    ? 'var(--running-weak)'
+                    : ag?.color === 'warn'
+                      ? 'var(--warn-weak)'
+                      : 'var(--accent-weak)';
+              const avFg =
+                ag?.color === 'ok'
+                  ? 'var(--ok)'
+                  : ag?.color === 'run'
+                    ? 'var(--running)'
+                    : ag?.color === 'warn'
+                      ? 'var(--warn)'
+                      : 'var(--accent)';
+
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onNavigate({ tab: 'sinan', view: 'chat', id: s.id })}
+                  className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
+                >
+                  <span
+                    className="w-10 h-10 rounded-xl shrink-0 grid place-items-center font-mono-tabular text-[12px] font-bold"
+                    style={{ background: avBg, color: avFg }}
+                  >
+                    {ag?.short || '?'}
+                  </span>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1 min-w-0 font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
+                        {lz(lang, s.name)}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                        {lz(lang, s.updated)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-[12px]">
+                      <span className="font-mono-tabular shrink-0" style={{ color: 'var(--fg-3)' }}>
+                        {dev ? dev.name : s.device} · {ag ? ag.name : s.agent}
+                      </span>
+                      <span className="truncate" style={{ color: 'var(--fg-2)' }}>
+                        {preview.replace(/\s+/g, ' ')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 flex flex-col items-end gap-1.5 mt-0.5">
+                    <span
+                      className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
+                      style={{ background: st.bg, color: st.fg }}
+                    >
+                      {s.status === 'running' && (
+                        <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
+                      )}
+                      {st.text}
+                    </span>
+                    {s.unread > 0 && (
+                      <span
+                        className="min-w-[18px] h-[18px] px-1 rounded-full font-mono-tabular text-[11px] font-bold grid place-items-center"
+                        style={{ background: 'var(--err)', color: 'var(--on-err)' }}
+                      >
+                        {s.unread}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          ) : (
+            <div className="py-12 text-center space-y-2.5">
+              <Compass className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
+              <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                {en ? 'No matching sessions' : '无匹配会话'}
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeFilter({ device: 'all', agent: 'all', q: '' })}
+                className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
+                style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              >
+                {en ? 'Clear Filters' : '清除筛选'}
+              </button>
+            </div>
+          )}
+        </div>
+        </div>
+      </div>
+
+      {/* 按设备筛选 */}
+      <BottomSheet open={devSheetOpen} title={en ? 'Filter by Device' : '按设备筛选'} lang={lang} onClose={() => setDevSheetOpen(false)}>
+        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              onChangeFilter({ device: 'all' });
+              setDevSheetOpen(false);
+            }}
+            className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+          >
+            <Check
+              className="w-4 h-4 shrink-0"
+              style={{ color: 'var(--accent)', opacity: sesFilter.device === 'all' ? 1 : 0 }}
+            />
+            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'All Devices' : '全部设备'}
+            </span>
+          </button>
+          {devices.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => {
+                onChangeFilter({ device: d.id });
+                setDevSheetOpen(false);
+              }}
+              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+            >
+              <Check
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent)', opacity: sesFilter.device === d.id ? 1 : 0 }}
+              />
+              <span className="flex-1 font-mono-tabular text-[14px]" style={{ color: 'var(--fg)' }}>
+                {d.name}
+              </span>
+              <span className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {chLabel(lang, d.channel)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* 按 Agent 筛选 */}
+      <BottomSheet open={agSheetOpen} title={en ? 'Filter by Agent' : '按 Agent 筛选'} lang={lang} onClose={() => setAgSheetOpen(false)}>
+        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              onChangeFilter({ agent: 'all' });
+              setAgSheetOpen(false);
+            }}
+            className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+          >
+            <Check
+              className="w-4 h-4 shrink-0"
+              style={{ color: 'var(--accent)', opacity: sesFilter.agent === 'all' ? 1 : 0 }}
+            />
+            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'All Agents' : '全部 Agent'}
+            </span>
+          </button>
+          {agents.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => {
+                onChangeFilter({ agent: a.id });
+                setAgSheetOpen(false);
+              }}
+              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+            >
+              <Check
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent)', opacity: sesFilter.agent === a.id ? 1 : 0 }}
+              />
+              <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {a.name}
+              </span>
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* 后台任务与审计抽屉 */}
+      <BottomSheet
+        open={drawerOpen !== null}
+        title={en ? 'Active & Audit' : '后台任务与审计'}
+        lang={lang}
+        onClose={() => setDrawerOpen(null)}
+        rightSlot={
+          drawerOpen === 'audit' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(null);
+                onOpenAudit();
+              }}
+              className="px-2.5 py-1.5 text-[12px] font-medium cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              {en ? 'All' : '全部'}
+            </button>
+          ) : null
+        }
+      >
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl mb-3" style={{ background: 'var(--input)' }}>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen('run')}
+            className="min-h-[38px] rounded-lg text-[13px] font-semibold cursor-pointer"
+            style={{
+              background: drawerOpen === 'run' ? 'var(--raised)' : 'transparent',
+              color: drawerOpen === 'run' ? 'var(--fg)' : 'var(--fg-2)',
+              boxShadow: drawerOpen === 'run' ? 'var(--shadow-1)' : 'none',
+            }}
+          >
+            {en ? `Running (${runningCount})` : `运行中（${runningCount}）`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen('audit')}
+            className="min-h-[38px] rounded-lg text-[13px] font-semibold cursor-pointer"
+            style={{
+              background: drawerOpen === 'audit' ? 'var(--raised)' : 'transparent',
+              color: drawerOpen === 'audit' ? 'var(--fg)' : 'var(--fg-2)',
+              boxShadow: drawerOpen === 'audit' ? 'var(--shadow-1)' : 'none',
+            }}
+          >
+            {en ? 'Audit' : '审计'}
+          </button>
+        </div>
+
+        {drawerOpen === 'run' ? (
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            {sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length ? (
+              sessions
+                .filter((s) => s.status === 'running' || s.status === 'waiting')
+                .map((s) => {
+                  const dev = devices.find((d) => d.id === s.device);
+                  const ag = agents.find((a) => a.id === s.agent);
+                  return (
+                    <div key={s.id} className="py-2.5 flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawerOpen(null);
+                          onNavigate({ tab: 'sinan', view: 'chat', id: s.id });
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="text-[14px] font-semibold truncate" style={{ color: 'var(--fg)' }}>
+                          {lz(lang, s.name)}
+                        </div>
+                        <div className="text-[11.5px] font-mono-tabular mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                          {dev?.name || s.device} · {ag?.name || s.agent} · {sesStatusMeta(lang, s.status).text}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onStopStream(s.id)}
+                        className="min-h-[36px] px-3 rounded-xl border text-[12.5px] font-medium shrink-0 cursor-pointer"
+                        style={{ borderColor: 'var(--err)', color: 'var(--err)' }}
+                      >
+                        {en ? 'Stop' : '停止'}
+                      </button>
+                    </div>
+                  );
+                })
+            ) : (
+              <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'No active tasks' : '暂无运行中的任务'}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            {audits.slice(0, 12).map((a, idx) => (
+              <div key={idx} className="py-2.5 flex items-center gap-2.5">
+                <span className="w-[74px] shrink-0 font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                  {lz(lang, a.t)}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] truncate" style={{ color: 'var(--fg)' }}>
+                    {lz(lang, a.act)}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular" style={{ color: 'var(--fg-3)' }}>
+                    {a.dev}
+                  </div>
+                </div>
+                <span
+                  className="px-2 py-0.5 rounded font-mono-tabular text-[11px]"
+                  style={{
+                    background:
+                      a.res === 'ok' ? 'var(--ok-weak)' : a.res === 'warn' ? 'var(--warn-weak)' : 'var(--err-weak)',
+                    color: a.res === 'ok' ? 'var(--ok)' : a.res === 'warn' ? 'var(--warn)' : 'var(--err)',
+                  }}
+                >
+                  {a.res === 'ok' ? (en ? 'OK' : '正常') : a.res === 'warn' ? (en ? 'Warn' : '警告') : en ? 'Error' : '异常'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* 新建会话对话框 */}
+      <ConfirmDialog
+        open={newSesOpen}
+        title={en ? 'New Session' : '新建会话'}
+        confirmLabel={en ? 'Start' : '启动会话'}
+        lang={lang}
+        onCancel={() => setNewSesOpen(false)}
+        onConfirm={() => {
+          setNewSesOpen(false);
+          onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
+        }}
+      >
+        <div className="space-y-3">
+          <div>
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Target Device' : '目标设备'}
+            </label>
+            <select
+              value={newDevId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setNewDevId(nextId);
+                const d = devices.find((x) => x.id === nextId);
+                setNewCwd(
+                  d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
+                );
+              }}
+              className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            >
+              {devices
+                .filter((d) => d.status === 'online')
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({chLabel(lang, d.channel)})
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Working Directory' : '工作路径'}
+            </label>
+            <select
+              value={newCwd}
+              onChange={(e) => setNewCwd(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px]"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            >
+              {(() => {
+                const d = devices.find((x) => x.id === newDevId);
+                if (!d) return [];
+                return d.workdirs.length
+                  ? d.workdirs
+                  : [d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`];
+              })().map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              Agent
+            </label>
+            <select
+              value={newAgId}
+              onChange={(e) => setNewAgId(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Initial Message (optional)' : '初始消息（可选）'}
+            </label>
+            <textarea
+              rows={2}
+              value={newTask}
+              onChange={(e) => setNewTask(e.target.value)}
+              placeholder={en ? 'Send message' : '发送消息'}
+              className="w-full p-2.5 rounded-xl border text-[13.5px] outline-none resize-none"
+              style={{
+                background: 'var(--input)',
+                borderColor: 'var(--divider)',
+                color: 'var(--fg)',
+              }}
+            />
+          </div>
+        </div>
+      </ConfirmDialog>
+    </div>
+  );
+};

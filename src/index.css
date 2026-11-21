@@ -1,0 +1,205 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme-resolved="dark"], [data-theme-resolved="dark"] *));
+
+:root {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+
+  --tap: 44px;
+  --header-h: 52px;
+  --tabbar-h: 60px;
+
+  --dur-1: 150ms;
+  --dur-2: 200ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-theme-resolved="dark"] {
+  color-scheme: dark;
+
+  --bg: #0f1115;
+  --raised: #171a21;
+  --input: #1d212b;
+  --fg: #e6e9ef;
+  --fg-2: #8b93a1;
+  --fg-3: #6a7280;
+  --divider: #262b36;
+
+  --accent: #e8a33d;
+  --accent-solid: #e8a33d;
+  --on-accent: #201403;
+  --accent-weak: rgba(232, 163, 61, .14);
+
+  --ok: #3fb950;
+  --ok-weak: rgba(63, 185, 80, .14);
+  --offline: #6e7681;
+  --offline-weak: rgba(110, 118, 129, .16);
+  --running: #a371f7;
+  --running-weak: rgba(163, 113, 247, .14);
+  --warn: #d29922;
+  --warn-weak: rgba(210, 153, 34, .14);
+  --err: #f85149;
+  --err-weak: rgba(248, 81, 73, .13);
+
+  --code-bg: #13161d;
+  --code-fg: #d6dae2;
+  --kbd-border: #303746;
+
+  --term-bg: #0b0d10;
+  --term-fg: #d6dae2;
+  --term-dim: #6a7280;
+
+  --qr-bg: #ffffff;
+  --qr-fg: #101216;
+  --knob: #ffffff;
+  --on-err: #ffffff;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .28);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, .42);
+  --scrim: rgba(4, 5, 8, .62);
+}
+
+:root[data-theme-resolved="light"] {
+  color-scheme: light;
+
+  --bg: #f5f6f8;
+  --raised: #ffffff;
+  --input: #eceef1;
+  --fg: #1a1d23;
+  --fg-2: #5b6472;
+  --fg-3: #6e7683;
+  --divider: #dfe2e7;
+
+  --accent: #96660d;
+  --accent-solid: #e8a33d;
+  --on-accent: #221503;
+  --accent-weak: rgba(230, 158, 46, .16);
+
+  --ok: #1a7f37;
+  --ok-weak: rgba(26, 127, 55, .11);
+  --offline: #57606a;
+  --offline-weak: rgba(87, 96, 106, .13);
+  --running: #7c4dff;
+  --running-weak: rgba(124, 77, 255, .11);
+  --warn: #96660d;
+  --warn-weak: rgba(150, 102, 13, .12);
+  --err: #cf222e;
+  --err-weak: rgba(207, 34, 46, .09);
+
+  --code-bg: #f0f2f5;
+  --code-fg: #2b323d;
+  --kbd-border: #d4d8de;
+
+  --term-bg: #15181e;
+  --term-fg: #d6dae2;
+  --term-dim: #78808d;
+
+  --qr-bg: #ffffff;
+  --qr-fg: #101216;
+  --knob: #ffffff;
+  --on-err: #ffffff;
+
+  --shadow-1: 0 1px 2px rgba(24, 30, 40, .08);
+  --shadow-2: 0 10px 28px rgba(24, 30, 40, .14);
+  --scrim: rgba(15, 17, 21, .38);
+}
+
+html { font-size: 100%; }
+html[data-font="s"] { font-size: 93.75%; }
+html[data-font="l"] { font-size: 110%; }
+
+:root { --row-pad: 12px; --list-gap: 10px; }
+:root[data-density="compact"] { --row-pad: 9px; --list-gap: 6px; }
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom thin scrollbars */
+.sn-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--divider) transparent;
+}
+.sn-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+.sn-scroll::-webkit-scrollbar-thumb { background: var(--divider); border-radius: 99px; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Only allowed continuous keyframes: typewriter cursor, pairing pulse, status pulse */
+@keyframes cursorBlink { 50% { opacity: 0; } }
+.sn-cursor {
+  display: inline-block;
+  width: .55em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: cursorBlink 1s steps(1) infinite;
+}
+
+@keyframes ringPulse {
+  0% { transform: scale(.65); opacity: .9; }
+  80% { transform: scale(1.38); opacity: 0; }
+  100% { transform: scale(1.38); opacity: 0; }
+}
+.sn-pulse-ring::before,
+.sn-pulse-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid var(--accent);
+  animation: ringPulse 1.8s var(--ease-out) infinite;
+}
+.sn-pulse-ring::after { animation-delay: .9s; }
+
+@keyframes sdotPulse {
+  0% { box-shadow: 0 0 0 0 rgba(163, 113, 247, .35); }
+  70% { box-shadow: 0 0 0 6px rgba(163, 113, 247, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(163, 113, 247, 0); }
+}
+.sn-sdot-pulse { animation: sdotPulse 2s var(--ease-out) infinite; }
+
+@keyframes typingDot {
+  0%, 60%, 100% { transform: translateY(0); opacity: .45; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+.sn-typing-dot { animation: typingDot 1.2s ease-in-out infinite; }
+.sn-typing-dot:nth-child(2) { animation-delay: .15s; }
+.sn-typing-dot:nth-child(3) { animation-delay: .3s; }
+
+@keyframes snSpin { to { transform: rotate(360deg); } }
+.sn-spin { animation: snSpin 1s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-cursor, .sn-pulse-ring::before, .sn-pulse-ring::after, .sn-sdot-pulse, .sn-typing-dot, .sn-spin {
+    animation: none !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

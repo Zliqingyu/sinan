@@ -1,0 +1,2000 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  Folder,
+  FolderPlus,
+  Plus,
+  RefreshCw,
+  Shield,
+  Stethoscope,
+  Terminal,
+  Upload,
+  X,
+} from 'lucide-react';
+import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
+import { QrMatrix } from '../components/QrMatrix';
+import {
+  AppHeader,
+  HeartbeatStrip,
+  SignalBars,
+  ToggleSwitch,
+  channelBadgeStyle,
+} from '../components/UiPrimitives';
+import { XtermTerminal } from '../components/XtermTerminal';
+import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
+import type { AuditEntry, Device, DirNode, PairingInfo, RouteState, SinanSession, SnippetItem } from '../types/sinan';
+import { apiFetch, getAuthToken } from '../utils/apiClient';
+
+interface DevicesTabProps {
+  lang: Lang;
+  route: Extract<RouteState, { tab: 'devices' }>;
+  devices: Device[];
+  sessions: SinanSession[];
+  audits: AuditEntry[];
+  pairing: PairingInfo;
+  snippets?: SnippetItem[];
+  channelFilter: string;
+  onChangeChannelFilter: (ch: string) => void;
+  onNavigate: (r: RouteState) => void;
+  onReplaceRoute: (r: RouteState) => void;
+  onBack: () => void;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
+  onCopy: (text: string, msg?: string) => void;
+  onRefreshPairingCode: () => void;
+  onCompletePairing: () => void;
+  onProbeDevice?: (id: string) => Promise<{ ok: boolean; latencyMs: number; error?: string; mode?: string }>;
+  onUpdateDevice: (id: string, updater: (d: Device) => Device) => void;
+  onRemoveDevice: (id: string) => void;
+  onRevokeDevice: (id: string) => void;
+  onAddAudit: (devName: string, act: string, res?: 'ok' | 'warn' | 'err') => void;
+  onAddConnLog?: (line: string) => void;
+  onCreateSession: (devId: string, agentId: string, task: string, cwd?: string) => void;
+  onOpenSessionChat: (sessionId: string) => void;
+}
+
+type DoctorStep = {
+  stage: string;
+  ok: boolean;
+  summary: string;
+  why?: string;
+  next?: string;
+};
+
+type LiveProbeResult = {
+  devId: string;
+  ok: boolean;
+  latencyMs: number;
+  mode?: string;
+  error?: string;
+};
+
+function buildDoctorSteps(dev: Device, lang: Lang, liveProbe?: LiveProbeResult | null): DoctorStep[] {
+  const en = lang === 'en';
+  const probedHere = liveProbe && liveProbe.devId === dev.id;
+  const off = probedHere ? !liveProbe.ok : dev.status === 'offline';
+  const rtt = probedHere ? liveProbe.latencyMs : (dev.latency ?? 12);
+  if (!off) {
+    return [
+      {
+        stage: en ? 'DNS Resolution' : 'DNS 解析',
+        ok: true,
+        summary: en ? `${dev.name} resolved to ${dev.ip}` : `${dev.name} 已解析至 ${dev.ip}`,
+      },
+      {
+        stage: en ? 'TCP Connect' : 'TCP / WSS 建连',
+        ok: true,
+        summary: probedHere
+          ? en
+            ? `${(liveProbe.mode || 'tcp').toUpperCase()} reachable (RTT ${rtt}ms)`
+            : `${(liveProbe.mode || 'tcp').toUpperCase()} 实测可达（RTT ${rtt}ms）`
+          : en
+            ? `Port ${dev.port || '22'} reachable (RTT ${rtt}ms)`
+            : `端口 ${dev.port || '22'} 可达（RTT ${rtt}ms）`,
+      },
+      {
+        stage: en ? 'TLS Handshake' : 'TLS / 隧道握手',
+        ok: true,
+        summary: en ? 'Encrypted channel active' : '加密通信通道正常',
+      },
+      {
+        stage: en ? 'Cert Fingerprint' : '证书指纹',
+        ok: true,
+        summary: en ? 'Host identity verified' : '主机指纹记录完整',
+      },
+      {
+        stage: en ? 'Token Auth' : '凭据认证',
+        ok: true,
+        summary: en ? `Auth ready · ${chLabel(lang, dev.channel)}` : `凭据就绪 · 通道 ${dev.channel}`,
+      },
+    ];
+  }
+  return [
+    {
+      stage: en ? 'DNS Resolution' : 'DNS 解析',
+      ok: true,
+      summary: en ? `Endpoint book matched ${dev.ip}` : `地址簿已匹配 ${dev.ip}`,
+    },
+    {
+      stage: en ? 'TCP Connect' : 'TCP 建连',
+      ok: false,
+      summary: en ? 'Port 8444 timed out' : '端口 8444 连接超时',
+      why: dev.manual
+        ? (en
+            ? 'Manually added fallback SSH host without sinan-probe.'
+            : '该主机为手动添加的兜底 SSH 主机，未安装 sinan-probe 探针。')
+        : (en
+            ? 'Relay or overlay node did not respond; host may be asleep or blocked.'
+            : '中继或虚拟内网节点未响应，可能是目标机器休眠或防火墙拦截。'),
+      next: dev.manual
+        ? (en
+            ? 'Open Terminal directly via SSH, or install the probe from Add Device.'
+            : '点击下方「打开终端」直接使用 SSH 救急，或按添加引导安装探针。')
+        : (en
+            ? 'Check power and network, or verify Tailscale / Relay daemon.'
+            : '检查设备电源与网络，或确认 Tailscale / 自建 Relay 容器正在运行。'),
+    },
+    {
+      stage: en ? 'TLS Handshake' : 'TLS 握手',
+      ok: false,
+      summary: en ? 'Skipped due to TCP failure' : '前置 TCP 未通，跳过握手检查',
+    },
+    {
+      stage: en ? 'Cert Fingerprint' : '证书指纹',
+      ok: true,
+      summary: en ? 'Local CA fingerprint intact' : '本地记录 CA 指纹完整（未发现变更）',
+    },
+    {
+      stage: en ? 'Token Auth' : '令牌认证',
+      ok: !dev.sec.revoked,
+      summary: dev.sec.revoked
+        ? (en ? 'Token revoked, re-pair required' : '令牌已被吊销，需重新配对')
+        : (en ? 'Local credential not revoked' : '本地凭据未被吊销'),
+    },
+  ];
+}
+
+export const DevicesTab: React.FC<DevicesTabProps> = ({
+  lang,
+  route,
+  devices,
+  sessions,
+  audits,
+  pairing,
+  snippets = [],
+  channelFilter,
+  onChangeChannelFilter,
+  onNavigate,
+  onReplaceRoute,
+  onBack,
+  onToast,
+  onCopy,
+  onRefreshPairingCode,
+  onCompletePairing,
+  onProbeDevice,
+  onUpdateDevice,
+  onRemoveDevice,
+  onRevokeDevice,
+  onAddAudit,
+  onAddConnLog: _onAddConnLog,
+  onCreateSession,
+  onOpenSessionChat,
+}) => {
+  const en = lang === 'en';
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [longPressDev, setLongPressDev] = useState<Device | null>(null);
+  const lpTimer = useRef<number | null>(null);
+  const lpFired = useRef(false);
+
+  // Add device state
+  const [cmdOs, setCmdOs] = useState<'windows' | 'linux'>('windows');
+  const [pairArmed, setPairArmed] = useState(false);
+  const [scriptPreviewOpen, setScriptPreviewOpen] = useState(false);
+
+  // Detail state
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const [probingDoctor, setProbingDoctor] = useState(false);
+  const [liveProbe, setLiveProbe] = useState<LiveProbeResult | null>(null);
+  const [filePathMap, setFilePathMap] = useState<Record<string, number[]>>({});
+  const [remotePathMap, setRemotePathMap] = useState<Record<string, string>>({});
+  const [remoteNodeMap, setRemoteNodeMap] = useState<Record<string, DirNode>>({});
+  const [remoteModeMap, setRemoteModeMap] = useState<Record<string, 'wss' | 'sftp'>>({});
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
+  const [filePreview, setFilePreview] = useState<{ name: string; content: string; truncated: boolean } | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [fileMenuIdx, setFileMenuIdx] = useState<number | null>(null);
+  const [fileDelIdx, setFileDelIdx] = useState<number | null>(null);
+  const [mkdirOpen, setMkdirOpen] = useState(false);
+  const [mkdirName, setMkdirName] = useState('');
+  const [mkdirErr, setMkdirErr] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameVal, setRenameVal] = useState('');
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [extConfirmOpen, setExtConfirmOpen] = useState(false);
+  const [retryingOffline, setRetryingOffline] = useState(false);
+
+  // Agent -> New Session dialog state
+  const [agentSessModal, setAgentSessModal] = useState<{ devId: string } | null>(null);
+  const [agentSessCwd, setAgentSessCwd] = useState('');
+  const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
+
+  const currentDevice = useMemo(() => {
+    if (route.view === 'detail' || route.view === 'term') {
+      return devices.find((d) => d.id === route.id) ?? null;
+    }
+    return null;
+  }, [route, devices]);
+
+  useEffect(() => {
+    if (route.view !== 'add') {
+      setPairArmed(false);
+    }
+  }, [route.view]);
+
+  const joinRemotePath = (base: string, child: string): string => {
+    const isWin = base.includes('\\') || /^[A-Za-z]:/.test(base);
+    if (isWin) {
+      const clean = base.replace(/\\+$/, '');
+      return `${clean}\\${child}`;
+    }
+    if (base === '/' || base === '') return `/${child}`;
+    return `${base.replace(/\/+$/, '')}/${child}`;
+  };
+
+  const parentRemotePath = (cur: string): string => {
+    if (!cur || cur === '.' || cur === '/') return cur || '.';
+    const isWin = cur.includes('\\') && !cur.includes('/');
+    const sep = isWin ? '\\' : '/';
+    const clean = cur.replace(/[\\/]+$/, '');
+    const idx = clean.lastIndexOf(sep);
+    if (idx < 0) return '.';
+    if (idx === 0) return isWin ? clean.slice(0, 3) : '/';
+    const up = clean.slice(0, idx);
+    return /^[A-Za-z]:$/.test(up) ? `${up}\\` : up;
+  };
+
+  const loadRemoteDir = async (devId: string, dirPath?: string) => {
+    setRemoteLoading(true);
+    setRemoteError('');
+    try {
+      const target = dirPath || '.';
+      const data = await apiFetch<{ path: string; node: DirNode; mode: 'wss' | 'sftp' }>(
+        `/api/devices/${encodeURIComponent(devId)}/files/list?path=${encodeURIComponent(target)}`,
+      );
+      setRemotePathMap((prev) => ({ ...prev, [devId]: data.path }));
+      setRemoteNodeMap((prev) => ({ ...prev, [devId]: data.node }));
+      setRemoteModeMap((prev) => ({ ...prev, [devId]: data.mode }));
+    } catch (err) {
+      setRemoteError(err instanceof Error ? err.message : en ? 'Remote FS error' : '远程文件读取失败');
+    } finally {
+      setRemoteLoading(false);
+    }
+  };
+
+  const runLiveDoctor = async (dev: Device) => {
+    setDoctorOpen(true);
+    if (!onProbeDevice) return;
+    setProbingDoctor(true);
+    try {
+      const res = await onProbeDevice(dev.id);
+      setLiveProbe({ devId: dev.id, ...res });
+    } catch {
+      // keep existing status
+    } finally {
+      setProbingDoctor(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      route.view === 'detail' &&
+      route.section === 'files' &&
+      currentDevice &&
+      (currentDevice.agentConnected || currentDevice.isReal || currentDevice.manual)
+    ) {
+      void loadRemoteDir(currentDevice.id, remotePathMap[currentDevice.id] || '.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.view, route.view === 'detail' ? route.section : '', currentDevice?.id]);
+
+  const openAgentSessionModal = (dev: Device, agentName?: string) => {
+    if (dev.status === 'offline') {
+      onToast(en ? 'Device offline' : '设备离线', 'err');
+      return;
+    }
+    if (dev.manual && dev.agents.length === 0) {
+      onToast(en ? 'Manual host has no sinan-agent; use Terminal' : '手动主机未安装 sinan-agent，请使用终端', 'warn');
+      return;
+    }
+    const nameMap: Record<string, string> = {
+      'Claude Code': 'claude',
+      pi: 'pi',
+      Codex: 'codex',
+      'Gemini CLI': 'gemini',
+    };
+    const defaultWorkdir =
+      dev.workdirs[0] || (dev.os === 'Windows' ? `C:\\Users\\${dev.user}` : `/home/${dev.user || 'root'}`);
+    const defaultAgentId = agentName ? nameMap[agentName] || 'claude' : nameMap[dev.agents[0]?.name || ''] || 'claude';
+    setAgentSessCwd(defaultWorkdir);
+    setAgentSessAgentId(defaultAgentId);
+    setAgentSessModal({ devId: dev.id });
+  };
+
+  /* ---------------- 1. Add Device View ---------------- */
+  if (route.view === 'add') {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader title={en ? 'Add Device' : '添加设备'} lang={lang} onBack={onBack} />
+        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
+          <div className="max-w-3xl mx-auto w-full space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_200px] gap-3">
+            <div className="rounded-2xl border p-3.5 flex flex-col justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              <div className="text-[12px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'Pairing Code' : '配对码'} · {lz(lang, pairing.ttl)}
+              </div>
+              <div
+                className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed font-mono-tabular text-[20px] font-bold tracking-wider"
+                style={{
+                  borderColor: 'var(--accent)',
+                  background: 'var(--accent-weak)',
+                  color: 'var(--accent)',
+                }}
+              >
+                <span>{pairing.code}</span>
+                <button
+                  type="button"
+                  onClick={() => onCopy(pairing.code, en ? 'Pairing code copied' : '配对码已复制')}
+                  aria-label={en ? 'Copy pairing code' : '复制配对码'}
+                  className="w-10 h-10 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onRefreshPairingCode}
+                  aria-label={en ? 'Refresh pairing code' : '换一个配对码'}
+                  className="w-10 h-10 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border p-3 text-center flex flex-col items-center justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              <div
+                className="mx-auto w-[144px] h-[144px] p-2.5 rounded-xl"
+                style={{ background: 'var(--qr-bg)' }}
+              >
+                <QrMatrix seed={pairing.code} />
+              </div>
+              <div className="mt-2 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Scan to pair' : '扫码配对'}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border p-3" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[12.5px] font-medium" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'One-line command' : '一行接入命令'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setScriptPreviewOpen(true)}
+                className="text-[12px] font-medium cursor-pointer underline underline-offset-2"
+                style={{ color: 'var(--accent)' }}
+              >
+                {en ? 'Inspect script' : '先审查安装脚本'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl" style={{ background: 'var(--input)' }}>
+              {(['windows', 'linux'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setCmdOs(k)}
+                  className="min-h-[38px] rounded-lg text-[13px] font-medium cursor-pointer"
+                  style={{
+                    background: cmdOs === k ? 'var(--raised)' : 'transparent',
+                    color: cmdOs === k ? 'var(--fg)' : 'var(--fg-2)',
+                    boxShadow: cmdOs === k ? 'var(--shadow-1)' : 'none',
+                  }}
+                >
+                  {k === 'windows' ? 'Windows' : 'Linux'}
+                </button>
+              ))}
+            </div>
+            <div
+              className="relative mt-2.5 rounded-xl border p-3 pr-12"
+              style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)' }}
+            >
+              <button
+                type="button"
+                onClick={() => onCopy(pairing.commands[cmdOs], en ? 'Command copied' : '命令已复制')}
+                aria-label={en ? 'Copy command' : '复制命令'}
+                className="absolute top-1 right-1 w-10 h-10 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                style={{ color: 'var(--fg-2)' }}
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+              <code className="block text-[12px] leading-relaxed font-mono-tabular break-all" style={{ color: 'var(--code-fg)' }}>
+                {pairing.commands[cmdOs]}
+              </code>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border p-3" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+            <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Verify self-signed CA fingerprint' : '核对自签 CA 指纹（防中间人）'}
+            </div>
+            <div
+              className="rounded-xl border p-2.5 text-[11.5px] font-mono-tabular break-all leading-relaxed"
+              style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)', color: 'var(--fg-2)' }}
+            >
+              {pairing.fingerprint}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPairArmed(true);
+                onToast(
+                  en
+                    ? 'WSS Hub listening — run command on host to connect'
+                    : 'WSS 网关已就绪，请在目标主机运行安装命令',
+                );
+              }}
+              className="mt-3 w-full min-h-[44px] rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2 cursor-pointer"
+              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+            >
+              <Shield className="w-4 h-4" />
+              <span>
+                {pairArmed
+                  ? en
+                    ? 'Listening on WSS Hub…'
+                    : 'WSS 网关监听中…'
+                  : en
+                    ? 'Verified, Listen for Host'
+                    : '核对完成，等待真实主机接入'}
+              </span>
+            </button>
+          </div>
+
+          <div className="rounded-2xl border p-3 flex items-center justify-between gap-2" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-medium flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} />
+                <span>{en ? 'WSS Hub Online' : 'WSS 网关在线 · 自动接入'}</span>
+              </div>
+              <div className="text-[11.5px] mt-0.5 truncate" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Node connects outbound via WebSocket; device jumps automatically once paired.'
+                  : '目标机器执行命令后会主动反向连接本服务并自动跳转设备页'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCompletePairing}
+              className="px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium shrink-0 cursor-pointer"
+              style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+            >
+              {en ? 'Demo Pair' : '模拟演示接入'}
+            </button>
+          </div>
+          </div>
+        </div>
+
+        <BottomSheet
+          open={scriptPreviewOpen}
+          title={en ? `Install Script (${cmdOs === 'windows' ? 'PowerShell' : 'Bash'})` : `安装脚本审查 (${cmdOs === 'windows' ? 'PowerShell' : 'Bash'})`}
+          lang={lang}
+          onClose={() => setScriptPreviewOpen(false)}
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => onCopy(pairing.scriptPreview[cmdOs], en ? 'Script copied' : '脚本已复制')}
+              className="px-2.5 py-1.5 text-[12px] font-medium rounded-lg cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              {en ? 'Copy' : '复制脚本'}
+            </button>
+          }
+        >
+          <p className="text-[12.5px] mb-2.5" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Review the install script before running locally and verify CA fingerprint.'
+              : '首次信任建立阶段允许先下载审查脚本内容，校验指纹无误后再本机执行：'}
+          </p>
+          <pre
+            className="rounded-xl border p-3 text-[11.5px] leading-relaxed font-mono-tabular overflow-x-auto"
+            style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)', color: 'var(--code-fg)' }}
+          >
+            {pairing.scriptPreview[cmdOs]}
+          </pre>
+        </BottomSheet>
+      </div>
+    );
+  }
+
+  /* ---------------- 2. Real SSH2 Xterm Terminal View ---------------- */
+  if (route.view === 'term' && currentDevice) {
+    return (
+      <XtermTerminal
+        lang={lang}
+        device={currentDevice}
+        snippets={snippets}
+        onBack={onBack}
+        onExit={() => {
+          onToast(en ? 'Terminal session closed' : '终端会话已结束');
+          onBack();
+        }}
+      />
+    );
+  }
+
+  /* ---------------- 3. Device Detail View ---------------- */
+  if (route.view === 'detail' && currentDevice) {
+    const dev = currentDevice;
+    const off = dev.status === 'offline';
+    const section = route.section || 'over';
+    const devAudits = audits.filter((a) => a.dev === dev.name).slice(0, 4);
+    const devSessions = sessions.filter((s) => s.device === dev.id);
+    const useRemoteFs = Boolean(dev.agentConnected || dev.isReal || dev.manual);
+
+    const fileIndices = filePathMap[dev.id] || [];
+    const getNode = (): DirNode | null => {
+      if (useRemoteFs) return remoteNodeMap[dev.id] || null;
+      let cur = dev.files;
+      for (const idx of fileIndices) {
+        if (!cur || !cur.dirs[idx]) return null;
+        cur = cur.dirs[idx];
+      }
+      return cur;
+    };
+    const activeNode = getNode();
+    const curRemotePath = remotePathMap[dev.id] || '.';
+    const remoteMode = remoteModeMap[dev.id];
+    const doctorSteps = buildDoctorSteps(dev, lang, liveProbe);
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader
+          title={dev.name}
+          mono
+          lang={lang}
+          sub={`${dev.os} · ${lz(lang, dev.arch)} · ${dev.machineId}`}
+          onBack={onBack}
+          right={
+            <button
+              type="button"
+              onClick={() => void runLiveDoctor(dev)}
+              aria-label={en ? 'Connection diagnostics' : '连接诊断'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: off ? 'var(--err)' : 'var(--ok)' }}
+            >
+              <Stethoscope className="w-5 h-5" />
+            </button>
+          }
+        />
+
+        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
+          <div className="max-w-5xl mx-auto w-full space-y-3">
+          {/* Overview Card */}
+          <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px] m-0">
+              <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Route' : '当前路径'}</dt>
+              <dd className="m-0 text-right font-mono-tabular truncate" style={{ color: 'var(--fg)' }}>
+                {off ? (en ? 'Offline' : '离线') : `${chLabel(lang, dev.channel)} · ${dev.ip}`}
+              </dd>
+              <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Latency' : '往返延迟'}</dt>
+              <dd className="m-0 text-right font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                {off ? '—' : `${dev.latency} ms`}
+              </dd>
+              <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Agent Ver' : 'Agent 版本'}</dt>
+              <dd className="m-0 text-right font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                {dev.agentVer}
+              </dd>
+              <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Uptime' : '运行时长'}</dt>
+              <dd className="m-0 text-right" style={{ color: 'var(--fg)' }}>
+                {lz(lang, dev.uptime)}
+              </dd>
+              <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Last Active' : '最后活跃'}</dt>
+              <dd className="m-0 text-right" style={{ color: 'var(--fg)' }}>
+                {lz(lang, dev.lastActive)}
+              </dd>
+            </dl>
+
+            <div className="mt-3 flex items-center gap-2 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: off ? 'var(--offline)' : 'var(--ok)' }}
+              />
+              <span className="text-[12.5px] truncate" style={{ color: off ? 'var(--err)' : 'var(--fg-2)' }}>
+                {lz(lang, dev.diag)}
+              </span>
+            </div>
+
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate({ tab: 'devices', view: 'term', id: dev.id })}
+                className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
+                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+              >
+                <Terminal className="w-4 h-4" />
+                <span>{en ? 'Terminal' : 'SSH 终端'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={off}
+                onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
+                className="min-h-[44px] px-3.5 rounded-xl border font-medium text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>{en ? 'New Session' : '新会话'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 5-Tab Segmented Switch */}
+          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl" style={{ background: 'var(--input)' }} role="tablist">
+            {(
+              [
+                ['over', en ? 'Info' : '概览'],
+                ['agents', 'Agents'],
+                ['sessions', en ? 'Sessions' : '会话'],
+                ['files', en ? 'Files' : '文件'],
+                ['sec', en ? 'Security' : '安全'],
+              ] as const
+            ).map(([k, label]) => {
+              const active = section === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onReplaceRoute({ tab: 'devices', view: 'detail', id: dev.id, section: k })}
+                  className="min-h-[40px] rounded-lg text-[12px] font-medium cursor-pointer transition-colors"
+                  style={{
+                    background: active ? 'var(--raised)' : 'transparent',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
+                    boxShadow: active ? 'var(--shadow-1)' : 'none',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tab Panels */}
+          {section === 'over' && (
+            <div className="space-y-3">
+              <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+                <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
+                  {en ? '24h Heartbeat (1h per block)' : '24 小时心跳（每格 1 小时）'}
+                </div>
+                <HeartbeatStrip values={dev.heartbeat} tall lang={lang} />
+              </div>
+
+              <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--fg-2)' }}>
+                    {en ? 'Endpoints (Auto-select)' : '可达通道地址簿（自动择优）'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate({ tab: 'settings', view: 'channels' })}
+                    className="text-[12px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    {en ? 'Manage' : '管理'}
+                  </button>
+                </div>
+                <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                  {dev.endpoints.map((ep, idx) => (
+                    <div key={idx} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
+                          <span>{lz(lang, ep.label)}</span>
+                          {ep.active && (
+                            <span className="text-[11px] font-mono-tabular" style={{ color: 'var(--ok)' }}>
+                              · {en ? 'Active' : '当前使用'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+                          {ep.url}
+                        </div>
+                      </div>
+                      <span className="text-[11.5px] font-mono-tabular shrink-0" style={{ color: ep.latencyMs ? 'var(--fg-2)' : 'var(--fg-3)' }}>
+                        {ep.latencyMs ? `${ep.latencyMs}ms` : (en ? 'Down' : '未通')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+                <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Recent Audits' : '本设备最近审计'}
+                </div>
+                {devAudits.length ? (
+                  <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                    {devAudits.map((a, idx) => (
+                      <div key={idx} className="py-2 first:pt-0 last:pb-0 flex items-center gap-2.5">
+                        <span className="w-[74px] shrink-0 font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                          {lz(lang, a.t)}
+                        </span>
+                        <span className="flex-1 min-w-0 text-[12.5px] truncate" style={{ color: 'var(--fg)' }}>
+                          {lz(lang, a.act)}
+                        </span>
+                        <span
+                          className="text-[11px] font-mono-tabular px-1.5 py-0.5 rounded"
+                          style={{
+                            background:
+                              a.res === 'ok' ? 'var(--ok-weak)' : a.res === 'warn' ? 'var(--warn-weak)' : 'var(--err-weak)',
+                            color: a.res === 'ok' ? 'var(--ok)' : a.res === 'warn' ? 'var(--warn)' : 'var(--err)',
+                          }}
+                        >
+                          {a.res === 'ok' ? (en ? 'OK' : '正常') : a.res === 'warn' ? (en ? 'Warn' : '警告') : (en ? 'Error' : '异常')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[12px] py-2" style={{ color: 'var(--fg-3)' }}>
+                    {en ? 'No audit logs' : '本设备暂无审计记录'}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {section === 'agents' && (
+            <div className="rounded-2xl border px-3.5 py-1" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              {dev.agents.length ? (
+                <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                  {dev.agents.map((a, idx) => {
+                    const st = off ? 'unknown' : a.state;
+                    return (
+                      <div key={idx} className="py-3 flex items-center gap-2.5">
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[14px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
+                            <span>{a.name}</span>
+                            <span className="font-mono-tabular text-[11.5px] font-normal" style={{ color: 'var(--fg-3)' }}>
+                              {a.ver}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono-tabular truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                            {a.path}
+                          </div>
+                        </div>
+                        <span
+                          className="text-[11px] font-mono-tabular px-2 py-0.5 rounded shrink-0"
+                          style={{
+                            background:
+                              st === 'ok' ? 'var(--ok-weak)' : st === 'update' ? 'var(--warn-weak)' : 'var(--offline-weak)',
+                            color: st === 'ok' ? 'var(--ok)' : st === 'update' ? 'var(--warn)' : 'var(--offline)',
+                          }}
+                        >
+                          {st === 'ok' ? (en ? 'OK' : '正常') : st === 'update' ? (en ? 'Update' : '待更新') : (en ? 'Unknown' : '未知')}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={off}
+                          onClick={() => openAgentSessionModal(dev, a.name)}
+                          className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium shrink-0 cursor-pointer disabled:opacity-40"
+                          style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                        >
+                          {en ? 'Session' : '新会话'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'No managed agents detected' : '未探测到受管 Agent'}
+                </div>
+              )}
+              {off && (
+                <div className="pb-2.5 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Device offline, live probe unavailable' : '设备离线，实时探针检测不可用'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === 'sessions' && (
+            <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              {devSessions.length ? (
+                <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                  {devSessions.map((s) => {
+                    const st = sesStatusMeta(lang, s.status);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onOpenSessionChat(s.id)}
+                        className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-semibold truncate" style={{ color: 'var(--fg)' }}>
+                            {lz(lang, s.name)}
+                          </div>
+                          <div className="text-[11.5px] font-mono-tabular mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                            {s.agent} · {lz(lang, s.updated)}
+                          </div>
+                        </div>
+                        <span
+                          className="text-[11px] font-mono-tabular px-2 py-0.5 rounded shrink-0"
+                          style={{ background: st.bg, color: st.fg }}
+                        >
+                          {st.text}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-8 px-4 text-center space-y-2">
+                  <div className="text-[13.5px] font-medium" style={{ color: 'var(--fg)' }}>
+                    {en ? 'No sessions on this device' : '该设备暂无历史会话'}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={off}
+                    onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
+                    className="min-h-[38px] px-3.5 rounded-xl border text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
+                    style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                  >
+                    {en ? 'Start first session' : '发起第一条会话'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === 'files' && (
+            <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              {useRemoteFs ? (
+                <>
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      if (file.size > 2 * 1024 * 1024) {
+                        onToast(en ? 'Max 2MB per upload' : '单文件上限 2MB', 'warn');
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = async () => {
+                        try {
+                          const dataUrl = String(reader.result || '');
+                          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+                          const targetPath = joinRemotePath(curRemotePath, file.name);
+                          await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/upload`, {
+                            method: 'POST',
+                            body: JSON.stringify({ path: targetPath, contentBase64: b64 }),
+                          });
+                          onAddAudit(dev.name, en ? `Upload ${file.name}` : `上传文件 ${file.name}`, 'ok');
+                          onToast(en ? `Uploaded ${file.name}` : `已上传 ${file.name}`);
+                          void loadRemoteDir(dev.id, curRemotePath);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : en ? 'Upload failed' : '上传失败', 'err');
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--divider)' }}>
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      <span
+                        className="px-1.5 py-0.5 rounded font-mono-tabular text-[10px] font-semibold shrink-0"
+                        style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                      >
+                        {remoteMode === 'wss' ? 'WSS FS' : 'SFTP'}
+                      </span>
+                      <span className="font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg)' }}>
+                        {curRemotePath}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void loadRemoteDir(dev.id, parentRemotePath(curRemotePath))}
+                        className="px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
+                        style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                      >
+                        {en ? 'Up' : '上级'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadRemoteDir(dev.id, curRemotePath)}
+                        aria-label={en ? 'Refresh' : '刷新'}
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-lg border cursor-pointer"
+                        style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${remoteLoading ? 'sn-spin' : ''}`} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {remoteError ? (
+                    <div className="py-6 text-center space-y-2">
+                      <AlertTriangle className="w-7 h-7 mx-auto" style={{ color: 'var(--err)' }} />
+                      <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                        {en ? 'Remote filesystem unavailable' : '无法读取远程目录'}
+                      </div>
+                      <p className="text-[12px] font-mono-tabular m-0 break-all" style={{ color: 'var(--err)' }}>
+                        {remoteError}
+                      </p>
+                      <div className="flex justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void loadRemoteDir(dev.id, curRemotePath)}
+                          className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium cursor-pointer"
+                          style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                        >
+                          {en ? 'Retry' : '重试'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void runLiveDoctor(dev)}
+                          className="min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold cursor-pointer"
+                          style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                        >
+                          {en ? 'Doctor' : '连接诊断'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : activeNode ? (
+                    <>
+                      <div className="flex gap-2 my-2">
+                        <button
+                          type="button"
+                          onClick={() => uploadInputRef.current?.click()}
+                          className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{en ? 'Upload' : '上传'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMkdirName('');
+                            setMkdirErr('');
+                            setMkdirOpen(true);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                        >
+                          <FolderPlus className="w-3.5 h-3.5" />
+                          <span>{en ? 'New Folder' : '新建文件夹'}</span>
+                        </button>
+                      </div>
+
+                      <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                        {activeNode.dirs.map((dir, i) => (
+                          <button
+                            key={`rd-${dir.name}-${i}`}
+                            type="button"
+                            onClick={() => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name))}
+                            className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <Folder className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <div className="flex-1 min-w-0 font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
+                              {dir.name}
+                            </div>
+                            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                          </button>
+                        ))}
+                        {activeNode.files.map((f, i) => (
+                          <button
+                            key={`rf-${f.name}-${i}`}
+                            type="button"
+                            onClick={() => setFileMenuIdx(i)}
+                            className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <FileText className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                            <div className="flex-1 min-w-0">
+                              <div className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
+                                {f.name}
+                              </div>
+                              <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                                {f.size} · {lz(lang, f.mtime)}
+                              </div>
+                            </div>
+                            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                          </button>
+                        ))}
+                        {!activeNode.dirs.length && !activeNode.files.length && (
+                          <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
+                            {en ? 'Empty directory' : '此目录为空'}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
+                      {remoteLoading ? (en ? 'Loading remote directory…' : '正在读取远程目录…') : (en ? 'Tap Refresh to load' : '点击刷新读取目录')}
+                    </div>
+                  )}
+                </>
+              ) : off || !activeNode ? (
+                <div className="py-6 text-center space-y-2.5">
+                  <AlertTriangle className="w-7 h-7 mx-auto" style={{ color: 'var(--fg-3)' }} />
+                  <div className="text-[14px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Device Offline' : '设备离线'}
+                  </div>
+                  <p className="text-[12.5px] m-0" style={{ color: 'var(--fg-2)' }}>
+                    {en
+                      ? 'Cannot read whitelisted files while offline.'
+                      : '无法读取白名单文件系统，等设备恢复在线或通过 Doctor 排查后重试。'}
+                  </p>
+                  <div className="flex justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={retryingOffline}
+                      onClick={() => {
+                        setRetryingOffline(true);
+                        void (async () => {
+                          try {
+                            const res = onProbeDevice ? await onProbeDevice(dev.id) : { ok: false, latencyMs: 0 };
+                            onToast(
+                              res.ok
+                                ? en
+                                  ? `Reachable (${res.latencyMs}ms)`
+                                  : `设备可达 (${res.latencyMs}ms)`
+                                : en
+                                  ? 'Still offline, check Doctor'
+                                  : '设备仍离线，建议点开 Doctor 诊断',
+                              res.ok ? 'ok' : 'err',
+                            );
+                          } finally {
+                            setRetryingOffline(false);
+                          }
+                        })();
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl border text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${retryingOffline ? 'sn-spin' : ''}`} />
+                      <span>{retryingOffline ? (en ? 'Retrying' : '重试中') : (en ? 'Retry' : '重试')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runLiveDoctor(dev)}
+                      className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold cursor-pointer"
+                      style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                    >
+                      {en ? 'Diagnostics' : '查看诊断'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Demo Breadcrumb */}
+                  <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-1 font-mono-tabular text-[12.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setFilePathMap((m) => ({ ...m, [dev.id]: [] }))}
+                      className="min-h-[36px] px-2 rounded-lg cursor-pointer shrink-0"
+                      style={{
+                        color: fileIndices.length ? 'var(--accent)' : 'var(--fg)',
+                        fontWeight: fileIndices.length ? 500 : 600,
+                      }}
+                    >
+                      {en ? 'Root' : '根目录'}
+                    </button>
+                    {fileIndices.map((dirIdx, pos) => {
+                      let ptr = dev.files!;
+                      for (let i = 0; i <= pos; i++) ptr = ptr.dirs[fileIndices[i]];
+                      const isLast = pos === fileIndices.length - 1;
+                      return (
+                        <React.Fragment key={`${pos}-${dirIdx}`}>
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                          <button
+                            type="button"
+                            onClick={() => setFilePathMap((m) => ({ ...m, [dev.id]: fileIndices.slice(0, pos + 1) }))}
+                            className="min-h-[36px] px-2 rounded-lg cursor-pointer shrink-0"
+                            style={{
+                              color: isLast ? 'var(--fg)' : 'var(--accent)',
+                              fontWeight: isLast ? 600 : 500,
+                            }}
+                          >
+                            {ptr.name}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+
+                  {/* Demo Actions */}
+                  <div className="flex gap-2 my-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextName = `upload-${activeNode.files.length + 1}.log`;
+                        onUpdateDevice(dev.id, (prev) => {
+                          const clone = structuredClone(prev);
+                          let n = clone.files!;
+                          for (const idx of fileIndices) n = n.dirs[idx];
+                          n.files.push({
+                            name: nextName,
+                            size: `${Math.ceil(Math.random() * 800 + 20)} KB`,
+                            mtime: en ? 'Just now' : '刚刚',
+                          });
+                          return clone;
+                        });
+                        onAddAudit(dev.name, en ? `Stream upload ${nextName}` : `白名单流式上传 ${nextName}`, 'ok');
+                        onToast(en ? `Uploaded ${nextName}` : `已上传 ${nextName}`);
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{en ? 'Upload' : '上传'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMkdirName('');
+                        setMkdirErr('');
+                        setMkdirOpen(true);
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>{en ? 'New Folder' : '新建文件夹'}</span>
+                    </button>
+                  </div>
+
+                  {/* Demo Entries */}
+                  <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                    {activeNode.dirs.map((dir, i) => (
+                      <button
+                        key={`d-${dir.name}-${i}`}
+                        type="button"
+                        onClick={() =>
+                          setFilePathMap((m) => ({
+                            ...m,
+                            [dev.id]: [...(m[dev.id] || []), i],
+                          }))
+                        }
+                        className="w-full min-h-[52px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <Folder className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
+                            {dir.name}
+                          </div>
+                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                            {en ? `Folder · ${dir.dirs.length + dir.files.length} items` : `目录 · ${dir.dirs.length + dir.files.length} 项`}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                      </button>
+                    ))}
+                    {activeNode.files.map((f, i) => (
+                      <button
+                        key={`f-${f.name}-${i}`}
+                        type="button"
+                        onClick={() => setFileMenuIdx(i)}
+                        className="w-full min-h-[52px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <FileText className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
+                            {f.name}
+                          </div>
+                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                            {f.size} · {lz(lang, f.mtime)}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                      </button>
+                    ))}
+                    {!activeNode.dirs.length && !activeNode.files.length && (
+                      <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
+                        {en ? 'Empty directory' : '此目录为空'}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {section === 'sec' && (
+            <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Extended Execution' : '允许扩展执行（Agent 续聊）'}
+                  </div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--fg-2)' }}>
+                    {en
+                      ? 'Allow Agents on this device to modify files and run commands'
+                      : '开启后，这台机器上的 Agent 可以改文件并执行命令'}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={dev.sec.extExec}
+                  disabled={off || dev.sec.revoked}
+                  label={en ? 'Extended execution' : '允许扩展执行'}
+                  onChange={(next) => {
+                    if (next) {
+                      setExtConfirmOpen(true);
+                    } else {
+                      onUpdateDevice(dev.id, (p) => ({ ...p, sec: { ...p.sec, extExec: false } }));
+                      onAddAudit(dev.name, en ? 'Disabled extended exec' : '关闭扩展执行', 'ok');
+                      onToast(en ? 'Extended exec disabled' : '已关闭扩展执行');
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Read-only outside whitelist' : '白名单外只读'}
+                  </div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--fg-2)' }}>
+                    {en
+                      ? 'Block writes to paths outside the allowed directories'
+                      : '未列入白名单的路径一律禁止写入'}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={dev.sec.roOutside}
+                  disabled={off || dev.sec.revoked}
+                  label={en ? 'Read-only outside whitelist' : '白名单外只读'}
+                  onChange={(next) => {
+                    onUpdateDevice(dev.id, (p) => ({ ...p, sec: { ...p.sec, roOutside: next } }));
+                    onToast(
+                      next
+                        ? (en ? 'Read-only outside whitelist on' : '已开启白名单外只读')
+                        : (en ? 'Writes allowed outside whitelist' : '已放开白名单外写入'),
+                      next ? 'ok' : 'warn',
+                    );
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameVal(dev.name);
+                  setRenameOpen(true);
+                }}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div>
+                  <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Rename Device' : '修改设备备注名'}
+                  </div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--fg-2)' }}>
+                    {en ? `Current: ${dev.name}` : `当前：${dev.name}`}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRevokeOpen(true)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                style={{ color: 'var(--err)' }}
+              >
+                <div>
+                  <div className="text-[14.5px] font-medium">{en ? 'Revoke Device Token' : '吊销设备令牌'}</div>
+                  <div className="text-[12px] opacity-80 mt-0.5">
+                    {en ? 'Disconnect immediately; re-pair to restore' : '立即断开连接，重新配对才能恢复'}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRemoveOpen(true)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                style={{ color: 'var(--err)' }}
+              >
+                <div>
+                  <div className="text-[14.5px] font-medium">{en ? 'Remove Device' : '移除设备'}</div>
+                  <div className="text-[12px] opacity-80 mt-0.5">
+                    {en ? 'Remove from console only; device stays intact' : '仅从控制台移除，不动设备本身'}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          </div>
+        </div>
+
+        {/* Doctor 5-step Diagnostics */}
+        <BottomSheet
+          open={doctorOpen}
+          title={probingDoctor ? `Doctor · ${dev.name} (${en ? 'Probing…' : '测速中…'})` : `Doctor · ${dev.name}`}
+          lang={lang}
+          onClose={() => setDoctorOpen(false)}
+        >
+          <div className="space-y-2.5">
+            {doctorSteps.map((st, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border p-3"
+                style={{ background: 'var(--input)', borderColor: st.ok ? 'var(--divider)' : 'var(--err)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {idx + 1}. {st.stage}
+                  </span>
+                  <span
+                    className="text-[11px] font-mono-tabular px-2 py-0.5 rounded"
+                    style={{
+                      background: st.ok ? 'var(--ok-weak)' : 'var(--err-weak)',
+                      color: st.ok ? 'var(--ok)' : 'var(--err)',
+                    }}
+                  >
+                    {st.ok ? (en ? 'Pass' : '通过') : (en ? 'Fail' : '异常')}
+                  </span>
+                </div>
+                <div className="mt-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
+                  <strong style={{ color: 'var(--fg)' }}>{en ? 'Status: ' : '发生了什么：'}</strong>
+                  {st.summary}
+                </div>
+                {st.why && (
+                  <div className="mt-1 text-[12px]" style={{ color: 'var(--fg-2)' }}>
+                    <strong>{en ? 'Cause: ' : '为什么：'}</strong>
+                    {st.why}
+                  </div>
+                )}
+                {st.next && (
+                  <div className="mt-1 text-[12px] font-medium" style={{ color: 'var(--accent)' }}>
+                    {en ? 'Next: ' : '下一步：'}{st.next}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </BottomSheet>
+
+        {/* New Session Dialog */}
+        <ConfirmDialog
+          open={!!agentSessModal}
+          title={en ? 'New Session' : '新建会话'}
+          confirmLabel={en ? 'Start' : '启动会话'}
+          lang={lang}
+          onCancel={() => setAgentSessModal(null)}
+          onConfirm={() => {
+            if (!agentSessModal) return;
+            setAgentSessModal(null);
+            onCreateSession(dev.id, agentSessAgentId, '', agentSessCwd);
+          }}
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                Workspace
+              </label>
+              <select
+                value={agentSessCwd}
+                onChange={(e) => setAgentSessCwd(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px]"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              >
+                {(dev.workdirs.length
+                  ? dev.workdirs
+                  : [dev.os === 'Windows' ? `C:\\Users\\${dev.user}` : `/home/${dev.user || 'root'}`]
+                ).map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                Agent
+              </label>
+              <select
+                value={agentSessAgentId}
+                onChange={(e) => setAgentSessAgentId(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              >
+                {(
+                  [
+                    { id: 'claude', name: 'Claude Code' },
+                    { id: 'pi', name: 'pi' },
+                    { id: 'codex', name: 'Codex' },
+                    { id: 'gemini', name: 'Gemini CLI' },
+                  ] as const
+                ).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          open={extConfirmOpen}
+          title={en ? 'Enable extended execution?' : '开启扩展执行权限？'}
+          description={
+            en
+              ? 'Agents on this device will be able to edit whitelisted files and execute commands. All actions are audited.'
+              : '开启后，这台机器上的 Agent 可以修改白名单内的文件并执行命令。每条工具指令都会落入审计日志。'
+          }
+          confirmLabel={en ? 'Enable' : '确认开启'}
+          lang={lang}
+          danger
+          onCancel={() => setExtConfirmOpen(false)}
+          onConfirm={() => {
+            setExtConfirmOpen(false);
+            onUpdateDevice(dev.id, (p) => ({ ...p, sec: { ...p.sec, extExec: true } }));
+            onAddAudit(dev.name, en ? 'Extended exec enabled' : '允许扩展执行', 'warn');
+            onToast(en ? 'Extended exec enabled' : '已开启扩展执行', 'warn');
+          }}
+        />
+
+        <BottomSheet
+          open={fileMenuIdx !== null && !!activeNode?.files[fileMenuIdx]}
+          title={fileMenuIdx !== null && activeNode?.files[fileMenuIdx] ? activeNode.files[fileMenuIdx].name : ''}
+          lang={lang}
+          onClose={() => setFileMenuIdx(null)}
+        >
+          {fileMenuIdx !== null && activeNode?.files[fileMenuIdx] && (
+            <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+              {useRemoteFs && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const fname = activeNode.files[fileMenuIdx].name;
+                    const targetPath = joinRemotePath(curRemotePath, fname);
+                    setFileMenuIdx(null);
+                    try {
+                      const data = await apiFetch<{ content: string; truncated: boolean }>(
+                        `/api/devices/${encodeURIComponent(dev.id)}/files/read?path=${encodeURIComponent(targetPath)}`,
+                      );
+                      setFilePreview({ name: fname, content: data.content, truncated: data.truncated });
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : en ? 'Read failed' : '读取失败', 'err');
+                    }
+                  }}
+                  className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium flex items-center justify-between cursor-pointer"
+                  style={{ color: 'var(--fg)' }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Eye className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    <span>{en ? 'View Text Preview' : '预览文本内容'}</span>
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  const fname = activeNode.files[fileMenuIdx].name;
+                  setFileMenuIdx(null);
+                  if (!useRemoteFs) {
+                    onAddAudit(dev.name, en ? `Download ${fname}` : `白名单文件下载 ${fname}`, 'ok');
+                    onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
+                    return;
+                  }
+                  try {
+                    const targetPath = joinRemotePath(curRemotePath, fname);
+                    const token = getAuthToken();
+                    const res = await fetch(
+                      `/api/devices/${encodeURIComponent(dev.id)}/files/download?path=${encodeURIComponent(targetPath)}`,
+                      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+                    );
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = fname;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : en ? 'Download failed' : '下载失败', 'err');
+                  }
+                }}
+                className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium flex items-center justify-between cursor-pointer"
+                style={{ color: 'var(--fg)' }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Download className="w-4 h-4" style={{ color: 'var(--fg-2)' }} />
+                  <span>{en ? 'Download to device' : '下载到本机'}</span>
+                </span>
+                <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
+                  {activeNode.files[fileMenuIdx].size}
+                </span>
+              </button>
+              {!useRemoteFs && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = fileMenuIdx;
+                    setFileMenuIdx(null);
+                    setFileDelIdx(idx);
+                  }}
+                  className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium cursor-pointer"
+                  style={{ color: 'var(--err)' }}
+                >
+                  {en ? 'Delete file' : '删除文件'}
+                </button>
+              )}
+            </div>
+          )}
+        </BottomSheet>
+
+        <BottomSheet
+          open={!!filePreview}
+          title={filePreview?.name || ''}
+          lang={lang}
+          onClose={() => setFilePreview(null)}
+          rightSlot={
+            filePreview ? (
+              <button
+                type="button"
+                onClick={() => onCopy(filePreview.content, en ? 'Copied content' : '已复制内容')}
+                className="px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                {en ? 'Copy' : '复制'}
+              </button>
+            ) : null
+          }
+        >
+          {filePreview && (
+            <div className="space-y-2">
+              {filePreview.truncated && (
+                <div className="text-[11.5px]" style={{ color: 'var(--warn)' }}>
+                  {en ? 'Large file truncated to 128KB preview' : '文件较大，仅展示前 128KB'}
+                </div>
+              )}
+              <pre
+                className="rounded-xl border p-3 text-[11.5px] leading-relaxed font-mono-tabular overflow-auto max-h-[420px] whitespace-pre-wrap break-all"
+                style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)', color: 'var(--code-fg)' }}
+              >
+                {filePreview.content || (en ? '(empty file)' : '（空文件）')}
+              </pre>
+            </div>
+          )}
+        </BottomSheet>
+
+        <ConfirmDialog
+          open={fileDelIdx !== null && !!activeNode?.files[fileDelIdx]}
+          title={en ? 'Delete file?' : '删除文件？'}
+          description={
+            fileDelIdx !== null && activeNode?.files[fileDelIdx] ? (
+              <span>
+                <span className="font-mono-tabular">{activeNode.files[fileDelIdx].name}</span>{' '}
+                {en ? 'cannot be recovered and will be logged.' : '删除后无法恢复，并会写入审计记录。'}
+              </span>
+            ) : undefined
+          }
+          confirmLabel={en ? 'Delete' : '删除'}
+          lang={lang}
+          danger
+          onCancel={() => setFileDelIdx(null)}
+          onConfirm={() => {
+            if (fileDelIdx === null || !activeNode?.files[fileDelIdx]) return;
+            const targetName = activeNode.files[fileDelIdx].name;
+            onUpdateDevice(dev.id, (prev) => {
+              const clone = structuredClone(prev);
+              let n = clone.files!;
+              for (const idx of fileIndices) n = n.dirs[idx];
+              n.files.splice(fileDelIdx, 1);
+              return clone;
+            });
+            onAddAudit(dev.name, en ? `Deleted ${targetName}` : `删除文件 ${targetName}`, 'warn');
+            onToast(en ? 'Deleted' : '已删除');
+            setFileDelIdx(null);
+          }}
+        />
+
+        <ConfirmDialog
+          open={mkdirOpen}
+          title={en ? 'New Folder' : '新建文件夹'}
+          confirmLabel={en ? 'Create' : '创建'}
+          lang={lang}
+          onCancel={() => setMkdirOpen(false)}
+          onConfirm={() => {
+            const name = mkdirName.trim();
+            if (!name) {
+              setMkdirErr(en ? 'Folder name is required' : '文件夹名称不能为空');
+              return;
+            }
+            if (activeNode?.dirs.some((d) => d.name === name)) {
+              setMkdirErr(en ? 'Folder already exists' : '该目录已存在');
+              return;
+            }
+            if (useRemoteFs) {
+              void (async () => {
+                try {
+                  await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/mkdir`, {
+                    method: 'POST',
+                    body: JSON.stringify({ path: joinRemotePath(curRemotePath, name) }),
+                  });
+                  onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
+                  onToast(en ? 'Created' : '已创建');
+                  setMkdirOpen(false);
+                  void loadRemoteDir(dev.id, curRemotePath);
+                } catch (err) {
+                  setMkdirErr(err instanceof Error ? err.message : en ? 'Create failed' : '创建失败');
+                }
+              })();
+              return;
+            }
+            onUpdateDevice(dev.id, (prev) => {
+              const clone = structuredClone(prev);
+              let n = clone.files!;
+              for (const idx of fileIndices) n = n.dirs[idx];
+              n.dirs.push({ name, dirs: [], files: [] });
+              return clone;
+            });
+            onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
+            onToast(en ? 'Created' : '已创建');
+            setMkdirOpen(false);
+          }}
+        >
+          <div>
+            <input
+              value={mkdirName}
+              onChange={(e) => {
+                setMkdirName(e.target.value);
+                setMkdirErr('');
+              }}
+              placeholder={en ? 'e.g. scripts' : '例如：scripts'}
+              className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13.5px] outline-none"
+              style={{
+                background: 'var(--input)',
+                borderColor: mkdirErr ? 'var(--err)' : 'var(--divider)',
+                color: 'var(--fg)',
+              }}
+            />
+            {mkdirErr && (
+              <div className="mt-1 text-[12px]" style={{ color: 'var(--err)' }}>
+                {mkdirErr}
+              </div>
+            )}
+          </div>
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          open={renameOpen}
+          title={en ? 'Rename Device' : '修改设备备注名'}
+          confirmLabel={en ? 'Save' : '保存'}
+          lang={lang}
+          onCancel={() => setRenameOpen(false)}
+          onConfirm={() => {
+            const val = renameVal.trim();
+            if (!val) return;
+            onUpdateDevice(dev.id, (p) => ({ ...p, name: val }));
+            onToast(en ? 'Saved' : '已保存');
+            setRenameOpen(false);
+          }}
+        >
+          <input
+            value={renameVal}
+            onChange={(e) => setRenameVal(e.target.value)}
+            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13.5px] outline-none"
+            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          open={revokeOpen}
+          title={en ? 'Revoke device token?' : '吊销设备令牌？'}
+          description={
+            en
+              ? `${dev.name} will disconnect immediately and require re-pairing.`
+              : `${dev.name} 会立即断开全部连接，需重新配对才能恢复。`
+          }
+          confirmLabel={en ? 'Revoke' : '吊销'}
+          lang={lang}
+          danger
+          onCancel={() => setRevokeOpen(false)}
+          onConfirm={() => {
+            setRevokeOpen(false);
+            onRevokeDevice(dev.id);
+          }}
+        />
+
+        <ConfirmDialog
+          open={removeOpen}
+          title={en ? 'Remove device?' : '移除设备？'}
+          description={
+            en
+              ? `Remove ${dev.name} from console; sessions and audit logs stay.`
+              : `将 ${dev.name} 从面板移除，已有会话与审计记录保留。`
+          }
+          confirmLabel={en ? 'Remove' : '移除'}
+          lang={lang}
+          danger
+          onCancel={() => setRemoveOpen(false)}
+          onConfirm={() => {
+            setRemoveOpen(false);
+            onRemoveDevice(dev.id);
+          }}
+        />
+      </div>
+    );
+  }
+
+  if ((route.view === 'detail' || route.view === 'term') && !currentDevice) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader title={en ? 'Devices' : '设备'} lang={lang} onBack={onBack} />
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
+          <div className="text-[14px] font-medium" style={{ color: 'var(--fg-2)' }}>
+            {en ? 'Device not found or removed' : '设备不存在或已移除'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 4. Devices List Home ---------------- */
+  const availableChannels = ['LAN', 'Tailscale', '公网', 'Relay', 'SSH', '离线'].filter((c) =>
+    devices.some((d) => d.channel === c),
+  );
+  const filteredDevices = devices.filter((d) => channelFilter === 'all' || d.channel === channelFilter);
+  const onlineCount = devices.filter((d) => d.status === 'online').length;
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+      <AppHeader
+        lang={lang}
+        title={
+          <button
+            type="button"
+            onClick={() => setFilterSheetOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[44px] cursor-pointer"
+            style={{ color: 'var(--fg)' }}
+          >
+            <span>{en ? 'Devices' : '设备'}</span>
+            <ChevronDown className="w-4 h-4" style={{ color: channelFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }} />
+            <span className="font-mono-tabular text-[12px] font-medium" style={{ color: 'var(--fg-2)' }}>
+              {onlineCount}/{devices.length} {en ? 'online' : '在线'}
+            </span>
+          </button>
+        }
+        right={
+          <button
+            type="button"
+            onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
+            aria-label={en ? 'Add device' : '添加设备'}
+            className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+            style={{ color: 'var(--accent)' }}
+          >
+            <Plus className="w-[22px] h-[22px]" />
+          </button>
+        }
+      />
+
+      <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
+        <div className="max-w-6xl mx-auto w-full space-y-3">
+        {channelFilter !== 'all' && (
+          <div>
+            <button
+              type="button"
+              onClick={() => onChangeChannelFilter('all')}
+              className="min-h-[34px] px-3 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: 'var(--accent-weak)',
+                borderColor: 'var(--accent)',
+                color: 'var(--accent)',
+              }}
+            >
+              <span>{en ? `Channel: ${chLabel(lang, channelFilter)}` : `通道：${chLabel(lang, channelFilter)}`}</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {filteredDevices.length ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 md:gap-3">
+          {filteredDevices.map((d) => {
+            const off = d.status === 'offline';
+            const chStyle = channelBadgeStyle(d.channel);
+            return (
+              <div
+                key={d.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (lpFired.current) {
+                    lpFired.current = false;
+                    return;
+                  }
+                  onNavigate({ tab: 'devices', view: 'detail', id: d.id, section: 'over' });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onNavigate({ tab: 'devices', view: 'detail', id: d.id, section: 'over' });
+                  }
+                }}
+                onPointerDown={() => {
+                  lpFired.current = false;
+                  lpTimer.current = window.setTimeout(() => {
+                    lpFired.current = true;
+                    setLongPressDev(d);
+                  }, 550);
+                }}
+                onPointerUp={() => {
+                  if (lpTimer.current) window.clearTimeout(lpTimer.current);
+                }}
+                onPointerMove={() => {
+                  if (lpTimer.current) window.clearTimeout(lpTimer.current);
+                }}
+                onPointerCancel={() => {
+                  if (lpTimer.current) window.clearTimeout(lpTimer.current);
+                }}
+                className="rounded-2xl border px-3.5 py-2.5 select-none cursor-pointer active:scale-[0.988] transition-transform"
+                style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+              >
+                <div className="flex items-center gap-2 min-h-[26px]">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: off ? 'var(--offline)' : 'var(--ok)' }}
+                  />
+                  <span className="font-mono-tabular font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
+                    {d.name}
+                  </span>
+                  <span
+                    className="px-2 py-0.5 rounded-md font-mono-tabular text-[11px] font-semibold shrink-0"
+                    style={{ background: chStyle.bg, color: chStyle.fg }}
+                  >
+                    {off ? (en ? 'Offline' : '离线') : `${chLabel(lang, d.channel)} · ${d.latency}ms`}
+                  </span>
+                  <span className="flex-1" />
+                  <SignalBars status={d.status} latency={d.latency} lang={lang} />
+                  <button
+                    type="button"
+                    aria-label={en ? `Open terminal for ${d.name}` : `打开 ${d.name} 终端`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onNavigate({ tab: 'devices', view: 'term', id: d.id });
+                    }}
+                    className="w-9 h-9 -mr-1.5 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{ color: 'var(--fg-2)' }}
+                  >
+                    <Terminal className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="mt-1 flex items-center justify-between text-[11.5px]" style={{ color: 'var(--fg-2)' }}>
+                  <span className="font-mono-tabular">
+                    {d.os} · {lz(lang, d.arch)} · {d.agents.length} Agent
+                  </span>
+                  <span style={{ color: off ? 'var(--err)' : 'var(--fg-3)' }}>
+                    {off && d.manual ? (en ? 'SSH fallback' : 'SSH 兜底') : (en ? lz(lang, d.lastActive) : `${d.lastActive}活跃`)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          </div>
+        ) : (
+          <div className="py-12 text-center space-y-2.5">
+            <Activity className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
+            <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+              {en ? 'No matching devices' : '无匹配设备'}
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangeChannelFilter('all')}
+              className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
+              style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            >
+              {en ? 'Clear Filter' : '清除筛选'}
+            </button>
+          </div>
+        )}
+        </div>
+      </div>
+
+      {/* Channel Filter Sheet */}
+      <BottomSheet open={filterSheetOpen} title={en ? 'Filter by Channel' : '按连接通道筛选'} lang={lang} onClose={() => setFilterSheetOpen(false)}>
+        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              onChangeChannelFilter('all');
+              setFilterSheetOpen(false);
+            }}
+            className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+            style={{ color: 'var(--fg)' }}
+          >
+            <Check
+              className="w-4 h-4 shrink-0"
+              style={{ color: 'var(--accent)', opacity: channelFilter === 'all' ? 1 : 0 }}
+            />
+            <span className="flex-1 text-[14.5px]">{en ? 'All Channels' : '全部通道'}</span>
+            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
+              {devices.length}
+            </span>
+          </button>
+          {availableChannels.map((c) => {
+            const cnt = devices.filter((d) => d.channel === c).length;
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  onChangeChannelFilter(c);
+                  setFilterSheetOpen(false);
+                }}
+                className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+                style={{ color: 'var(--fg)' }}
+              >
+                <Check
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: 'var(--accent)', opacity: channelFilter === c ? 1 : 0 }}
+                />
+                <span className="flex-1 text-[14.5px]">{chLabel(lang, c)}</span>
+                <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
+                  {cnt}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* Long-press Remove Device */}
+      <ConfirmDialog
+        open={!!longPressDev}
+        title={en ? 'Remove device?' : '移除设备？'}
+        description={
+          longPressDev
+            ? (en
+                ? `Remove ${longPressDev.name} from console; sessions and audit logs stay.`
+                : `从面板移除 ${longPressDev.name}，会话和审计记录会保留。`)
+            : undefined
+        }
+        confirmLabel={en ? 'Remove' : '移除'}
+        lang={lang}
+        danger
+        onCancel={() => setLongPressDev(null)}
+        onConfirm={() => {
+          if (longPressDev) onRemoveDevice(longPressDev.id);
+          setLongPressDev(null);
+        }}
+      />
+    </div>
+  );
+};

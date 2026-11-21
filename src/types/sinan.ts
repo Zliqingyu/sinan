@@ -1,0 +1,370 @@
+export type TabId = 'devices' | 'sinan' | 'chat' | 'settings';
+
+export type DeviceChannel = 'LAN' | 'Tailscale' | '公网' | 'Relay' | 'SSH' | '离线';
+export type NetworkChannelKind = 'LAN' | 'Tailscale' | '公网' | 'Relay' | 'SSH';
+export type DeviceStatus = 'online' | 'offline';
+export type HostProtocol = 'SSH' | 'Mosh' | 'Telnet' | 'Serial';
+export type HostAuthType = 'key' | 'password' | 'identity';
+
+export interface NetworkChannelConfig {
+  id: string;
+  name: string;
+  kind: NetworkChannelKind;
+  endpoint: string;
+  authToken?: string;
+  enabled: boolean;
+  status: 'connected' | 'disconnected' | 'degraded';
+  latencyMs?: number;
+  builtin?: boolean;
+}
+
+export interface FileEntry {
+  name: string;
+  size: string;
+  mtime: string;
+}
+
+export interface DirNode {
+  name: string;
+  dirs: DirNode[];
+  files: FileEntry[];
+}
+
+export interface DetectedAgent {
+  name: string;
+  ver: string;
+  path: string;
+  state: 'ok' | 'update' | 'unknown';
+}
+
+export interface DeviceSecurity {
+  extExec: boolean;
+  roOutside: boolean;
+  revoked: boolean;
+}
+
+export interface DeviceEndpoint {
+  label: string;
+  url: string;
+  channel: DeviceChannel;
+  active: boolean;
+  latencyMs?: number;
+}
+
+export interface Device {
+  id: string;
+  machineId: string;
+  name: string;
+  os: 'Windows' | 'Linux' | 'macOS';
+  arch: string;
+  channel: DeviceChannel;
+  latency: number | null;
+  status: DeviceStatus;
+  ip: string;
+  lastActive: string;
+  user: string;
+  port: string;
+  keyId: string;
+  workdirs: string[];
+  manual?: boolean;
+  isReal?: boolean;
+  agentConnected?: boolean;
+  agentVer: string;
+  uptime: string;
+  diag: string;
+  heartbeat: number[];
+  agents: DetectedAgent[];
+  sec: DeviceSecurity;
+  files: DirNode | null;
+  endpoints: DeviceEndpoint[];
+  /* Termius-style host connection options */
+  protocol?: HostProtocol;
+  group?: string;
+  tags?: string[];
+  authType?: HostAuthType;
+  password?: string;
+  hasPassword?: boolean;
+  jumpHost?: string;
+  agentForwarding?: boolean;
+  keepAliveSec?: number;
+  startupSnippet?: string;
+  envVars?: string;
+  charset?: string;
+}
+
+export interface AgentDef {
+  id: string;
+  name: string;
+  color: 'accent' | 'ok' | 'run' | 'warn';
+  short: string;
+}
+
+export type SessionStatus = 'running' | 'idle' | 'waiting' | 'stopped' | 'error';
+
+export type SessionMessage =
+  | { t: 'sys'; text: string }
+  | { t: 'user'; text: string }
+  | { t: 'agent'; tag: string; text: string }
+  | {
+      t: 'tool';
+      id?: string;
+      name: string;
+      cmd: string;
+      state: 'done' | 'running' | 'wait' | 'fail';
+      ms: string;
+      out: string;
+    };
+
+export interface SinanSession {
+  id: string;
+  name: string;
+  device: string;
+  agent: string;
+  cwd?: string;
+  status: SessionStatus;
+  unread: number;
+  updated: string;
+  messages: SessionMessage[];
+}
+
+export interface AuditEntry {
+  t: string;
+  dev: string;
+  act: string;
+  res: 'ok' | 'warn' | 'err';
+}
+
+export interface KeychainItem {
+  id?: string;
+  name: string;
+  type: string;
+  fp: string;
+  added: string;
+  kind?: 'key' | 'identity' | 'cert';
+  username?: string;
+  hasSecret?: boolean;
+  privateKey?: string;
+  passphrase?: string;
+}
+
+export interface PortForwardRule {
+  kind: 'Local' | 'Remote' | 'Dynamic';
+  name: string;
+  map: string;
+  via: string;
+  enabled?: boolean;
+}
+
+export interface SnippetItem {
+  name: string;
+  cmd: string;
+  group?: string;
+}
+
+export interface KnownHost {
+  addr: string;
+  fp: string;
+}
+
+export interface ConnLog {
+  t: string;
+  line: string;
+}
+
+export interface PairingInfo {
+  code: string;
+  ttl: string;
+  fingerprint: string;
+  newDevice: string;
+  commands: {
+    windows: string;
+    linux: string;
+  };
+  scriptPreview: {
+    windows: string;
+    linux: string;
+  };
+}
+
+/* ---------- Chat（自定义多 API / 多模型） ---------- */
+export type ApiProtocol =
+  | 'openai-chat'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'gemini-native';
+
+export interface ApiModelConfig {
+  id: string;
+  supportsReasoning?: boolean;
+}
+
+export interface ApiProviderConfig {
+  id: string;
+  name: string;
+  protocol: ApiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  hasKey?: boolean;
+  keyPreview?: string;
+  enabled: boolean;
+  models: ApiModelConfig[];
+  lastTested?: string;
+  lastTestOk?: boolean;
+}
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  size: string;
+  kind: 'file' | 'image';
+  previewUrl?: string;
+  textSnippet?: string;
+}
+
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet?: string;
+}
+
+export interface ChatToolEvent {
+  id: string;
+  name: string;
+  label: string;
+  status: 'running' | 'done' | 'error' | 'awaiting_approval';
+  summary?: string;
+}
+
+export type MemoryProposalTarget =
+  | 'reflection'
+  | 'continuity'
+  | 'correction'
+  | 'decision'
+  | 'knowledge'
+  | 'living';
+
+export interface MemoryProposal {
+  id: string;
+  title: string;
+  target: MemoryProposalTarget;
+  targetPath: string;
+  change: string;
+  futureEffect: string;
+  sourceExcerpt?: string;
+  status: 'pending' | 'applied' | 'rejected';
+  createdAt: string;
+}
+
+export interface PendingDeviceAction {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  kind: 'command' | 'write_file' | 'mkdir';
+  command?: string;
+  cwd?: string;
+  path?: string;
+  preview?: string;
+  reason?: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'rejected';
+  output?: string;
+  exitCode?: number | null;
+  createdAt: string;
+}
+
+export interface LivingMemoryConfig {
+  agentName: string;
+  userName: string;
+  enabled: boolean;
+  dreamEnabled: boolean;
+  lastDreamDate?: string;
+}
+
+export interface LivingMemoryOverview {
+  config: LivingMemoryConfig;
+  identity: string;
+  relationship: string;
+  coreValues: string;
+  voice: string;
+  today: string;
+  todayDate: string;
+  reflection: string;
+  livingRecent: string;
+  proposals: MemoryProposal[];
+  archives: string[];
+  stats: {
+    totalFiles: number;
+    todayNotesCount: number;
+    pendingProposals: number;
+  };
+}
+
+export interface StandaloneMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  reasoning?: string;
+  attachments?: ChatAttachment[];
+  sources?: WebSource[];
+  toolEvents?: ChatToolEvent[];
+  memoryProposals?: MemoryProposal[];
+  deviceActions?: PendingDeviceAction[];
+  providerId?: string;
+  providerName?: string;
+  modelId?: string;
+  durationMs?: number;
+  error?: string;
+  createdAt: string;
+}
+
+export interface StandaloneSession {
+  id: string;
+  title: string;
+  providerId: string;
+  modelId: string;
+  presetId: string;
+  deepThinking: boolean;
+  webSearch: boolean;
+  companionMode?: boolean;
+  targetDeviceId?: string;
+  temperature?: number;
+  contextLimit?: number;
+  updatedAt: string;
+  messages: StandaloneMessage[];
+}
+
+export interface PromptPreset {
+  id: string;
+  name: string;
+  prompt: string;
+}
+
+export interface AppPrefs {
+  theme: 'system' | 'dark' | 'light';
+  font: 's' | 'm' | 'l';
+  density: 'cozy' | 'compact';
+  memFilters: boolean;
+  lang: 'zh' | 'en';
+}
+
+export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';
+export type DetailSection = 'over' | 'agents' | 'sessions' | 'files' | 'sec';
+
+export type RouteState =
+  | { tab: 'devices'; view: 'list' }
+  | { tab: 'devices'; view: 'add' }
+  | { tab: 'devices'; view: 'detail'; id: string; section?: DetailSection }
+  | { tab: 'devices'; view: 'term'; id: string }
+  | { tab: 'sinan'; view: 'list' }
+  | { tab: 'sinan'; view: 'chat'; id: string }
+  | { tab: 'chat'; view: 'chat'; id: string }
+  | { tab: 'settings'; view: 'list' }
+  | { tab: 'settings'; view: 'audit' }
+  | { tab: 'settings'; view: 'providers' }
+  | { tab: 'settings'; view: 'channels' }
+  | { tab: 'settings'; view: 'vault'; kind: VaultKind };
+
+export interface ToastItem {
+  id: string;
+  text: string;
+  kind?: 'ok' | 'err' | 'warn';
+}

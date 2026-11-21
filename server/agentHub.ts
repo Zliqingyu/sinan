@@ -1,0 +1,880 @@
+import crypto from 'node:crypto';
+import type { WebSocket } from 'ws';
+import type { DetectedAgent, Device, DirNode, SinanSession } from '../src/types/sinan.ts';
+import {
+  appendAudit,
+  appendConnLog,
+  createDeviceToken,
+  findDeviceByAgentToken,
+  getDevicePublic,
+  getSinanSession,
+  redeemPairingCode,
+  upsertDevice,
+  upsertSinanSession,
+} from './db.ts';
+
+interface ConnectedAgent {
+  deviceId: string;
+  ws: WebSocket;
+  lastSeen: number;
+  pendingFs: Map<
+    string,
+    {
+      resolve: (data: unknown) => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >;
+}
+
+const activeAgents = new Map<string, ConnectedAgent>();
+
+export function isAgentConnected(deviceId: string): boolean {
+  const conn = activeAgents.get(deviceId);
+  return Boolean(conn && conn.ws.readyState === conn.ws.OPEN);
+}
+
+export function listConnectedAgentIds(): string[] {
+  return Array.from(activeAgents.keys()).filter((id) => isAgentConnected(id));
+}
+
+function nowTime(): string {
+  return new Date().toLocaleTimeString('en-GB', { hour12: false });
+}
+
+export function attachAgentSocket(
+  ws: WebSocket,
+  remoteIp: string,
+  broadcast: (evt: { type: string; payload: unknown }) => void,
+) {
+  let boundDeviceId: string | null = null;
+
+  const send = (obj: unknown) => {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  };
+
+  ws.on('close', () => {
+    if (!boundDeviceId) return;
+    const entry = activeAgents.get(boundDeviceId);
+    if (entry && entry.ws === ws) {
+      for (const [, p] of entry.pendingFs) {
+        clearTimeout(p.timer);
+        p.reject(new Error('Agent disconnected'));
+      }
+      activeAgents.delete(boundDeviceId);
+      const dev = getDevicePublic(boundDeviceId);
+      if (dev) {
+        const updated = upsertDevice({
+          ...dev,
+          status: 'offline',
+          agentConnected: false,
+          channel: '离线',
+          latency: null,
+          lastActive: '刚刚',
+          diag: '离线 · WSS 断开',
+        });
+        broadcast({ type: 'device:updated', payload: updated });
+        const logs = appendConnLog({
+          t: nowTime(),
+          line: `wss    agent disconnected · ${dev.name}`,
+        });
+        broadcast({ type: 'connlogs:updated', payload: logs });
+      }
+    }
+  });
+
+  ws.on('message', (raw) => {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = String(msg.type || '');
+
+    if (type === 'pair') {
+      const code = String(msg.code || '').trim().toUpperCase();
+      if (!redeemPairingCode(code)) {
+        send({ type: 'error', message: 'Invalid or expired pairing code' });
+        ws.close();
+        return;
+      }
+
+      const hostname = String(msg.hostname || 'agent-node').replace(/[^a-zA-Z0-9._-]/g, '-');
+      const osName = msg.os === 'win32' ? 'Windows' : msg.os === 'darwin' ? 'macOS' : 'Linux';
+      const arch = String(msg.arch || 'amd64');
+      const machineId = String(msg.machineId || `m_${crypto.randomBytes(4).toString('hex')}`);
+      const workdirs = Array.isArray(msg.workdirs)
+        ? msg.workdirs.map((w) => String(w)).slice(0, 8)
+        : ['~'];
+      const agents = Array.isArray(msg.agents) ? (msg.agents as DetectedAgent[]) : [];
+      const user = String(msg.user || 'agent');
+      const { raw: deviceToken, hash: tokenHash } = createDeviceToken();
+
+      const devId = getDevicePublic(hostname) ? `${hostname}-${crypto.randomBytes(2).toString('hex')}` : hostname;
+
+      const device: Device = {
+        id: devId,
+        machineId,
+        name: hostname,
+        os: osName,
+        arch,
+        channel: 'Relay',
+        latency: 18,
+        status: 'online',
+        isReal: true,
+        agentConnected: true,
+        ip: remoteIp || 'wss-tunnel',
+        lastActive: '刚刚',
+        user,
+        port: '22',
+        keyId: 'sinan-wss',
+        workdirs,
+        agentVer: String(msg.agentVer || 'sinan-agent-mjs 1.0.0'),
+        uptime: String(msg.uptime || '0 分钟'),
+        diag: '正常 · WSS 实时在线',
+        heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
+        agents,
+        sec: { extExec: false, roOutside: true, revoked: false },
+        endpoints: [
+          {
+            label: 'WSS Tunnel',
+            url: `wss://hub/agent/${devId}`,
+            channel: 'Relay',
+            active: true,
+            latencyMs: 18,
+          },
+        ],
+        files: null,
+      };
+
+      const saved = upsertDevice(device, { agentTokenHash: tokenHash, isReal: true });
+      boundDeviceId = saved.id;
+      activeAgents.set(saved.id, {
+        deviceId: saved.id,
+        ws,
+        lastSeen: Date.now(),
+        pendingFs: new Map(),
+      });
+
+      send({ type: 'paired', deviceId: saved.id, deviceToken });
+      broadcast({ type: 'device:paired', payload: saved });
+      const audits = appendAudit({ t: '刚刚', dev: saved.name, act: 'WSS Agent 接入', res: 'ok' });
+      broadcast({ type: 'audits:updated', payload: audits });
+      const logs = appendConnLog({ t: nowTime(), line: `wss    agent paired · ${saved.name}` });
+      broadcast({ type: 'connlogs:updated', payload: logs });
+      return;
+    }
+
+    if (type === 'hello') {
+      const token = String(msg.deviceToken || '');
+      const existing = findDeviceByAgentToken(token);
+      if (!existing || existing.sec.revoked) {
+        send({ type: 'error', message: 'Unauthorized or revoked device token' });
+        ws.close();
+        return;
+      }
+
+      boundDeviceId = existing.id;
+      const workdirs = Array.isArray(msg.workdirs)
+        ? msg.workdirs.map((w) => String(w)).slice(0, 8)
+        : existing.workdirs;
+      const agents = Array.isArray(msg.agents) ? (msg.agents as DetectedAgent[]) : existing.agents;
+
+      const updated = upsertDevice(
+        {
+          ...existing,
+          status: 'online',
+          isReal: true,
+          agentConnected: true,
+          channel: 'Relay',
+          latency: typeof msg.rtt === 'number' ? msg.rtt : existing.latency ?? 20,
+          ip: remoteIp || existing.ip,
+          lastActive: '刚刚',
+          uptime: typeof msg.uptime === 'string' ? msg.uptime : existing.uptime,
+          diag: '正常 · WSS 实时在线',
+          workdirs,
+          agents,
+        },
+        { isReal: true },
+      );
+
+      activeAgents.set(updated.id, {
+        deviceId: updated.id,
+        ws,
+        lastSeen: Date.now(),
+        pendingFs: new Map(),
+      });
+      send({ type: 'welcome', deviceId: updated.id });
+      broadcast({ type: 'device:updated', payload: updated });
+      return;
+    }
+
+    if (!boundDeviceId) {
+      send({ type: 'error', message: 'Not authenticated' });
+      return;
+    }
+
+    const conn = activeAgents.get(boundDeviceId);
+    if (conn) conn.lastSeen = Date.now();
+
+    if (type === 'heartbeat') {
+      const dev = getDevicePublic(boundDeviceId);
+      if (dev) {
+        const hb = [...dev.heartbeat.slice(1), 2];
+        const updated = upsertDevice({
+          ...dev,
+          status: 'online',
+          agentConnected: true,
+          latency: typeof msg.rtt === 'number' ? msg.rtt : dev.latency ?? 18,
+          lastActive: '刚刚',
+          uptime: typeof msg.uptime === 'string' ? msg.uptime : dev.uptime,
+          heartbeat: hb,
+        });
+        broadcast({ type: 'device:updated', payload: updated });
+      }
+      send({ type: 'pong', ts: msg.ts });
+      return;
+    }
+
+    if (type === 'fs:res' || type === 'exec:res') {
+      const reqId = String(msg.reqId || '');
+      const pending = conn?.pendingFs.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        conn?.pendingFs.delete(reqId);
+        if (msg.error) pending.reject(new Error(String(msg.error)));
+        else pending.resolve(msg.data);
+      }
+      return;
+    }
+
+    if (type === 'sinan:event') {
+      const sesId = String(msg.sessionId || '');
+      const ses = getSinanSession(sesId);
+      if (!ses) return;
+
+      const kind = String(msg.kind || '');
+      let nextSes: SinanSession = ses;
+
+      if (kind === 'tool_start') {
+        nextSes = {
+          ...ses,
+          status: 'running',
+          updated: '刚刚',
+          messages: [
+            ...ses.messages,
+            {
+              t: 'tool',
+              id: String(msg.toolId || ''),
+              name: String(msg.name || 'Shell'),
+              cmd: String(msg.cmd || ''),
+              state: msg.wait ? 'wait' : 'running',
+              ms: '',
+              out: String(msg.out || ''),
+            },
+          ],
+          ...(msg.wait ? { status: 'waiting' as const } : {}),
+        };
+      } else if (kind === 'tool_update') {
+        const toolId = String(msg.toolId || '');
+        const msgs = ses.messages.map((m) =>
+          m.t === 'tool' && (toolId ? m.id === toolId : m.state === 'running' || m.state === 'wait')
+            ? {
+                ...m,
+                state: (msg.state as 'done' | 'running' | 'wait' | 'fail') || m.state,
+                ms: typeof msg.ms === 'string' ? msg.ms : m.ms,
+                out: typeof msg.out === 'string' ? msg.out : m.out,
+              }
+            : m,
+        );
+        nextSes = {
+          ...ses,
+          status: msg.state === 'wait' ? 'waiting' : 'running',
+          updated: '刚刚',
+          messages: msgs,
+        };
+      } else if (kind === 'agent_chunk') {
+        const chunk = String(msg.text || '');
+        const tag = String(msg.tag || ses.agent);
+        const msgs = [...ses.messages];
+        const last = msgs[msgs.length - 1];
+        if (last && last.t === 'agent' && msg.append) {
+          msgs[msgs.length - 1] = { ...last, text: last.text + chunk };
+        } else {
+          msgs.push({ t: 'agent', tag, text: chunk });
+        }
+        nextSes = { ...ses, status: 'running', updated: '刚刚', messages: msgs };
+      } else if (kind === 'sys') {
+        nextSes = {
+          ...ses,
+          status: msg.stopped ? 'stopped' : 'running',
+          updated: '刚刚',
+          messages: [...ses.messages, { t: 'sys', text: String(msg.text || '') }],
+        };
+      }
+
+      upsertSinanSession(nextSes);
+      broadcast({ type: 'sinan:session', payload: nextSes });
+    }
+  });
+}
+
+export function dispatchSinanToAgent(
+  deviceId: string,
+  payload: Record<string, unknown>,
+): boolean {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) return false;
+  conn.ws.send(JSON.stringify(payload));
+  return true;
+}
+
+export function disconnectAgent(deviceId: string) {
+  const conn = activeAgents.get(deviceId);
+  if (conn) {
+    conn.ws.close();
+    activeAgents.delete(deviceId);
+  }
+}
+
+export async function requestAgentFs<T = unknown>(
+  deviceId: string,
+  action: 'list' | 'read' | 'mkdir' | 'write',
+  params: Record<string, unknown>,
+): Promise<T> {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
+    throw new Error('Agent is offline');
+  }
+  const reqId = `fs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      conn.pendingFs.delete(reqId);
+      reject(new Error('Agent filesystem timeout'));
+    }, 10000);
+    conn.pendingFs.set(reqId, {
+      resolve: resolve as (data: unknown) => void,
+      reject,
+      timer,
+    });
+    conn.ws.send(JSON.stringify({ type: 'fs:req', reqId, action, ...params }));
+  });
+}
+
+export async function requestAgentExec(
+  deviceId: string,
+  command: string,
+  cwd?: string,
+  timeoutMs = 15000,
+): Promise<{ exitCode: number | null; output: string }> {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
+    throw new Error('Agent is offline');
+  }
+  const reqId = `ex-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return new Promise<{ exitCode: number | null; output: string }>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      conn.pendingFs.delete(reqId);
+      reject(new Error('Agent command timeout'));
+    }, timeoutMs + 2000);
+    conn.pendingFs.set(reqId, {
+      resolve: resolve as (data: unknown) => void,
+      reject,
+      timer,
+    });
+    conn.ws.send(JSON.stringify({ type: 'exec:req', reqId, command, cwd, timeoutMs }));
+  });
+}
+
+export function buildAgentMjsScript(): string {
+  return `#!/usr/bin/env node
+// Sinan Agent · Zero-dependency cross-platform WSS probe (Node.js 18+)
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+
+const args = process.argv.slice(2);
+function getArg(name) {
+  const idx = args.indexOf('--' + name);
+  return idx >= 0 && args[idx + 1] ? args[idx + 1] : '';
+}
+
+const HUB_URL = getArg('hub') || process.env.SINAN_HUB || '';
+const PAIR_CODE = getArg('code') || process.env.SINAN_CODE || '';
+const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
+const CFG_FILE = path.join(CFG_DIR, 'config.json');
+
+function loadCfg() {
+  try {
+    return JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveCfg(cfg) {
+  fs.mkdirSync(CFG_DIR, { recursive: true });
+  fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+}
+
+function detectBin(bin) {
+  return new Promise((resolve) => {
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    execFile(cmd, [bin], { timeout: 1500 }, (err, stdout) => {
+      if (err || !stdout.trim()) resolve(null);
+      else resolve(stdout.trim().split(/\\r?\\n/)[0]);
+    });
+  });
+}
+
+async function detectAgents() {
+  const candidates = [
+    { name: 'Claude Code', bin: 'claude' },
+    { name: 'Codex', bin: 'codex' },
+    { name: 'Gemini CLI', bin: 'gemini' },
+    { name: 'pi', bin: 'pi' },
+  ];
+  const found = [];
+  for (const c of candidates) {
+    const p = await detectBin(c.bin);
+    if (p) found.push({ name: c.name, ver: 'installed', path: p, state: 'ok' });
+  }
+  return found;
+}
+
+// Lightweight RFC6455 WebSocket client using Node core http/https (no npm install needed)
+function connectWs(urlStr) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const isSecure = u.protocol === 'wss:';
+    const mod = isSecure ? https : http;
+    const key = crypto.randomBytes(16).toString('base64');
+    const req = mod.request({
+      hostname: u.hostname,
+      port: u.port || (isSecure ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'GET',
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': key,
+        'Sec-WebSocket-Version': '13',
+      },
+    });
+    req.on('error', reject);
+    req.on('upgrade', (res, socket, head) => {
+      let buf = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
+      const listeners = { message: [], close: [] };
+      const sendFrame = (opcode, payloadBuf) => {
+        const mask = crypto.randomBytes(4);
+        const len = payloadBuf.length;
+        let header;
+        if (len < 126) {
+          header = Buffer.alloc(6);
+          header[0] = 0x80 | opcode;
+          header[1] = 0x80 | len;
+          mask.copy(header, 2);
+        } else if (len < 65536) {
+          header = Buffer.alloc(8);
+          header[0] = 0x80 | opcode;
+          header[1] = 0x80 | 126;
+          header.writeUInt16BE(len, 2);
+          mask.copy(header, 4);
+        } else {
+          header = Buffer.alloc(14);
+          header[0] = 0x80 | opcode;
+          header[1] = 0x80 | 127;
+          header.writeBigUInt64BE(BigInt(len), 2);
+          mask.copy(header, 10);
+        }
+        const masked = Buffer.alloc(len);
+        for (let i = 0; i < len; i++) masked[i] = payloadBuf[i] ^ mask[i % 4];
+        socket.write(Buffer.concat([header, masked]));
+      };
+
+      const api = {
+        sendJson: (obj) => sendFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')),
+        close: () => {
+          try { sendFrame(0x8, Buffer.alloc(0)); } catch {}
+          socket.destroy();
+        },
+        onMessage: (fn) => listeners.message.push(fn),
+        onClose: (fn) => listeners.close.push(fn),
+      };
+
+      socket.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+          const b0 = buf[0];
+          const b1 = buf[1];
+          const opcode = b0 & 0x0f;
+          let len = b1 & 0x7f;
+          let offset = 2;
+          if (len === 126) {
+            if (buf.length < 4) return;
+            len = buf.readUInt16BE(2);
+            offset = 4;
+          } else if (len === 127) {
+            if (buf.length < 10) return;
+            len = Number(buf.readBigUInt64BE(2));
+            offset = 10;
+          }
+          if (buf.length < offset + len) return;
+          const payload = buf.subarray(offset, offset + len);
+          buf = buf.subarray(offset + len);
+          if (opcode === 0x8) {
+            api.close();
+            return;
+          }
+          if (opcode === 0x9) {
+            sendFrame(0xA, payload);
+            continue;
+          }
+          if (opcode === 0x1) {
+            const text = payload.toString('utf8');
+            listeners.message.forEach((fn) => fn(text));
+          }
+        }
+      });
+      socket.on('close', () => listeners.close.forEach((fn) => fn()));
+      socket.on('error', () => listeners.close.forEach((fn) => fn()));
+      resolve(api);
+    });
+    req.end();
+  });
+}
+
+const pendingApprovals = new Map();
+const runningChildren = new Map();
+
+function runShellCommand(ws, sessionId, toolId, cmd, cwd, tag) {
+  const start = Date.now();
+  const isWin = process.platform === 'win32';
+  const shellBin = isWin ? 'cmd.exe' : '/bin/sh';
+  const shellArgs = isWin ? ['/c', cmd] : ['-lc', cmd];
+  const child = spawn(shellBin, shellArgs, { cwd: cwd || os.homedir(), env: process.env });
+  runningChildren.set(sessionId, child);
+  let out = '';
+
+  child.stdout.on('data', (d) => {
+    out += d.toString('utf8');
+    if (out.length > 16000) out = out.slice(-16000);
+    ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_update', toolId, state: 'running', out });
+  });
+  child.stderr.on('data', (d) => {
+    out += d.toString('utf8');
+    if (out.length > 16000) out = out.slice(-16000);
+    ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_update', toolId, state: 'running', out });
+  });
+  child.on('close', (code) => {
+    runningChildren.delete(sessionId);
+    const ms = ((Date.now() - start) / 1000).toFixed(1) + 's';
+    ws.sendJson({
+      type: 'sinan:event',
+      sessionId,
+      kind: 'tool_update',
+      toolId,
+      state: code === 0 ? 'done' : 'fail',
+      ms,
+      out: out || (code === 0 ? '(exit 0)' : '(exit ' + code + ')'),
+    });
+    ws.sendJson({
+      type: 'sinan:event',
+      sessionId,
+      kind: 'agent_chunk',
+      tag,
+      text: code === 0 ? 'Command completed (' + ms + ').' : 'Exited with code ' + code + '.',
+    });
+  });
+}
+
+async function handleFs(action, msg) {
+  const target = path.resolve(msg.path || os.homedir());
+  if (action === 'list') {
+    const entries = fs.readdirSync(target, { withFileTypes: true });
+    const dirs = [];
+    const files = [];
+    for (const e of entries) {
+      if (e.isDirectory()) dirs.push({ name: e.name, dirs: [], files: [] });
+      else {
+        let st;
+        try { st = fs.statSync(path.join(target, e.name)); } catch { st = null; }
+        files.push({
+          name: e.name,
+          size: st ? (st.size < 1024 ? st.size + ' B' : (st.size / 1024).toFixed(1) + ' KB') : '—',
+          mtime: st ? st.mtime.toISOString().slice(5, 16).replace('T', ' ') : '—',
+        });
+      }
+    }
+    dirs.sort((a, b) => a.name.localeCompare(b.name));
+    files.sort((a, b) => a.name.localeCompare(b.name));
+    return { path: target, node: { name: path.basename(target) || '/', dirs, files } };
+  }
+  if (action === 'read') {
+    const raw = fs.readFileSync(target);
+    const truncated = raw.length > 512 * 1024;
+    return { content: raw.subarray(0, 512 * 1024).toString('utf8'), truncated };
+  }
+  if (action === 'mkdir') {
+    fs.mkdirSync(target, { recursive: true });
+    return { ok: true };
+  }
+  if (action === 'write') {
+    fs.writeFileSync(target, Buffer.from(msg.contentBase64 || '', 'base64'));
+    return { ok: true };
+  }
+  throw new Error('Unknown FS action');
+}
+
+async function start() {
+  const cfg = loadCfg();
+  const hub = HUB_URL || cfg.hub;
+  if (!hub) {
+    console.error('Missing --hub wss://<host>/ws/agent');
+    process.exit(1);
+  }
+  const agents = await detectAgents();
+  const workdirs = [process.cwd(), os.homedir()].filter((v, i, a) => a.indexOf(v) === i);
+
+  console.log('[sinan-agent] Connecting to', hub);
+  const ws = await connectWs(hub);
+  let hbTimer = null;
+
+  if (PAIR_CODE && (!cfg.deviceToken || cfg.hub !== hub)) {
+    ws.sendJson({
+      type: 'pair',
+      code: PAIR_CODE,
+      hostname: os.hostname(),
+      os: process.platform,
+      arch: process.arch,
+      user: os.userInfo().username,
+      machineId: 'm_' + crypto.createHash('sha1').update(os.hostname()).digest('hex').slice(0, 8),
+      workdirs,
+      agents,
+      agentVer: 'sinan-agent-mjs 1.0.0',
+      uptime: Math.floor(os.uptime() / 60) + 'm',
+    });
+  } else if (cfg.deviceToken) {
+    ws.sendJson({
+      type: 'hello',
+      deviceToken: cfg.deviceToken,
+      workdirs,
+      agents,
+      uptime: Math.floor(os.uptime() / 60) + 'm',
+    });
+  } else {
+    console.error('Provide --code SN-XXXX-XXXX for initial pairing.');
+    process.exit(1);
+  }
+
+  ws.onMessage(async (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+
+    if (msg.type === 'paired') {
+      saveCfg({ hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
+      console.log('[sinan-agent] Paired as', msg.deviceId);
+    } else if (msg.type === 'welcome') {
+      console.log('[sinan-agent] Online as', msg.deviceId);
+    } else if (msg.type === 'error') {
+      console.error('[sinan-agent] Error:', msg.message);
+    } else if (msg.type === 'fs:req') {
+      try {
+        const data = await handleFs(msg.action, msg);
+        ws.sendJson({ type: 'fs:res', reqId: msg.reqId, data });
+      } catch (err) {
+        ws.sendJson({ type: 'fs:res', reqId: msg.reqId, error: err.message });
+      }
+    } else if (msg.type === 'exec:req') {
+      const cmd = String(msg.command || '');
+      const cwd = msg.cwd ? String(msg.cwd) : os.homedir();
+      const timeoutMs = Math.max(1000, Math.min(30000, Number(msg.timeoutMs) || 15000));
+      const isWin = process.platform === 'win32';
+      const shellBin = isWin ? 'cmd.exe' : '/bin/sh';
+      const shellArgs = isWin ? ['/c', cmd] : ['-lc', cmd];
+      try {
+        const child = spawn(shellBin, shellArgs, { cwd, env: process.env });
+        let out = '';
+        let done = false;
+        const t = setTimeout(() => {
+          if (done) return;
+          done = true;
+          try { child.kill('SIGTERM'); } catch {}
+          ws.sendJson({ type: 'exec:res', reqId: msg.reqId, data: { exitCode: null, output: out + '\\n[Timed out]' } });
+        }, timeoutMs);
+        child.stdout.on('data', (d) => {
+          out += d.toString('utf8');
+          if (out.length > 16000) out = out.slice(-16000);
+        });
+        child.stderr.on('data', (d) => {
+          out += d.toString('utf8');
+          if (out.length > 16000) out = out.slice(-16000);
+        });
+        child.on('error', (err) => {
+          clearTimeout(t);
+          if (!done) {
+            done = true;
+            ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
+          }
+        });
+        child.on('close', (code) => {
+          clearTimeout(t);
+          if (!done) {
+            done = true;
+            ws.sendJson({ type: 'exec:res', reqId: msg.reqId, data: { exitCode: code, output: out.trim() } });
+          }
+        });
+      } catch (err) {
+        ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
+      }
+    } else if (msg.type === 'sinan:exec') {
+      const { sessionId, prompt, cwd, agentId, agentTag } = msg;
+      const toolId = 't-' + Date.now().toString(36);
+      const clean = String(prompt || '').trim();
+      const shellCmd = clean.startsWith('/sh ') ? clean.slice(4).trim() : clean.startsWith('!') ? clean.slice(1).trim() : '';
+
+      if (shellCmd) {
+        const needsApproval = /\\b(rm|mv|chmod|chown|systemctl|docker\\s+system\\s+prune|kill)\\b/.test(shellCmd);
+        if (needsApproval) {
+          pendingApprovals.set(toolId, { sessionId, cmd: shellCmd, cwd, tag: agentTag });
+          ws.sendJson({
+            type: 'sinan:event',
+            sessionId,
+            kind: 'tool_start',
+            toolId,
+            name: 'Shell',
+            cmd: shellCmd,
+            wait: true,
+            out: 'Awaiting mobile approval before execution',
+          });
+        } else {
+          ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_start', toolId, name: 'Shell', cmd: shellCmd });
+          runShellCommand(ws, sessionId, toolId, shellCmd, cwd, agentTag);
+        }
+        return;
+      }
+
+      // Check if selected CLI agent exists locally (claude / codex / gemini / pi)
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi' };
+      const bin = binMap[agentId] || '';
+      const binPath = bin ? await detectBin(bin) : null;
+      if (binPath) {
+        const cliArgs = bin === 'claude' ? ['-p', clean, '--output-format', 'text'] : [clean];
+        ws.sendJson({
+          type: 'sinan:event',
+          sessionId,
+          kind: 'tool_start',
+          toolId,
+          name: agentTag || bin,
+          cmd: bin + ' ' + JSON.stringify(clean),
+        });
+        const startTs = Date.now();
+        const child = spawn(binPath, cliArgs, { cwd: cwd || os.homedir(), env: process.env });
+        runningChildren.set(sessionId, child);
+        let output = '';
+        child.stdout.on('data', (d) => { output += d.toString('utf8'); });
+        child.stderr.on('data', (d) => { output += d.toString('utf8'); });
+        child.on('close', (code) => {
+          runningChildren.delete(sessionId);
+          const ms = ((Date.now() - startTs) / 1000).toFixed(1) + 's';
+          ws.sendJson({
+            type: 'sinan:event',
+            sessionId,
+            kind: 'tool_update',
+            toolId,
+            state: code === 0 ? 'done' : 'fail',
+            ms,
+            out: output.slice(0, 8000) || '(exit ' + code + ')',
+          });
+          ws.sendJson({
+            type: 'sinan:event',
+            sessionId,
+            kind: 'agent_chunk',
+            tag: agentTag || bin,
+            text: output.trim() || ('Exited with code ' + code),
+          });
+        });
+      } else {
+        // Run directly as command if user typed shell-like command or show hint
+        ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_start', toolId, name: 'Shell', cmd: clean });
+        runShellCommand(ws, sessionId, toolId, clean, cwd, agentTag || 'Shell');
+      }
+    } else if (msg.type === 'sinan:approve') {
+      const pending = Array.from(pendingApprovals.entries()).find(([, v]) => v.sessionId === msg.sessionId);
+      if (!pending) return;
+      const [toolId, info] = pending;
+      pendingApprovals.delete(toolId);
+      if (!msg.approve) {
+        ws.sendJson({ type: 'sinan:event', sessionId: info.sessionId, kind: 'tool_update', toolId, state: 'fail', out: 'Rejected by user' });
+        ws.sendJson({ type: 'sinan:event', sessionId: info.sessionId, kind: 'agent_chunk', tag: info.tag, text: 'Action canceled.' });
+      } else {
+        ws.sendJson({ type: 'sinan:event', sessionId: info.sessionId, kind: 'tool_update', toolId, state: 'running', out: 'Executing…' });
+        runShellCommand(ws, info.sessionId, toolId, info.cmd, info.cwd, info.tag);
+      }
+    } else if (msg.type === 'sinan:stop') {
+      const child = runningChildren.get(msg.sessionId);
+      if (child) child.kill('SIGTERM');
+    }
+
+    if (!hbTimer && (msg.type === 'paired' || msg.type === 'welcome')) {
+      hbTimer = setInterval(() => {
+        ws.sendJson({
+          type: 'heartbeat',
+          ts: Date.now(),
+          uptime: Math.floor(os.uptime() / 60) + 'm',
+        });
+      }, 15000);
+    }
+  });
+
+  ws.onClose(() => {
+    if (hbTimer) clearInterval(hbTimer);
+    console.log('[sinan-agent] Disconnected, retrying in 5s...');
+    setTimeout(() => void start(), 5000);
+  });
+}
+
+void start().catch((err) => {
+  console.error('[sinan-agent] Fatal:', err.message);
+  setTimeout(() => void start(), 5000);
+});
+`;
+}
+
+export function buildInstallSh(origin: string, code: string): string {
+  const wsUrl = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:') + '/ws/agent';
+  return `#!/usr/bin/env bash
+set -euo pipefail
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js 18+ is required." >&2
+  exit 1
+fi
+mkdir -p "$HOME/.sinan-agent"
+curl -fsSL "${origin}/api/agent/agent.mjs" -o "$HOME/.sinan-agent/agent.mjs"
+chmod +x "$HOME/.sinan-agent/agent.mjs"
+echo "[sinan-agent] Starting agent against ${wsUrl}"
+exec node "$HOME/.sinan-agent/agent.mjs" --hub "${wsUrl}" --code "${code}"
+`;
+}
+
+export function buildInstallPs1(origin: string, code: string): string {
+  const wsUrl = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:') + '/ws/agent';
+  return `$ErrorActionPreference = 'Stop'
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  Write-Error "Node.js 18+ is required."
+}
+$dir = Join-Path $env:USERPROFILE ".sinan-agent"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$script = Join-Path $dir "agent.mjs"
+Invoke-WebRequest -Uri "${origin}/api/agent/agent.mjs" -OutFile $script
+node $script --hub "${wsUrl}" --code "${code}"
+`;
+}
