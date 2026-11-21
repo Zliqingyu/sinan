@@ -1001,7 +1001,9 @@ async function start() {
       const bin = binMap[agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (binPath) {
-        const cliArgs = bin === 'claude' ? ['-p', clean, '--output-format', 'text'] : [clean];
+        const cliArgs = bin === 'claude'
+          ? ['-p', clean, '--output-format', 'stream-json', '--include-partial-messages', '--verbose']
+          : [clean];
         ws.sendJson({
           type: 'sinan:event',
           sessionId,
@@ -1014,9 +1016,64 @@ async function start() {
         const child = spawn(binPath, cliArgs, { cwd: cwd || os.homedir(), env: process.env });
         runningChildren.set(sessionId, child);
         let output = '';
-        child.stdout.on('data', (d) => { output += d.toString('utf8'); });
+        let streamedText = '';
+        let pendingText = '';
+        let flushTimer = null;
+        let sawPartial = false;
+        const flushText = () => {
+          if (!pendingText) return;
+          const piece = pendingText;
+          pendingText = '';
+          streamedText += piece;
+          ws.sendJson({ type: 'sinan:event', sessionId, kind: 'agent_chunk', tag: agentTag || bin, text: piece, append: true });
+        };
+        const queueText = (t) => {
+          pendingText += t;
+          if (!flushTimer) flushTimer = setTimeout(() => { flushTimer = null; flushText(); }, 200);
+        };
+        const handleLine = (line) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          if (bin === 'claude') {
+            try {
+              const evt = JSON.parse(trimmed);
+              if (evt && evt.type === 'stream_event' && evt.event && evt.event.type === 'content_block_delta' && evt.event.delta && typeof evt.event.delta.text === 'string') {
+                sawPartial = true;
+                queueText(evt.event.delta.text);
+                return;
+              }
+              if (sawPartial) return;
+              if (evt && evt.type === 'assistant' && evt.message && Array.isArray(evt.message.content)) {
+                queueText(evt.message.content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join(''));
+                return;
+              }
+              if (evt && evt.type === 'result' && typeof evt.result === 'string') {
+                queueText(evt.result);
+                return;
+              }
+              return;
+            } catch {
+              // not JSON, treat as plain text
+            }
+          }
+          queueText(trimmed + '\\n');
+        };
+        let stdoutBuf = '';
+        child.stdout.on('data', (d) => {
+          const chunk = d.toString('utf8');
+          output += chunk;
+          stdoutBuf += chunk;
+          let idx;
+          while ((idx = stdoutBuf.indexOf('\\n')) >= 0) {
+            handleLine(stdoutBuf.slice(0, idx));
+            stdoutBuf = stdoutBuf.slice(idx + 1);
+          }
+        });
         child.stderr.on('data', (d) => { output += d.toString('utf8'); });
         child.on('close', (code) => {
+          if (stdoutBuf.trim()) handleLine(stdoutBuf);
+          if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+          flushText();
           runningChildren.delete(sessionId);
           const ms = ((Date.now() - startTs) / 1000).toFixed(1) + 's';
           ws.sendJson({
@@ -1026,15 +1083,17 @@ async function start() {
             toolId,
             state: code === 0 ? 'done' : 'fail',
             ms,
-            out: output.slice(0, 8000) || '(exit ' + code + ')',
+            out: output.slice(0, 8000) || ('(exit ' + code + ')'),
           });
-          ws.sendJson({
-            type: 'sinan:event',
-            sessionId,
-            kind: 'agent_chunk',
-            tag: agentTag || bin,
-            text: output.trim() || ('Exited with code ' + code),
-          });
+          if (!streamedText) {
+            ws.sendJson({
+              type: 'sinan:event',
+              sessionId,
+              kind: 'agent_chunk',
+              tag: agentTag || bin,
+              text: output.trim() || ('Exited with code ' + code),
+            });
+          }
         });
       } else {
         // Run directly as command if user typed shell-like command or show hint

@@ -47,9 +47,13 @@ import {
 } from './server/db.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
 import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
+import { buildMemoryIndex, embeddingStatus, setEmbeddingConfig } from './server/memoryEmbeddings.ts';
+import { getMemoryGitConfig, setMemoryGitConfig, syncMemoryRepo } from './server/memoryGit.ts';
+import type { MemoryGitConfig } from './server/memoryGit.ts';
 import type { McpServerConfig } from './server/mcpClient.ts';
 import { deleteMcpServer, listMcpServers, maskMcpServers, upsertMcpServer } from './server/mcpServers.ts';
 import {
+  agentHome,
   applyMemoryProposal,
   getLivingConfig,
   getLivingMemoryOverview,
@@ -664,6 +668,39 @@ app.post('/api/memory/proposals/:id/reject', requireAuth, (req, res) => {
     res.json({ proposal, overview: getLivingMemoryOverview() });
   } catch (err) {
     res.status(404).json({ error: err instanceof Error ? err.message : 'Proposal not found' });
+  }
+});
+
+app.get('/api/memory/embeddings', requireAuth, (_req, res) => {
+  res.json(embeddingStatus());
+});
+
+app.put('/api/memory/embeddings', requireAuth, (req, res) => {
+  const { providerId, modelId } = (req.body || {}) as { providerId?: string; modelId?: string };
+  if (!providerId) {
+    res.status(400).json({ error: 'Missing providerId' });
+    return;
+  }
+  res.json(setEmbeddingConfig(providerId, modelId || 'text-embedding-3-small'));
+});
+
+app.get('/api/memory/git', requireAuth, (_req, res) => {
+  res.json(getMemoryGitConfig());
+});
+
+app.put('/api/memory/git', requireAuth, (req, res) => {
+  res.json(setMemoryGitConfig((req.body || {}) as Partial<MemoryGitConfig>));
+});
+
+app.post('/api/memory/git/sync', requireAuth, async (_req, res) => {
+  res.json(await syncMemoryRepo(agentHome()));
+});
+
+app.post('/api/memory/reindex', requireAuth, async (_req, res) => {
+  try {
+    res.json(await buildMemoryIndex(agentHome()));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Reindex failed' });
   }
 });
 

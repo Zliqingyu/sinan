@@ -24,6 +24,7 @@ import {
   proposeMemory,
   readMemoryLines,
   recallMemory,
+  recallMemorySmart,
   serverTime,
   wakeAndBuildCompanionPrompt,
 } from './livingMemory.ts';
@@ -431,7 +432,7 @@ async function executeChatTool(
 
   try {
     if (name === 'memory_recall') {
-      const hits = recallMemory(
+      const hits = await recallMemorySmart(
         String(args.query || ''),
         typeof args.limit === 'number' ? args.limit : 6,
         typeof args.prefix === 'string' ? args.prefix : undefined,

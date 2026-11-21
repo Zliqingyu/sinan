@@ -22,6 +22,7 @@ import {
   updateMemoryProfile,
 } from '../utils/llmClient';
 import { BottomSheet } from './ModalSheets';
+import { apiFetch } from '../utils/apiClient';
 
 type SheetTab = 'persona' | 'today' | 'longterm';
 
@@ -57,6 +58,16 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   const [enabled, setEnabled] = useState(true);
   const [dreamEnabled, setDreamEnabled] = useState(true);
   const [dreamHour, setDreamHour] = useState(3);
+  const [embProvider, setEmbProvider] = useState('');
+  const [embModel, setEmbModel] = useState('text-embedding-3-small');
+  const [embIndexed, setEmbIndexed] = useState(0);
+  const [embBusy, setEmbBusy] = useState(false);
+  const [providers, setProviders] = useState<{ id: string; name: string; hasKey?: boolean }[]>([]);
+  const [gitEnabled, setGitEnabled] = useState(false);
+  const [gitRemote, setGitRemote] = useState('');
+  const [gitBranch, setGitBranch] = useState('main');
+  const [gitLast, setGitLast] = useState('');
+  const [gitBusy, setGitBusy] = useState(false);
   const [identity, setIdentity] = useState('');
   const [relationship, setRelationship] = useState('');
   const [voice, setVoice] = useState('');
@@ -81,6 +92,34 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   }, [open, onOverviewChange]);
 
   useEffect(() => {
+    if (!open) return;
+    void apiFetch<{ config: { providerId: string; modelId: string } | null; indexed: number }>(
+      '/api/memory/embeddings',
+    )
+      .then((data) => {
+        if (data.config) {
+          setEmbProvider(data.config.providerId);
+          setEmbModel(data.config.modelId);
+        }
+        setEmbIndexed(data.indexed);
+      })
+      .catch(() => {});
+    void apiFetch<{ enabled: boolean; remote: string; branch: string; lastSyncAt?: string }>(
+      '/api/memory/git',
+    )
+      .then((data) => {
+        setGitEnabled(Boolean(data.enabled));
+        setGitRemote(data.remote || '');
+        setGitBranch(data.branch || 'main');
+        setGitLast(data.lastSyncAt || '');
+      })
+      .catch(() => {});
+    void apiFetch<{ providers: { id: string; name: string; hasKey?: boolean }[] }>('/api/bootstrap')
+      .then((data) => setProviders(data.providers || []))
+      .catch(() => {});
+  }, [open]);
+
+  useEffect(() => {
     if (!overview) return;
     setAgentName(overview.config.agentName);
     setUserName(overview.config.userName);
@@ -92,6 +131,71 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
     setVoice(overview.voice);
     setCoreValues(overview.coreValues);
   }, [overview]);
+
+  const saveEmbedding = async () => {
+    if (!embProvider) {
+      onToast(en ? 'Pick a provider first' : '先选一个供应商', 'err');
+      return;
+    }
+    try {
+      await apiFetch('/api/memory/embeddings', {
+        method: 'PUT',
+        body: JSON.stringify({ providerId: embProvider, modelId: embModel }),
+      });
+      onToast(en ? 'Embedding provider saved' : '语义检索配置已保存');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'save failed', 'err');
+    }
+  };
+
+  const reindexEmbeddings = async () => {
+    setEmbBusy(true);
+    try {
+      const data = await apiFetch<{ indexed: number }>('/api/memory/reindex', {
+        method: 'POST',
+        body: '{}',
+      });
+      setEmbIndexed(data.indexed);
+      onToast(en ? `Indexed ${data.indexed} lines` : `已索引 ${data.indexed} 条`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'reindex failed', 'err');
+    } finally {
+      setEmbBusy(false);
+    }
+  };
+
+  const saveGit = async () => {
+    try {
+      const data = await apiFetch<{ enabled: boolean; remote: string; branch: string }>(
+        '/api/memory/git',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ enabled: gitEnabled, remote: gitRemote.trim(), branch: gitBranch.trim() || 'main' }),
+        },
+      );
+      setGitEnabled(data.enabled);
+      onToast(en ? 'Git sync settings saved' : 'Git 同步配置已保存');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'save failed', 'err');
+    }
+  };
+
+  const syncGitNow = async () => {
+    setGitBusy(true);
+    try {
+      const data = await apiFetch<{ ok: boolean; message: string }>('/api/memory/git/sync', {
+        method: 'POST',
+        body: '{}',
+      });
+      onToast(data.message, data.ok ? 'ok' : 'err');
+      const status = await apiFetch<{ lastSyncAt?: string }>('/api/memory/git');
+      setGitLast(status.lastSyncAt || '');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'sync failed', 'err');
+    } finally {
+      setGitBusy(false);
+    }
+  };
 
   const handleSaveProfile = async () => {
     setSavingProfile(true);
@@ -308,6 +412,129 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
               </label>
+            </div>
+
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Semantic memory search' : '语义记忆检索'}
+                </span>
+                <span className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                  {embIndexed} {en ? 'lines indexed' : '条已索引'}
+                </span>
+              </div>
+              <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Indexes memory with your own embeddings endpoint. Leave it unset to keep keyword search.'
+                  : '用你自己的 embedding 接口把记忆转成向量；不配置就继续用关键词检索。'}
+              </p>
+              <div className="flex gap-2">
+                <select
+                  value={embProvider}
+                  onChange={(e) => setEmbProvider(e.target.value)}
+                  className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border text-[12px]"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                >
+                  <option value="">{en ? 'Provider' : '选择供应商'}</option>
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.hasKey ? '' : ' (no key)'}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={embModel}
+                  onChange={(e) => setEmbModel(e.target.value)}
+                  placeholder="text-embedding-3-small"
+                  className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border font-mono-tabular text-[12px]"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void saveEmbedding()}
+                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                >
+                  {en ? 'Save' : '保存'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void reindexEmbeddings()}
+                  disabled={embBusy || !embProvider}
+                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
+                >
+                  {embBusy ? (en ? 'Indexing…' : '索引中…') : en ? 'Rebuild index' : '重建索引'}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Git sync for memory' : '记忆仓库 Git 同步'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={gitEnabled}
+                  onChange={(e) => setGitEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </div>
+              <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Off by default. When enabled, memory writes are committed and pushed to the remote you set.'
+                  : '默认关闭。开启后，记忆写入会在后台提交并推送到你填的远端；不配置就完全不碰 git。'}
+              </p>
+              <div className="flex gap-2">
+                <input
+                  value={gitRemote}
+                  onChange={(e) => setGitRemote(e.target.value)}
+                  placeholder={en ? 'Remote (e.g. git@github.com:you/memory.git)' : '远端地址（可留空，只本地提交）'}
+                  className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border font-mono-tabular text-[12px]"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+                <input
+                  value={gitBranch}
+                  onChange={(e) => setGitBranch(e.target.value)}
+                  placeholder="main"
+                  className="w-24 min-h-[38px] px-2 rounded-xl border font-mono-tabular text-[12px]"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+              <div className="flex gap-2 items-center">
+                <button
+                  type="button"
+                  onClick={() => void saveGit()}
+                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                >
+                  {en ? 'Save' : '保存'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void syncGitNow()}
+                  disabled={gitBusy || !gitEnabled}
+                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
+                >
+                  {gitBusy ? '…' : en ? 'Sync now' : '立即同步'}
+                </button>
+              </div>
+              {gitLast && (
+                <p className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Last sync' : '上次同步'}: {new Date(gitLast).toLocaleString()}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">

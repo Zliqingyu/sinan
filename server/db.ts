@@ -66,6 +66,15 @@ db.exec(`
     value TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS memory_vectors (
+    path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    vec BLOB NOT NULL,
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (path, line)
+  );
+
   CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
@@ -262,6 +271,44 @@ export function getKv<T = unknown>(key: string): T | null {
   } catch {
     return null;
   }
+}
+
+export interface MemoryVectorRow {
+  path: string;
+  line: number;
+  text: string;
+  vec: Buffer;
+}
+
+export function replaceMemoryVectors(rows: MemoryVectorRow[]): void {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM memory_vectors').run();
+    const stmt = db.prepare(
+      'INSERT OR REPLACE INTO memory_vectors (path, line, text, vec, updated_ms) VALUES (?, ?, ?, ?, ?)',
+    );
+    const now = Date.now();
+    for (const row of rows) stmt.run(row.path, row.line, row.text, row.vec, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function listMemoryVectors(): MemoryVectorRow[] {
+  const rows = db.prepare('SELECT path, line, text, vec FROM memory_vectors').all() as Array<{
+    path: string;
+    line: number;
+    text: string;
+    vec: Uint8Array;
+  }>;
+  return rows.map((r) => ({ path: r.path, line: r.line, text: r.text, vec: Buffer.from(r.vec) }));
+}
+
+export function countMemoryVectors(): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM memory_vectors').get() as { n: number } | undefined;
+  return row?.n ?? 0;
 }
 
 export function setKv(key: string, value: unknown): void {

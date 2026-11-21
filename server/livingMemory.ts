@@ -242,6 +242,28 @@ function collectMarkdownFiles(dirRel: string, prefixFilter?: string): string[] {
   return results;
 }
 
+import { getEmbeddingConfig, semanticRecall } from './memoryEmbeddings.ts';
+import { scheduleMemorySync } from './memoryGit.ts';
+
+export async function recallMemorySmart(
+  query: string,
+  limit = 6,
+  prefix?: string,
+): Promise<RecallHit[]> {
+  try {
+    if (getEmbeddingConfig()) {
+      const hits = await semanticRecall(query, limit);
+      const filtered = prefix ? hits.filter((h) => h.file.startsWith(prefix)) : hits;
+      if (filtered.length) {
+        return filtered.map((h) => ({ file: h.file, line: h.line, text: h.text, score: h.score }));
+      }
+    }
+  } catch {
+    // fall back to keyword search
+  }
+  return recallMemory(query, limit, prefix);
+}
+
 export interface RecallHit {
   file: string;
   line: number;
@@ -320,6 +342,7 @@ export function noteToday(note: string): { ok: boolean; date: string; line: stri
   const current = readRel('Brain/Today.md', buildTodayTemplate(todayDateStr()));
   const updated = `${current.trimEnd()}\n${line}\n`;
   writeRel('Brain/Today.md', updated);
+  scheduleMemorySync(HOME_DIR);
   return { ok: true, date: todayDateStr(), line };
 }
 
@@ -383,6 +406,7 @@ export function applyMemoryProposal(proposalId: string): MemoryProposal {
 
   const updated: MemoryProposal = { ...proposal, status: 'applied' };
   writeRel(rel, JSON.stringify(updated, null, 2));
+  scheduleMemorySync(HOME_DIR);
   return updated;
 }
 
@@ -562,6 +586,7 @@ export async function runNightlyDream(
   }
 
   saveLivingConfig({ ...cfg, lastDreamDate: todayStr });
+  scheduleMemorySync(HOME_DIR);
   return {
     ok: true,
     summary: `已将 ${sourceLines.length} 条记录蒸馏至 ${livingRel}${reflectionAdded ? ' 与 Reflection.md' : ''}。`,
