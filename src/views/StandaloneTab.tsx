@@ -1802,7 +1802,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             <div className="px-3 py-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[12px] font-medium" style={{ color: 'var(--fg-2)' }}>
                 <Laptop className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>{en ? 'Target Computer for Operations' : '绑定操作电脑节点'}</span>
+                <span>{en ? 'Default computer (optional)' : '默认电脑（可留空 / 可多台）'}</span>
               </div>
               <select
                 value={activeSession.targetDeviceId || ''}
@@ -1813,6 +1813,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                 style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               >
                 <option value="">{en ? 'Auto (Active Online Computer)' : '自动选择（优先真实在线电脑）'}</option>
+                <option value="*">{en ? 'All online computers (*)' : '所有在线电脑（*）'}</option>
                 {devices.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name} · {d.os} ({d.agentConnected ? 'WSS' : d.isReal ? 'SSH' : 'Demo'})

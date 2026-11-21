@@ -249,7 +249,7 @@ function buildToolSpecs(opts: {
         parameters: {
           type: 'object',
           properties: {
-            device_id: { type: 'string', description: 'Optional device ID or name.' },
+            device_id: { type: 'string', description: 'Device id/name, or * for all online computers. Omit to use the session default.' },
             command: { type: 'string', description: 'Shell command to execute.' },
             cwd: { type: 'string', description: 'Optional working directory.' },
             reason: { type: 'string', description: 'Why this command is needed.' },
@@ -264,7 +264,7 @@ function buildToolSpecs(opts: {
         parameters: {
           type: 'object',
           properties: {
-            device_id: { type: 'string', description: 'Optional device ID or name.' },
+            device_id: { type: 'string', description: 'Device id/name, or * for all online computers (WSS only). Omit to use the session default.' },
             agent: { type: 'string', enum: ['claude', 'codex', 'gemini', 'pi'], description: 'Which CLI agent to run.' },
             prompt: { type: 'string', description: 'Instruction for that agent.' },
             cwd: { type: 'string', description: 'Optional working directory on that computer.' },
@@ -597,46 +597,72 @@ async function executeChatTool(
     }
 
     if (name === 'computer_run_command') {
-      const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
-      const action = createPendingDeviceAction({
-        deviceId: devId,
-        kind: 'command',
-        command: String(args.command || ''),
-        cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
-        reason: typeof args.reason === 'string' ? args.reason : undefined,
-      });
-      collectedActions.push(action);
-      writeSse(res, { type: 'device_action', action });
-      return finish('awaiting_approval', `${action.deviceName} · 等待批准`, {
-        actionId: action.id,
-        deviceName: action.deviceName,
+      const rawTarget = (typeof args.device_id === 'string' && args.device_id.trim()) || defaultDeviceId || '';
+      const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
+      const targets = all
+        ? listComputersSummary()
+            .filter((c) => !c.revoked && (c.transport === 'wss-agent' || c.transport === 'ssh'))
+            .map((c) => c.id)
+        : [rawTarget];
+      if (!targets.length) {
+        return finish('error', '没有在线电脑', { error: 'no online computers' });
+      }
+      const created: PendingDeviceAction[] = [];
+      for (const devId of targets) {
+        const action = createPendingDeviceAction({
+          deviceId: devId,
+          kind: 'command',
+          command: String(args.command || ''),
+          cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+        });
+        created.push(action);
+        collectedActions.push(action);
+        writeSse(res, { type: 'device_action', action });
+      }
+      return finish('awaiting_approval', `${created.length} 台 · 等待批准`, {
+        actionIds: created.map((a) => a.id),
+        devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
         status: 'pending_user_approval',
         instruction:
-          'An approval card has been displayed to the user in Chat. Tell the user concisely what command is ready and ask them to click Approve on the card.',
+          'Approval cards are displayed. Tell the user which computers will run the command, then ask them to approve each card.',
       });
     }
 
     if (name === 'computer_run_agent') {
-      const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const agentName = String(args.agent || 'claude');
       const prompt = String(args.prompt || '');
       if (!prompt) return finish('error', '缺少 prompt', { error: 'missing prompt' });
-      const action = createPendingDeviceAction({
-        deviceId: devId,
-        kind: 'run_agent',
-        agent: agentName,
-        command: prompt,
-        cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
-        reason: typeof args.reason === 'string' ? args.reason : undefined,
-      });
-      collectedActions.push(action);
-      writeSse(res, { type: 'device_action', action });
-      return finish('awaiting_approval', `${action.deviceName} · ${agentName} 等待批准`, {
-        actionId: action.id,
-        deviceName: action.deviceName,
+      const rawTarget = (typeof args.device_id === 'string' && args.device_id.trim()) || defaultDeviceId || '';
+      const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
+      const targets = all
+        ? listComputersSummary()
+            .filter((c) => !c.revoked && c.transport === 'wss-agent')
+            .map((c) => c.id)
+        : [rawTarget];
+      if (!targets.length) {
+        return finish('error', '没有在线电脑', { error: 'no online wss computers' });
+      }
+      const created: PendingDeviceAction[] = [];
+      for (const devId of targets) {
+        const action = createPendingDeviceAction({
+          deviceId: devId,
+          kind: 'run_agent',
+          agent: agentName,
+          command: prompt,
+          cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+        });
+        created.push(action);
+        collectedActions.push(action);
+        writeSse(res, { type: 'device_action', action });
+      }
+      return finish('awaiting_approval', `${created.length} 台 · ${agentName} 等待批准`, {
+        actionIds: created.map((a) => a.id),
+        devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
         status: 'pending_user_approval',
         instruction:
-          'An approval card is shown. Tell the user which agent will run and on which computer, then ask them to approve.',
+          'Approval cards are shown. Tell the user which computers will run the agent, then ask them to approve each card.',
       });
     }
 
@@ -731,8 +757,9 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
               c.workdirs.length ? `, workdirs=${c.workdirs.join(',')}` : ''
             })`,
         ),
-        targetDeviceId ? `当前会话优先绑定设备：${targetDeviceId}` : '',
+        targetDeviceId ? `当前会话默认设备：${targetDeviceId}（只是默认值，不是限制）` : '',
         '规则：只读文件查看可直接调用 computer_list_files / computer_read_file；涉及执行命令或写文件必须调用 computer_run_command / computer_write_file 生成人工审批卡。',
+        '多机：device_id 可以填任意一台电脑的 id 或名字；需要同时操作多台时，对每台各调用一次工具；device_id 传 * 表示所有在线电脑（命令/agent 会逐台生成审批卡）。',
       ]
         .filter(Boolean)
         .join('\n')
