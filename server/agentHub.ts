@@ -80,9 +80,36 @@ export function attachAgentSocket(
 ) {
   let boundDeviceId: string | null = null;
 
-  const send = (obj: unknown) => {
+  // 每次连接一把临时会话密钥（X25519 + HKDF + AES-GCM），长期设备令牌只用于握手
+  let sessionKey: Buffer | null = null;
+  const hubKeys = crypto.generateKeyPairSync('x25519');
+  const hubPub = hubKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const sid = crypto.randomBytes(8).toString('hex');
+
+  const sendPlain = (obj: unknown) => {
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify(obj));
+    }
+  };
+
+  const send = (obj: unknown) => {
+    if (ws.readyState !== ws.OPEN) return;
+    if (!sessionKey) {
+      sendPlain(obj);
+      return;
+    }
+    try {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', sessionKey, iv);
+      const ct = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+      sendPlain({
+        type: 'enc',
+        iv: iv.toString('base64'),
+        ct: ct.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'),
+      });
+    } catch {
+      // 加密失败就丢弃这一帧，心跳会触发重连
     }
   };
 
@@ -125,6 +152,25 @@ export function attachAgentSocket(
       return;
     }
 
+    if (msg.type === 'enc') {
+      if (!sessionKey) return;
+      try {
+        const decipher = crypto.createDecipheriv(
+          'aes-256-gcm',
+          sessionKey,
+          Buffer.from(String(msg.iv || ''), 'base64'),
+        );
+        decipher.setAuthTag(Buffer.from(String(msg.tag || ''), 'base64'));
+        const plain = Buffer.concat([
+          decipher.update(Buffer.from(String(msg.ct || ''), 'base64')),
+          decipher.final(),
+        ]).toString('utf8');
+        msg = JSON.parse(plain) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+    }
+
     const type = String(msg.type || '');
     if (boundDeviceId) {
       const conn = activeAgents.get(boundDeviceId);
@@ -132,6 +178,32 @@ export function attachAgentSocket(
     }
     if (type === 'heartbeat') {
       send({ type: 'heartbeat:ack', ts: Date.now() });
+      return;
+    }
+
+    if (type === 'session:key') {
+      try {
+        const peer = crypto.createPublicKey({
+          key: Buffer.from(String(msg.devicePub || ''), 'base64'),
+          format: 'der',
+          type: 'spki',
+        });
+        const shared = crypto.diffieHellman({ privateKey: hubKeys.privateKey, publicKey: peer });
+        const key = Buffer.from(
+          crypto.hkdfSync('sha256', shared, Buffer.from(sid), Buffer.from('sinan-agent-v1'), 32),
+        );
+        sendPlain({ type: 'session:ok' });
+        sessionKey = key;
+        if (boundDeviceId) {
+          const dev = getDevicePublic(boundDeviceId);
+          if (dev) {
+            const updated = upsertDevice({ ...dev, diag: 'wss · AES-GCM 会话加密' });
+            broadcast({ type: 'device:updated', payload: updated });
+          }
+        }
+      } catch {
+        sendPlain({ type: 'session:error' });
+      }
       return;
     }
 
@@ -201,7 +273,7 @@ export function attachAgentSocket(
       });
       startWatchdog(saved.id, ws);
 
-      send({ type: 'paired', deviceId: saved.id, deviceToken });
+      send({ type: 'paired', deviceId: saved.id, deviceToken, sid, hubPub });
       broadcast({ type: 'device:paired', payload: saved });
       const audits = appendAudit({ t: '刚刚', dev: saved.name, act: 'WSS Agent 接入', res: 'ok' });
       broadcast({ type: 'audits:updated', payload: audits });
@@ -250,7 +322,7 @@ export function attachAgentSocket(
         pendingFs: new Map(),
       });
       startWatchdog(updated.id, ws);
-      send({ type: 'welcome', deviceId: updated.id });
+      send({ type: 'welcome', deviceId: updated.id, sid, hubPub });
       broadcast({ type: 'device:updated', payload: updated });
       return;
     }
@@ -542,10 +614,24 @@ function connectWs(urlStr) {
         socket.write(Buffer.concat([header, masked]));
       };
 
+      let sessionKey = null;
       const api = {
+        setSessionKey: (k) => { sessionKey = k; },
         sendJson: (obj) => {
           try {
-            sendFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+            let payload = obj;
+            if (sessionKey) {
+              const iv = crypto.randomBytes(12);
+              const cipher = crypto.createCipheriv('aes-256-gcm', sessionKey, iv);
+              const ct = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+              payload = {
+                type: 'enc',
+                iv: iv.toString('base64'),
+                ct: ct.toString('base64'),
+                tag: cipher.getAuthTag().toString('base64'),
+              };
+            }
+            sendFrame(0x1, Buffer.from(JSON.stringify(payload), 'utf8'));
           } catch {
             // socket already closed; close handler will reconnect
           }
@@ -587,7 +673,27 @@ function connectWs(urlStr) {
             continue;
           }
           if (opcode === 0x1) {
-            const text = payload.toString('utf8');
+            let text = payload.toString('utf8');
+            if (sessionKey) {
+              try {
+                const outer = JSON.parse(text);
+                if (outer && outer.type === 'enc') {
+                  const decipher = crypto.createDecipheriv(
+                    'aes-256-gcm',
+                    sessionKey,
+                    Buffer.from(String(outer.iv || ''), 'base64'),
+                  );
+                  decipher.setAuthTag(Buffer.from(String(outer.tag || ''), 'base64'));
+                  const plain = Buffer.concat([
+                    decipher.update(Buffer.from(String(outer.ct || ''), 'base64')),
+                    decipher.final(),
+                  ]).toString('utf8');
+                  text = plain;
+                }
+              } catch {
+                return;
+              }
+            }
             listeners.message.forEach((fn) => fn(text));
           }
         }
@@ -682,6 +788,15 @@ async function handleFs(action, msg) {
   throw new Error('Unknown FS action');
 }
 
+function scheduleRetry(delayMs) {
+  setTimeout(() => {
+    void start().catch((err) => {
+      console.error('[sinan-agent] retry failed:', err && err.message ? err.message : err);
+      scheduleRetry(5000);
+    });
+  }, delayMs);
+}
+
 async function start() {
   const cfg = loadCfg();
   const hub = HUB_URL || cfg.hub;
@@ -697,6 +812,9 @@ async function start() {
   let hbTimer = null;
   let livenessTimer = null;
   let lastMsgAt = Date.now();
+  const devKeys = crypto.generateKeyPairSync('x25519');
+  const devPub = devKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  let pendingKey = null;
 
   if (PAIR_CODE && (!cfg.deviceToken || cfg.hub !== hub)) {
     ws.sendJson({
@@ -731,11 +849,36 @@ async function start() {
     try { msg = JSON.parse(raw); } catch { return; }
     lastMsgAt = Date.now();
 
-    if (msg.type === 'paired') {
-      saveCfg({ hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
-      console.log('[sinan-agent] Paired as', msg.deviceId);
-    } else if (msg.type === 'welcome') {
-      console.log('[sinan-agent] Online as', msg.deviceId);
+    if (msg.type === 'paired' || msg.type === 'welcome') {
+      if (msg.type === 'paired') {
+        saveCfg({ hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
+        console.log('[sinan-agent] Paired as', msg.deviceId);
+      } else {
+        console.log('[sinan-agent] Online as', msg.deviceId);
+      }
+      if (msg.hubPub && msg.sid) {
+        try {
+          const peer = crypto.createPublicKey({
+            key: Buffer.from(String(msg.hubPub), 'base64'),
+            format: 'der',
+            type: 'spki',
+          });
+          const shared = crypto.diffieHellman({ privateKey: devKeys.privateKey, publicKey: peer });
+          pendingKey = Buffer.from(
+            crypto.hkdfSync('sha256', shared, Buffer.from(String(msg.sid)), Buffer.from('sinan-agent-v1'), 32),
+          );
+          ws.sendJson({ type: 'session:key', devicePub: devPub });
+        } catch {
+          console.log('[sinan-agent] session key setup failed, staying on TLS only');
+        }
+      }
+    } else if (msg.type === 'session:ok') {
+      if (pendingKey) {
+        ws.setSessionKey(pendingKey);
+        console.log('[sinan-agent] session encrypted (X25519 + AES-GCM)');
+      }
+    } else if (msg.type === 'session:error') {
+      console.log('[sinan-agent] hub rejected session key, staying on TLS only');
     } else if (msg.type === 'error') {
       console.error('[sinan-agent] Error:', msg.message);
     } else if (msg.type === 'fs:req') {
@@ -898,13 +1041,13 @@ async function start() {
     if (hbTimer) clearInterval(hbTimer);
     if (livenessTimer) clearInterval(livenessTimer);
     console.log('[sinan-agent] Disconnected, retrying in 5s...');
-    setTimeout(() => { void start().catch(() => {}); }, 5000);
+    scheduleRetry(5000);
   });
 }
 
 void start().catch((err) => {
   console.error('[sinan-agent] Fatal:', err.message);
-  setTimeout(() => { void start().catch(() => {}); }, 5000);
+  scheduleRetry(5000);
 });
 `;
 }
