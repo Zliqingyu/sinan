@@ -32,6 +32,7 @@ import {
   getBootstrapState,
   getDevicePublic,
   getKv,
+  getProviderInternal,
   getSinanSession,
   issuePairingCode,
   listDevices,
@@ -47,6 +48,7 @@ import {
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
 import {
   applyMemoryProposal,
+  getLivingConfig,
   getLivingMemoryOverview,
   noteToday,
   recallMemory,
@@ -81,6 +83,33 @@ import type {
 
 const app = express();
 app.use(express.json({ limit: '4mb' }));
+
+// 安全响应头（本地自用也加上，公网暴露前少踩一个坑）
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// 认证端点简单限流：同一 IP 每分钟最多 10 次
+const authHits = new Map<string, { n: number; t: number }>();
+function authLimiter(req: Request, res: Response, next: NextFunction) {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  const cur = authHits.get(ip);
+  if (!cur || now - cur.t > 60_000) {
+    authHits.set(ip, { n: 1, t: now });
+    return next();
+  }
+  cur.n += 1;
+  if (cur.n > 10) {
+    res.status(429).json({ error: 'Too many attempts, try again in a minute' });
+    return;
+  }
+  next();
+}
 
 const clientSockets = new Set<WebSocket>();
 
@@ -127,7 +156,7 @@ app.get('/api/auth/status', (_req, res) => {
   res.json(getAuthStatus());
 });
 
-app.post('/api/auth/claim', (req, res) => {
+app.post('/api/auth/claim', authLimiter, (req, res) => {
   const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
   if (passcode.length < 4) {
     res.status(400).json({ error: 'Passcode must be at least 4 characters' });
@@ -142,7 +171,7 @@ app.post('/api/auth/claim', (req, res) => {
   res.json({ token });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, (req, res) => {
   const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
   if (!checkPasscode(passcode)) {
     res.status(401).json({ error: 'Invalid passcode' });
@@ -812,5 +841,31 @@ async function startServer() {
     console.log(`Sinan full-stack server running on http://0.0.0.0:${port}`);
   });
 }
+
+/* ---------------- Nightly dream (local scheduler) ---------------- */
+function todayLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function runScheduledDream(): Promise<void> {
+  try {
+    const cfg = getLivingConfig();
+    if (!cfg.enabled || !cfg.dreamEnabled) return;
+    if (new Date().getHours() < 3) return; // 凌晨 3 点后才做
+    if (cfg.lastDreamDate === todayLocal()) return; // 今天已经做过
+    const candidates = listProvidersMasked().filter((p) => p.hasKey);
+    if (!candidates.length) return; // 没有可用 key 就不花钱
+    const provider = getProviderInternal(candidates[0].id);
+    const result = await runNightlyDream(provider);
+    console.log(`[dream] ${result.summary}`);
+  } catch (err) {
+    console.error('[dream] failed:', err instanceof Error ? err.message : err);
+  }
+}
+
+// 启动 1 分钟后补做当天漏掉的梦；之后每 30 分钟检查一次
+setTimeout(() => { void runScheduledDream(); }, 60_000);
+setInterval(() => { void runScheduledDream(); }, 30 * 60_000);
 
 void startServer();

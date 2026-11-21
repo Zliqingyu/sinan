@@ -1,14 +1,34 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 
-const SIGNING_KEY = process.env.SINAN_SIGNING_SECRET
-  ? crypto.createHash('sha256').update(process.env.SINAN_SIGNING_SECRET).digest()
-  : crypto.randomBytes(32);
+// 密钥来源优先级：环境变量 > data/.{name} 文件 > 生成并落盘（600）
+// 之前每次启动随机生成，重启后已保存的 API key 全部解不开。
+function localSecret(envName: string, fileName: string): Buffer {
+  const env = process.env[envName];
+  if (env) return crypto.createHash('sha256').update(env).digest();
+  const dir = process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data');
+  const file = path.join(dir, fileName);
+  try {
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+  } catch {
+    // 还没生成过
+  }
+  const key = crypto.randomBytes(32);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, key.toString('hex'), { mode: 0o600 });
+  } catch {
+    // 只读文件系统时退回内存密钥
+  }
+  return key;
+}
 
-const VAULT_KEY = process.env.SINAN_VAULT_KEY
-  ? crypto.createHash('sha256').update(process.env.SINAN_VAULT_KEY).digest()
-  : crypto.randomBytes(32);
+const SIGNING_KEY = localSecret('SINAN_SIGNING_SECRET', '.signing-key');
+const VAULT_KEY = localSecret('SINAN_VAULT_KEY', '.vault-key');
 
 export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');

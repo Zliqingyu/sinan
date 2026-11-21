@@ -17,6 +17,15 @@ Sinan ships the Living Agent OS memory contract natively — no Python, no MCP s
 - Memory home defaults to `data/living-agent`; set `SINAN_AGENT_HOME=/path/to/Agent-OS` to point it at an existing repo (`Brain/`, `MemoryPack/`)
 - Durable memory still needs the user's confirmation (proposal card), same as the MCP original
 
+## Install as an app (PWA)
+
+The web UI ships a manifest and service worker, so it can be installed like a native app:
+
+- **Android/Chrome**: open the site → menu → 安装应用 / Add to Home screen
+- **iOS/Safari**: Share → 添加到主屏幕
+- It opens standalone (no browser chrome); API and WebSocket traffic always bypass the cache.
+- For a packaged build (Capacitor/Tauri) later, the same UI can be wrapped; the PWA is the zero-build first step.
+
 ## Run Locally
 
 **Prerequisites:**  Node.js
