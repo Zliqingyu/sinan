@@ -542,23 +542,6 @@ const HUB_URL = getArg('hub') || process.env.SINAN_HUB || '';
 const PAIR_CODE = getArg('code') || process.env.SINAN_CODE || '';
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
-const OUTBOX_FILE = path.join(CFG_DIR, 'outbox.json');
-
-// 断线期间的结果先存本地，重连后按 id 补发；hub 侧按 id 去重并回 ack
-function loadOutbox() {
-  try {
-    const arr = JSON.parse(fs.readFileSync(OUTBOX_FILE, 'utf8'));
-    return Array.isArray(arr) ? arr : [];
-  } catch {
-    return [];
-  }
-}
-function saveOutbox(list) {
-  try {
-    fs.mkdirSync(CFG_DIR, { recursive: true });
-    fs.writeFileSync(OUTBOX_FILE, JSON.stringify(list.slice(-500)), { mode: 0o600 });
-  } catch {}
-}
 
 function loadCfg() {
   try {
@@ -572,6 +555,10 @@ function saveCfg(cfg) {
   fs.mkdirSync(CFG_DIR, { recursive: true });
   fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
+
+// 断线期间的结果只放内存，重连后补发；进程重启就丢（不落盘）
+const pendingEvents = [];
+let eventSeq = 0;
 
 function detectBin(bin) {
   return new Promise((resolve) => {
@@ -649,21 +636,18 @@ function connectWs(urlStr) {
       };
 
       let sessionKey = null;
-      let outbox = loadOutbox();
-      let outboxSeq = 0;
       const api = {
         setSessionKey: (k) => { sessionKey = k; },
         flushOutbox: () => {
-          for (const ev of outbox) api.sendJson(ev);
+          for (const ev of pendingEvents) api.sendJson(ev);
         },
         sendJson: (obj) => {
           try {
             let payload = obj;
             if (obj && obj.type === 'sinan:event' && !obj.id) {
-              obj.id = 'ev-' + Date.now().toString(36) + '-' + (++outboxSeq);
-              outbox.push(obj);
-              if (outbox.length > 500) outbox.shift();
-              saveOutbox(outbox);
+              obj.id = 'ev-' + Date.now().toString(36) + '-' + (++eventSeq);
+              pendingEvents.push(obj);
+              if (pendingEvents.length > 500) pendingEvents.shift();
             }
             if (sessionKey) {
               const iv = crypto.randomBytes(12);
@@ -742,9 +726,9 @@ function connectWs(urlStr) {
             try {
               const peek = JSON.parse(text);
               if (peek && peek.type === 'ack' && typeof peek.id === 'string') {
-                const before = outbox.length;
-                outbox = outbox.filter((ev) => ev.id !== peek.id);
-                if (outbox.length !== before) saveOutbox(outbox);
+                for (let i = pendingEvents.length - 1; i >= 0; i--) {
+                  if (pendingEvents[i].id === peek.id) pendingEvents.splice(i, 1);
+                }
               }
             } catch {}
             listeners.message.forEach((fn) => fn(text));
