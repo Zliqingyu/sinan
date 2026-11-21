@@ -28,9 +28,55 @@ import {
   wakeAndBuildCompanionPrompt,
 } from './livingMemory.ts';
 import { fetchWebPageText, searchInternet, searchWithProvider } from './webTools.ts';
+import { callMcpTool, listMcpTools } from './mcpClient.ts';
+import { listMcpServers } from './mcpServers.ts';
 
 function normalizeBase(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '');
+}
+
+interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimated?: boolean;
+}
+
+function estimateTokens(text: string): number {
+  // CJK 约 1 字 1 token，其余约 4 字 1 token
+  const cjk = (text.match(/[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/g) || []).length;
+  const rest = text.length - cjk;
+  return Math.max(0, Math.round(cjk + rest / 4));
+}
+
+function noteUsage(usage: TokenUsage, evt: Record<string, unknown>): void {
+  const u = evt.usage as
+    | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+    | undefined;
+  if (u && (u.prompt_tokens || u.completion_tokens || u.total_tokens)) {
+    usage.promptTokens = Math.max(usage.promptTokens, u.prompt_tokens || 0);
+    usage.completionTokens = Math.max(usage.completionTokens, u.completion_tokens || 0);
+    usage.totalTokens = Math.max(usage.totalTokens, u.total_tokens || (u.prompt_tokens || 0) + (u.completion_tokens || 0));
+    usage.estimated = false;
+    return;
+  }
+  const msg = evt.message as { usage?: { input_tokens?: number; output_tokens?: number } } | undefined;
+  if (msg?.usage) {
+    if (typeof msg.usage.input_tokens === 'number') usage.promptTokens = msg.usage.input_tokens;
+    if (typeof msg.usage.output_tokens === 'number') usage.completionTokens = msg.usage.output_tokens;
+    usage.totalTokens = usage.promptTokens + usage.completionTokens;
+    usage.estimated = false;
+    return;
+  }
+  const meta = evt.usageMetadata as
+    | { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number }
+    | undefined;
+  if (meta) {
+    usage.promptTokens = Math.max(usage.promptTokens, meta.promptTokenCount || 0);
+    usage.completionTokens = Math.max(usage.completionTokens, meta.candidatesTokenCount || 0);
+    usage.totalTokens = Math.max(usage.totalTokens, meta.totalTokenCount || 0);
+    usage.estimated = false;
+  }
 }
 
 function writeSse(res: Response, obj: unknown) {
@@ -49,6 +95,7 @@ function buildToolSpecs(opts: {
   companionMode: boolean;
   webSearch: boolean;
   allowComputer: boolean;
+  mcp: boolean;
 }): ToolSpec[] {
   const specs: ToolSpec[] = [];
 
@@ -227,6 +274,35 @@ function buildToolSpecs(opts: {
     );
   }
 
+  if (opts.mcp) {
+    specs.push(
+      {
+        name: 'mcp_list_tools',
+        description:
+          'List tools exposed by the user-configured MCP servers. Call this before mcp_call when you do not know the exact tool name.',
+        parameters: {
+          type: 'object',
+          properties: {
+            server: { type: 'string', description: 'Optional server name or id; omit for all enabled servers.' },
+          },
+        },
+      },
+      {
+        name: 'mcp_call',
+        description: 'Call a tool on a user-configured MCP server. Pass the tool name and a JSON arguments object.',
+        parameters: {
+          type: 'object',
+          properties: {
+            server: { type: 'string', description: 'Server name or id.' },
+            tool: { type: 'string', description: 'Tool name exactly as returned by mcp_list_tools.' },
+            arguments: { type: 'object', description: 'Arguments object for the tool.' },
+          },
+          required: ['server', 'tool'],
+        },
+      },
+    );
+  }
+
   return specs;
 }
 
@@ -299,6 +375,10 @@ function toolDisplayLabel(name: string, args: Record<string, unknown>, lang: 'zh
       return en ? 'Load Agent OS context' : '读取 Agent OS 上下文';
     case 'agent_git_status':
       return en ? 'Check memory repo' : '检查记忆仓库状态';
+    case 'mcp_list_tools':
+      return en ? 'List MCP tools' : '列出 MCP 工具';
+    case 'mcp_call':
+      return en ? `MCP: ${String(args.tool || '')}` : `MCP 调用：${String(args.tool || '')}`;
     case 'web_search':
       return en ? `Web Search: ${String(args.query || '')}` : `联网搜索：${String(args.query || '')}`;
     case 'web_fetch':
@@ -404,6 +484,46 @@ async function executeChatTool(
     if (name === 'agent_git_status') {
       const s = getAgentGitStatus();
       return finish('done', s.ok ? (s.clean ? '工作区干净' : `${s.changed?.length || 0} 处未提交`) : '不是 git 仓库', s);
+    }
+
+    if (name === 'mcp_list_tools') {
+      const wanted = typeof args.server === 'string' ? args.server.trim() : '';
+      const servers = listMcpServers().filter(
+        (srv) => srv.enabled && (!wanted || srv.id === wanted || srv.name === wanted),
+      );
+      const out: Array<{ server: string; tools?: { name: string; description?: string }[]; error?: string }> = [];
+      for (const srv of servers) {
+        try {
+          const tools = await listMcpTools(srv);
+          out.push({ server: srv.name, tools: tools.map((t) => ({ name: t.name, description: t.description })) });
+        } catch (err) {
+          out.push({ server: srv.name, error: err instanceof Error ? err.message : 'failed' });
+        }
+      }
+      return finish('done', `${out.length} 个 MCP 服务`, { servers: out });
+    }
+
+    if (name === 'mcp_call') {
+      const wanted = String(args.server || '').trim();
+      const srv = listMcpServers().find(
+        (s) => s.enabled && (s.id === wanted || s.name === wanted),
+      );
+      if (!srv) return finish('error', 'MCP 服务不存在', { error: 'server not found' });
+      const tool = String(args.tool || '').trim();
+      if (!tool) return finish('error', '缺少工具名', { error: 'missing tool' });
+      const toolArgs =
+        args.arguments && typeof args.arguments === 'object'
+          ? (args.arguments as Record<string, unknown>)
+          : {};
+      try {
+        const result = await callMcpTool(srv, tool, toolArgs);
+        const text = JSON.stringify(result ?? null);
+        return finish('done', `${srv.name} · ${tool}`, {
+          result: text.length > 20000 ? `${text.slice(0, 20000)}…` : result,
+        });
+      } catch (err) {
+        return finish('error', 'MCP 调用失败', { error: err instanceof Error ? err.message : 'failed' });
+      }
     }
 
     if (name === 'web_search') {
@@ -600,6 +720,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     companionMode: Boolean(companionMode),
     webSearch: Boolean(webSearch),
     allowComputer: true,
+    mcp: listMcpServers().some((srv) => srv.enabled),
   });
 
   const collectedSources: WebSource[] = [];
@@ -609,6 +730,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
 
   let fullContent = '';
   let fullReasoning = '';
+  const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
 
   const emitDone = () => {
     writeSse(res, {
@@ -620,6 +742,16 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       memoryProposals: collectedProposals.length ? collectedProposals : undefined,
       deviceActions: collectedActions.length ? collectedActions : undefined,
       durationMs: Math.round(performance.now() - start),
+      usage: usage.totalTokens
+        ? usage
+        : {
+            promptTokens: estimateTokens(sysNotes + msgs.map((m) => m.content).join('\n')),
+            completionTokens: estimateTokens(fullContent),
+            totalTokens:
+              estimateTokens(sysNotes + msgs.map((m) => m.content).join('\n')) +
+              estimateTokens(fullContent),
+            estimated: true,
+          },
     });
     res.end();
   };
@@ -638,6 +770,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         const bodyObj: Record<string, unknown> = {
           model: modelId,
           stream: true,
+          stream_options: { include_usage: true },
           temperature: clampedTemp,
           messages: loopMessages,
           ...(useTools
@@ -712,6 +845,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             } catch {
               continue;
             }
+            noteUsage(usage, evt);
             const choices = evt.choices as
               | Array<{
                   delta?: {
@@ -890,6 +1024,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             } catch {
               continue;
             }
+            noteUsage(usage, evt);
             if (evt.type === 'content_block_start') {
               const idx = Number(evt.index ?? 0);
               const cb = evt.content_block as { type?: string; id?: string; name?: string } | undefined;
@@ -1056,6 +1191,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             } catch {
               continue;
             }
+            noteUsage(usage, evt);
             if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string') {
               fullContent += evt.delta;
               writeSse(res, {
@@ -1198,6 +1334,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           } catch {
             continue;
           }
+          noteUsage(usage, evt);
           const candidates = evt.candidates as
             | Array<{
                 content?: {

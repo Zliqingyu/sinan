@@ -797,6 +797,9 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
                     {m.modelId || currentModel?.id} · {m.providerName || currentProvider?.name}
                     {m.durationMs ? ` · ${(m.durationMs / 1000).toFixed(1)}s` : ''}
+                    {m.usage?.totalTokens
+                      ? ` · ${m.usage.estimated ? '≈' : ''}${m.usage.totalTokens} tokens`
+                      : ''}
                   </div>
 
                   {m.toolEvents && m.toolEvents.length > 0 && (

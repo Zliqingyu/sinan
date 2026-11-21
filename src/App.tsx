@@ -1012,6 +1012,7 @@ export default function App() {
                           memoryProposals: final.memoryProposals ?? m.memoryProposals,
                           deviceActions: final.deviceActions ?? m.deviceActions,
                           durationMs: final.durationMs,
+                          usage: final.usage,
                         }
                       : m,
                   ),

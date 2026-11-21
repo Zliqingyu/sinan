@@ -20,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
+import { McpServersSheet } from '../components/McpServersSheet';
 import { AppHeader, ToggleSwitch, channelBadgeStyle } from '../components/UiPrimitives';
 import { chLabel, lz, type Lang } from '../i18n/translations';
 import type {
@@ -208,6 +209,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [passErr, setPassErr] = useState('');
   const [passSaving, setPassSaving] = useState(false);
   const [presetsSheetOpen, setPresetsSheetOpen] = useState(false);
+  const [mcpSheetOpen, setMcpSheetOpen] = useState(false);
   const [presetEditOpen, setPresetEditOpen] = useState(false);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState('');
@@ -2033,6 +2035,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setMcpSheetOpen(true)}
+            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+          >
+            <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'MCP servers' : 'MCP 服务器'}
+            </div>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
         </div>
 
         {/* Termius-style Vault */}
@@ -2288,6 +2302,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           ))}
         </div>
       </BottomSheet>
+
+      <McpServersSheet
+        lang={lang}
+        open={mcpSheetOpen}
+        onClose={() => setMcpSheetOpen(false)}
+        onToast={onToast}
+      />
 
       <ConfirmDialog
         open={presetEditOpen}

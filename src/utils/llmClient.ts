@@ -17,6 +17,7 @@ export interface StreamDonePayload {
   toolEvents?: ChatToolEvent[];
   memoryProposals?: MemoryProposal[];
   deviceActions?: PendingDeviceAction[];
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
   durationMs: number;
 }
 
@@ -422,6 +423,7 @@ export async function streamStandaloneChat(params: {
           toolEvents?: ChatToolEvent[];
           memoryProposals?: MemoryProposal[];
           deviceActions?: PendingDeviceAction[];
+          usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
         };
         try {
           evt = JSON.parse(raw);
@@ -467,6 +469,7 @@ export async function streamStandaloneChat(params: {
                 ? deviceActions
                 : undefined,
             durationMs: evt.durationMs ?? Math.round(performance.now() - start),
+            usage: evt.usage,
           });
           return;
         } else if (evt.type === 'error') {

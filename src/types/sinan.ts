@@ -313,6 +313,7 @@ export interface StandaloneMessage {
   providerName?: string;
   modelId?: string;
   durationMs?: number;
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
   error?: string;
   createdAt: string;
 }

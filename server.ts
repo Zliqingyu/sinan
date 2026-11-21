@@ -46,6 +46,9 @@ import {
   upsertStandaloneSession,
 } from './server/db.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
+import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
+import type { McpServerConfig } from './server/mcpClient.ts';
+import { deleteMcpServer, listMcpServers, maskMcpServers, upsertMcpServer } from './server/mcpServers.ts';
 import {
   applyMemoryProposal,
   getLivingConfig,
@@ -490,6 +493,57 @@ app.post('/api/providers/models', requireAuth, async (req, res) => {
     res.json({ models });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to list models' });
+  }
+});
+
+/* ---------------- MCP servers ---------------- */
+app.get('/api/mcp/servers', requireAuth, (_req, res) => {
+  res.json({ servers: maskMcpServers(listMcpServers()) });
+});
+
+app.post('/api/mcp/servers', requireAuth, (req, res) => {
+  const body = (req.body || {}) as Partial<McpServerConfig> & { id?: string };
+  if (!body.id || !body.command) {
+    res.status(400).json({ error: 'Missing id or command' });
+    return;
+  }
+  const saved = upsertMcpServer({ ...body, id: body.id });
+  res.json({ server: maskMcpServers([saved])[0] });
+});
+
+app.delete('/api/mcp/servers/:id', requireAuth, (req, res) => {
+  deleteMcpServer(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/mcp/servers/:id/tools', requireAuth, async (req, res) => {
+  const cfg = listMcpServers().find((s) => s.id === req.params.id);
+  if (!cfg) {
+    res.status(404).json({ error: 'Server not found' });
+    return;
+  }
+  try {
+    res.json({ tools: await listMcpTools(cfg) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Connection failed' });
+  }
+});
+
+app.post('/api/mcp/servers/:id/call', requireAuth, async (req, res) => {
+  const cfg = listMcpServers().find((s) => s.id === req.params.id);
+  if (!cfg) {
+    res.status(404).json({ error: 'Server not found' });
+    return;
+  }
+  const { tool, arguments: args } = (req.body || {}) as { tool?: string; arguments?: Record<string, unknown> };
+  if (!tool) {
+    res.status(400).json({ error: 'Missing tool name' });
+    return;
+  }
+  try {
+    res.json({ result: await callMcpTool(cfg, tool, args || {}) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Call failed' });
   }
 });
 
