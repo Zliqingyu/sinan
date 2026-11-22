@@ -6,6 +6,7 @@ import type { Device } from '../src/types/sinan.ts';
 import { addKnownHostIfMissing, getKnownHost, getKv, listDevices, setKv, upsertDevice } from './db.ts';
 import { discoverNetwork } from './discovery.ts';
 import { discoverSshConfig } from './sshConfig.ts';
+import { deviceSlug, normalizeHostName } from './hostNames.ts';
 
 interface Candidate {
   source: 'ssh-config' | 'tailscale' | 'lan';
@@ -26,13 +27,6 @@ export interface AutoImportReport {
 const DISMISS_KEY = 'autoImportDismissed';
 const MAX_ATTEMPTS = 48;
 
-function normalizeHostName(name: string): string {
-  return String(name || '')
-    .toLowerCase()
-    .replace(/\.local$/, '')
-    .split('.')[0]
-    .replace(/[^a-z0-9-]/g, '');
-}
 
 function defaultKeys(): string[] {
   const dir = path.join(os.homedir(), '.ssh');
@@ -112,7 +106,7 @@ function probeIdentity(host: string, port: number, user: string, keyPath: string
 }
 
 function buildDevice(c: Candidate, keyPath: string, latencyMs: number): Device {
-  const slug = c.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'host';
+  const slug = deviceSlug(c.name);
   return {
     id: `auto-${c.source}-${slug}`,
     machineId: `m_auto_${slug}`,
@@ -198,7 +192,7 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
       report.skipped.push(c.name);
       continue;
     }
-    const id = `auto-${c.source}-${c.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`;
+    const id = `auto-${c.source}-${deviceSlug(c.name)}`;
     if (dismissed.has(id)) {
       report.skipped.push(c.name);
       continue;

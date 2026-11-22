@@ -57,7 +57,8 @@ async function ensurePortableNodePosix(deviceId: string, home: string): Promise<
   if (!arch) throw new Error('识别不了 B 的 CPU 架构，没法自动装 Node');
   const name = `node-v${NODE_VERSION}-${platform}-${arch}`;
   const url = `https://nodejs.org/dist/v${NODE_VERSION}/${name}.tar.gz`;
-  const script = `set -e; mkdir -p ${shQuote(dir)}; tmp=$(mktemp -d); curl -fL --max-time 240 ${shQuote(url)} -o "$tmp/node.tar.gz"; tar -xzf "$tmp/node.tar.gz" -C ${shQuote(dir)} --strip-components=1; rm -rf "$tmp"; ${shQuote(installed)} -v`;
+  const archive = `${dir}/node.tar.gz`;
+  const script = `set -e; mkdir -p ${shQuote(dir)}; curl -fL --max-time 240 ${shQuote(url)} -o ${shQuote(archive)}; tar -xzf ${shQuote(archive)} -C ${shQuote(dir)} --strip-components=1; rm -f ${shQuote(archive)}; ${shQuote(installed)} -v`;
   const res = await runLogin(deviceId, script, 300000);
   if (res.exitCode !== 0) {
     throw new Error('B 上没 Node，自动下载便携版失败（可能连不上 nodejs.org 或缺 curl/tar）');
@@ -83,7 +84,7 @@ $tmp = Join-Path $env:TEMP "sinan-node.zip"
 New-Item -ItemType Directory -Force -Path ${q(dir)} | Out-Null
 Invoke-WebRequest -Uri $url -OutFile $tmp
 Expand-Archive -Path $tmp -DestinationPath ${q(dir)} -Force
-Move-Item -Path (Join-Path ${q(dir)} "$name\node.exe") -Destination ${q(installed)} -Force
+Move-Item -Path (Join-Path ${q(dir)} "$name\\node.exe") -Destination ${q(installed)} -Force
 Remove-Item $tmp -Force
 & ${q(installed)} -v`;
   const res = await ps(script, 300000).catch(() => null);

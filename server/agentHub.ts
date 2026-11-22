@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { DetectedAgent, Device, DirNode, SinanSession } from '../src/types/sinan.ts';
+import { normalizeHostName } from './hostNames.ts';
 import {
   appendAudit,
   appendConnLog,
@@ -14,13 +15,6 @@ import {
   upsertSinanSession,
 } from './db.ts';
 
-function normalizeHostName(name: string): string {
-  return String(name || '')
-    .toLowerCase()
-    .replace(/\.local$/, '')
-    .split('.')[0]
-    .replace(/[^a-z0-9-]/g, '');
-}
 
 interface ConnectedAgent {
   deviceId: string;
@@ -330,6 +324,7 @@ export function attachAgentSocket(
         tunnelPort: sshHost?.tunnelPort,
         agentRemote: sshHost?.agentRemote,
         stdioAgent: sshHost?.stdioAgent,
+        nodePath: sshHost?.nodePath,
         manual: sshHost?.manual,
         authType: sshHost?.authType,
         workdirs,

@@ -30,7 +30,7 @@ export function installCommandFor(id: string): string | null {
   return CLI_SPECS.find((s) => s.id === id)?.install || null;
 }
 
-const POSIX_SCRIPT = `for c in ${CLI_SPECS.map((s) => s.bin).join(' ')}; do p=$(command -v "$c" 2>/dev/null) || continue; v=$(timeout 2 "$c" --version 2>/dev/null | head -n 1); printf "%s|%s|%s\n" "$c" "$p" "$v"; done`;
+const POSIX_SCRIPT = `for c in ${CLI_SPECS.map((s) => s.bin).join(' ')}; do p=$(command -v "$c" 2>/dev/null) || continue; v=$(if command -v timeout >/dev/null 2>&1; then timeout 2 "$c" --version 2>/dev/null | head -n 1; elif command -v perl >/dev/null 2>&1; then perl -e "alarm 2; exec @ARGV" "$c" --version 2>/dev/null | head -n 1; fi); printf "%s|%s|%s\n" "$c" "$p" "$v"; done`;
 const POSIX_SCAN = `bash -lc '${POSIX_SCRIPT}'`;
 
 const POWERSHELL_SCRIPT = [

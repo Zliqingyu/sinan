@@ -99,12 +99,18 @@ export async function startStdioAgent(deviceId: string, broadcast: Broadcast): P
   const code = existing?.code || issuePairingCode('http://localhost', { ttlDays: 1, replace: false }).code;
 
   const { client } = await connectSshClient(deviceId);
-  const stream = await new Promise<NodeJS.ReadWriteStream>((resolve, reject) => {
-    client.exec(stdioCommand(deviceId, code, device.os, device.nodePath), (err, s) => {
-      if (err) reject(err);
-      else resolve(s as unknown as NodeJS.ReadWriteStream);
+  let stream: NodeJS.ReadWriteStream;
+  try {
+    stream = await new Promise<NodeJS.ReadWriteStream>((resolve, reject) => {
+      client.exec(stdioCommand(deviceId, code, device.os, device.nodePath), (err, s) => {
+        if (err) reject(err);
+        else resolve(s as unknown as NodeJS.ReadWriteStream);
+      });
     });
-  });
+  } catch (err) {
+    client.end();
+    throw err;
+  }
 
   const ws = new StdioWs(stream);
   const session: Session = { client, ws, stopped: false, code };

@@ -295,7 +295,7 @@ function installJoinAgent(
 Description=Sinan Agent (joined hub)
 After=network-online.target
 [Service]
-ExecStart=${nodeBin} ${args.map((a) => `"${a}"`).join(' ')}
+ExecStart="${nodeBin}" ${args.map((a) => `"${a}"`).join(' ')}
 Environment=ELECTRON_RUN_AS_NODE=${process.versions.electron ? '1' : '0'}
 Restart=always
 RestartSec=5
@@ -544,7 +544,7 @@ app.get('/api/system/update-check', requireAuth, async (_req, res) => {
     });
     clearTimeout(timer);
     if (!resp.ok) {
-      const data = { ...fallback, error: resp.status === 404 ? 'no-release' : `HTTP ${resp.status}` };
+      const data = { ...fallback, error: resp.status === 404 ? '' : `HTTP ${resp.status}` };
       updateCache = { at: Date.now(), data };
       res.json(data);
       return;
@@ -792,6 +792,10 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
 app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
   try {
     const result = await installAgentOverSsh(req.params.id, listeningPort, getRequestOrigin(req));
+    if (result.already) {
+      res.json(result);
+      return;
+    }
     if (result.mode === 'stdio') {
       closeRemoteTunnel(req.params.id);
       await startStdioAgent(req.params.id, broadcast);

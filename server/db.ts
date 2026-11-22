@@ -738,6 +738,8 @@ export function issuePairingCode(
   const maxUses = opts.reusable ? 9999 : 1;
   const code = generatePairingCode();
   const now = Date.now();
+  // 过期码先清掉；stdio 重试会持续生成内部码
+  db.prepare('DELETE FROM pairing_codes WHERE expires_ms < ?').run(now);
   // 默认同一时间只保留一个有效配对码；内部安装用的码不动用户的
   if (opts.replace !== false) db.prepare('DELETE FROM pairing_codes').run();
   db.prepare(

@@ -50,6 +50,20 @@ import { apiFetch, getHubBase } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
 import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS } from '../data/cliAgents';
 
+function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
+  if (!latest) return false;
+  const a = latest.split('.').map((n) => Number(n) || 0);
+  const b = String(current || '')
+    .split('.')
+    .map((n) => Number(n) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
 export interface ManualHostInput {
   name: string;
   addr: string;
@@ -2917,14 +2931,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   ? updateInfo.error
                     ? updateInfo.error
                     : updateInfo.latest
-                      ? updateInfo.latest !== updateInfo.current
+                      ? isNewerVersion(updateInfo.latest, updateInfo.current)
                         ? (en ? `New: v${updateInfo.latest}` : `有新版：v${updateInfo.latest}`)
                         : (en ? 'Up to date' : '已是最新')
                       : (en ? 'No release published yet' : '还没有发布版本')
                   : (en ? 'Not checked' : '未检查')}
               </div>
             </div>
-            {updateInfo?.latest && updateInfo.latest !== updateInfo.current ? (
+            {updateInfo?.latest && isNewerVersion(updateInfo.latest, updateInfo.current) ? (
               <button
                 type="button"
                 onClick={() => window.open(updateInfo.url || 'https://github.com/Zliqingyu/sinan/releases', '_blank', 'noopener')}
