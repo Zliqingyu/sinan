@@ -745,6 +745,11 @@ export function appendConnLog(entry: ConnLog): ConnLog[] {
   return next;
 }
 
+export function getKnownHost(addr: string): KnownHost | null {
+  const cur = getKv<KnownHost[]>('knownHosts') || [];
+  return cur.find((k) => k.addr === addr) || null;
+}
+
 export function addKnownHostIfMissing(addr: string, fp: string): KnownHost[] {
   const cur = getKv<KnownHost[]>('knownHosts') || [];
   const idx = cur.findIndex((k) => k.addr === addr);

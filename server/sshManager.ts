@@ -10,6 +10,7 @@ import {
   appendConnLog,
   getDeviceInternal,
   getKeychainInternal,
+  getKnownHost,
 } from './db.ts';
 
 function nowLogTime(): string {
@@ -62,8 +63,17 @@ function buildConnectConfig(deviceId: string): {
     hostHash: 'sha256',
     hostVerifier: (hashedKey: string) => {
       const fp = `SHA256:${hashedKey}`;
-      addKnownHostIfMissing(`${device.ip}:${port}`, fp);
-      return true;
+      const addr = `${device.ip}:${port}`;
+      const known = getKnownHost(addr);
+      if (!known) {
+        addKnownHostIfMissing(addr, fp);
+        return true;
+      }
+      if (known.fp === fp) return true;
+      // 指纹变了：拒绝连接，并留痕（和 OpenSSH / Termius 的行为一致）
+      appendConnLog({ t: nowLogTime(), line: `ssh    host key mismatch · ${addr}` });
+      appendAudit({ t: '刚刚', dev: device.name, act: `主机指纹不匹配 (${addr})`, res: 'err' });
+      return false;
     },
   };
 

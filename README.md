@@ -32,6 +32,7 @@
 | 平台 | 怎么装 |
 |---|---|
 | Windows / macOS / Linux | 下载安装包（`.exe` / `.dmg` / `.AppImage`），自带 hub，装完直接用 |
+| Linux 服务器（无界面） | `bash scripts/install-hub.sh`，详见 [docs/SERVER.md](docs/SERVER.md) |
 | Android | 下载 APK，第一次打开填电脑地址（局域网 IP、Tailscale 名字、隧道地址都行，**不需要域名**） |
 | iOS | Safari → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接开电脑上的 hub 地址 |
