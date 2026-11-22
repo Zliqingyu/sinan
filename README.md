@@ -77,7 +77,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 - **聊天即 agent**：Claude Code / Codex / Gemini CLI / pi 都能通过聊天调用，支持计划/默认/自动接受/全权限几种控制模式。
 - **文件与终端**：列目录、读文件、上传下载、开 shell，都在手机上调。
 - **端口转发**：本地监听（`127.0.0.1:8080 → 10.8.0.34:5000`）或 SOCKS5，经任意已配对电脑出去；远端转发暂不支持。
-- **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），可选语义检索和 Git 同步。
+- **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。
 - **MCP**：图形界面管理 stdio MCP 服务器，聊天里直接调工具。
 - **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
 - **BYOK**：OpenAI / Anthropic / Gemini 兼容协议，支持本地 Ollama 之类端点。

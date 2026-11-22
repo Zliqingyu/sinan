@@ -51,7 +51,6 @@ import {
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
 import { listForwards, startForward, stopForward } from './server/portForward.ts';
 import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
-import { buildMemoryIndex, embeddingStatus, setEmbeddingConfig } from './server/memoryEmbeddings.ts';
 import { getMemoryGitConfig, setMemoryGitConfig, syncMemoryRepo } from './server/memoryGit.ts';
 import type { MemoryGitConfig } from './server/memoryGit.ts';
 import type { McpServerConfig } from './server/mcpClient.ts';
@@ -777,20 +776,6 @@ app.post('/api/memory/proposals/:id/reject', requireAuth, (req, res) => {
   }
 });
 
-app.get('/api/memory/embeddings', requireAuth, (_req, res) => {
-  res.json(embeddingStatus());
-});
-
-app.put('/api/memory/embeddings', requireAuth, (req, res) => {
-  const { providerId, modelId } = (req.body || {}) as { providerId?: string; modelId?: string };
-  if (!providerId) {
-    res.status(400).json({ error: 'Missing providerId' });
-    return;
-  }
-  // 'auto' = 跟着聊天用的那家 API 走，modelId 留空就按接口自动挑
-  res.json(setEmbeddingConfig(providerId, modelId || ''));
-});
-
 app.get('/api/memory/git', requireAuth, (_req, res) => {
   res.json(getMemoryGitConfig());
 });
@@ -801,14 +786,6 @@ app.put('/api/memory/git', requireAuth, (req, res) => {
 
 app.post('/api/memory/git/sync', requireAuth, async (_req, res) => {
   res.json(await syncMemoryRepo(agentHome()));
-});
-
-app.post('/api/memory/reindex', requireAuth, async (_req, res) => {
-  try {
-    res.json(await buildMemoryIndex(agentHome()));
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Reindex failed' });
-  }
 });
 
 app.post('/api/memory/dream', requireAuth, async (req, res) => {

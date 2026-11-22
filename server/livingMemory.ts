@@ -242,25 +242,17 @@ function collectMarkdownFiles(dirRel: string, prefixFilter?: string): string[] {
   return results;
 }
 
-import { getEmbeddingConfig, semanticRecall } from './memoryEmbeddings.ts';
 import { scheduleMemorySync } from './memoryGit.ts';
 
+/**
+ * 记忆检索：关键词匹配。
+ * （曾经有一套可选向量检索，需要单独配 embedding 模型——那是对用户多余的负担，已移除。）
+ */
 export async function recallMemorySmart(
   query: string,
   limit = 6,
   prefix?: string,
 ): Promise<RecallHit[]> {
-  try {
-    if (getEmbeddingConfig()) {
-      const hits = await semanticRecall(query, limit);
-      const filtered = prefix ? hits.filter((h) => h.file.startsWith(prefix)) : hits;
-      if (filtered.length) {
-        return filtered.map((h) => ({ file: h.file, line: h.line, text: h.text, score: h.score }));
-      }
-    }
-  } catch {
-    // fall back to keyword search
-  }
   return recallMemory(query, limit, prefix);
 }
 

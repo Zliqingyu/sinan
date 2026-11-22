@@ -94,6 +94,7 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   const [draftKey, setDraftKey] = useState('');
   const [draftModels, setDraftModels] = useState('deepseek-chat, deepseek-reasoner');
   const [draftErr, setDraftErr] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ApiProviderConfig | null>(null);
 
   const editingProvider = providers.find((p) => p.id === editingId) ?? null;
@@ -153,6 +154,7 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   };
 
   const openAddDialog = (presetId = 'custom') => {
+    setShowAdvanced(false);
     applyPresetToDraft(presetId);
     setAddOpen(true);
   };
@@ -772,7 +774,7 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
         <div className="space-y-2.5">
           <div>
             <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Preset Template' : '预设模板'}
+              {en ? 'Provider' : '供应商'}
             </label>
             <select
               value={selectedPresetId}
@@ -780,61 +782,15 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
               className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
             >
-              <option value="custom">{en ? 'Custom (OpenAI / Anthropic / Gemini)' : '自定义接口'}</option>
+              <option value="custom">{en ? 'Custom endpoint' : '自定义接口'}</option>
               {PROVIDER_CATALOG.map((spec) => (
                 <option key={spec.id} value={spec.id}>
-                  {spec.name[lang]} · {PROVIDER_CATEGORY_LABELS[spec.category][lang]}
+                  {spec.name[lang]}
                 </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Name' : '名称'}
-            </label>
-            <input
-              value={draftName}
-              onChange={(e) => {
-                setDraftName(e.target.value);
-                setDraftErr('');
-              }}
-              placeholder={en ? 'DeepSeek / OpenRouter / Custom' : 'DeepSeek / OpenRouter / 自定义'}
-              className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px] outline-none"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            />
-          </div>
-          <div>
-            <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Protocol' : '接口协议'}
-            </label>
-            <select
-              value={draftProtocol}
-              onChange={(e) => setDraftProtocol(e.target.value as ApiProtocol)}
-              className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            >
-              {PROTOCOL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              Base URL
-            </label>
-            <input
-              value={draftUrl}
-              onChange={(e) => {
-                setDraftUrl(e.target.value);
-                setDraftErr('');
-              }}
-              placeholder="https://api.example.com/v1"
-              className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            />
-          </div>
+
           <div>
             <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
               API Key
@@ -842,24 +798,96 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
             <input
               type="password"
               value={draftKey}
-              onChange={(e) => setDraftKey(e.target.value)}
+              onChange={(e) => {
+                setDraftKey(e.target.value);
+                setDraftErr('');
+              }}
               placeholder="sk-…"
               className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
             />
+            <p className="text-[10.5px] mt-1" style={{ color: 'var(--fg-3)' }}>
+              {en
+                ? 'That is usually all you need. The endpoint and models come from the preset.'
+                : '一般只需要填这一项，地址和模型由预设带出来。'}
+            </p>
           </div>
-          <div>
-            <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Models (comma separated)' : '模型（逗号分隔）'}
-            </label>
-            <input
-              value={draftModels}
-              onChange={(e) => setDraftModels(e.target.value)}
-              placeholder="deepseek-chat, deepseek-reasoner"
-              className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            />
-          </div>
+
+          {(showAdvanced || selectedPresetId === 'custom') && (
+            <>
+              <div>
+                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Name' : '名称'}
+                </label>
+                <input
+                  value={draftName}
+                  onChange={(e) => {
+                    setDraftName(e.target.value);
+                    setDraftErr('');
+                  }}
+                  placeholder={en ? 'DeepSeek / OpenRouter / Custom' : 'DeepSeek / OpenRouter / 自定义'}
+                  className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px] outline-none"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Protocol' : '接口协议'}
+                </label>
+                <select
+                  value={draftProtocol}
+                  onChange={(e) => setDraftProtocol(e.target.value as ApiProtocol)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                >
+                  {PROTOCOL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  Base URL
+                </label>
+                <input
+                  value={draftUrl}
+                  onChange={(e) => {
+                    setDraftUrl(e.target.value);
+                    setDraftErr('');
+                  }}
+                  placeholder="https://api.example.com/v1"
+                  className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Models (comma separated)' : '模型（逗号分隔）'}
+                </label>
+                <input
+                  value={draftModels}
+                  onChange={(e) => setDraftModels(e.target.value)}
+                  placeholder="deepseek-chat, deepseek-reasoner"
+                  className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+            </>
+          )}
+
+          {selectedPresetId !== 'custom' && (
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="text-[11.5px] cursor-pointer"
+              style={{ color: 'var(--fg-3)' }}
+            >
+              {showAdvanced ? (en ? 'Hide advanced' : '收起高级设置') : (en ? 'Advanced' : '高级设置')}
+            </button>
+          )}
+
           {draftErr && (
             <div className="text-[12px]" style={{ color: 'var(--err)' }}>
               {draftErr}

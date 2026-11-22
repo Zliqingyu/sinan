@@ -58,12 +58,6 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   const [enabled, setEnabled] = useState(true);
   const [dreamEnabled, setDreamEnabled] = useState(true);
   const [dreamHour, setDreamHour] = useState(3);
-  const [embProvider, setEmbProvider] = useState('auto');
-  const [embModel, setEmbModel] = useState('');
-  const [embIndexed, setEmbIndexed] = useState(0);
-  const [embResolved, setEmbResolved] = useState<{ providerName: string; modelId: string; auto: boolean } | null>(null);
-  const [embBusy, setEmbBusy] = useState(false);
-  const [providers, setProviders] = useState<{ id: string; name: string; hasKey?: boolean }[]>([]);
   const [gitEnabled, setGitEnabled] = useState(false);
   const [gitRemote, setGitRemote] = useState('');
   const [gitBranch, setGitBranch] = useState('main');
@@ -94,18 +88,6 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    void apiFetch<{
-      config: { providerId: string; modelId: string } | null;
-      resolved: { providerName: string; modelId: string; auto: boolean } | null;
-      indexed: number;
-    }>('/api/memory/embeddings')
-      .then((data) => {
-        if (data.config?.providerId) setEmbProvider(data.config.providerId);
-        if (data.config?.modelId) setEmbModel(data.config.modelId);
-        setEmbResolved(data.resolved);
-        setEmbIndexed(data.indexed);
-      })
-      .catch(() => {});
     void apiFetch<{ enabled: boolean; remote: string; branch: string; lastSyncAt?: string }>(
       '/api/memory/git',
     )
@@ -115,9 +97,6 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
         setGitBranch(data.branch || 'main');
         setGitLast(data.lastSyncAt || '');
       })
-      .catch(() => {});
-    void apiFetch<{ providers: { id: string; name: string; hasKey?: boolean }[] }>('/api/bootstrap')
-      .then((data) => setProviders(data.providers || []))
       .catch(() => {});
   }, [open]);
 
@@ -133,38 +112,6 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
     setVoice(overview.voice);
     setCoreValues(overview.coreValues);
   }, [overview]);
-
-  const saveEmbedding = async () => {
-    try {
-      await apiFetch('/api/memory/embeddings', {
-        method: 'PUT',
-        body: JSON.stringify({ providerId: embProvider || 'auto', modelId: embModel.trim() }),
-      });
-      const status = await apiFetch<{ resolved: { providerName: string; modelId: string; auto: boolean } | null }>(
-        '/api/memory/embeddings',
-      );
-      setEmbResolved(status.resolved);
-      onToast(en ? 'Saved' : '已保存');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'save failed', 'err');
-    }
-  };
-
-  const reindexEmbeddings = async () => {
-    setEmbBusy(true);
-    try {
-      const data = await apiFetch<{ indexed: number }>('/api/memory/reindex', {
-        method: 'POST',
-        body: '{}',
-      });
-      setEmbIndexed(data.indexed);
-      onToast(en ? `Indexed ${data.indexed} lines` : `已索引 ${data.indexed} 条`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'reindex failed', 'err');
-    } finally {
-      setEmbBusy(false);
-    }
-  };
 
   const saveGit = async () => {
     try {
@@ -414,76 +361,6 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
               </label>
-            </div>
-
-            <div
-              className="rounded-xl border p-3 space-y-2"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-medium" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Semantic memory search' : '语义记忆检索'}
-                </span>
-                <span className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                  {embIndexed} {en ? 'lines indexed' : '条已索引'}
-                </span>
-              </div>
-              <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
-                {en
-                  ? 'Reuses your Chat API key to embed memory. Leaves the model on auto if blank; falls back to keyword search without a usable API.'
-                  : '复用 Chat 的 API key 把记忆转成向量。留空就自动选模型；没有可用 API 时退回关键词检索。'}
-              </p>
-              <div className="flex gap-2">
-                <select
-                  value={embProvider}
-                  onChange={(e) => setEmbProvider(e.target.value)}
-                  className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border text-[12px]"
-                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                >
-                  <option value="auto">{en ? 'Same as Chat (auto)' : '跟 Chat 用同一个（自动）'}</option>
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                      {p.hasKey ? '' : ' (no key)'}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  value={embModel}
-                  onChange={(e) => setEmbModel(e.target.value)}
-                  placeholder={en ? 'auto' : '留空自动'}
-                  className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border font-mono-tabular text-[12px]"
-                  style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-              </div>
-              <p className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                {embResolved
-                  ? en
-                    ? `Will use ${embResolved.providerName} · ${embResolved.modelId}`
-                    : `将使用：${embResolved.providerName} · ${embResolved.modelId}`
-                  : en
-                    ? 'No usable API yet — add a key in Settings → API & Models.'
-                    : '还没有可用的 API——先去「设置 → API 与模型」加一个 key。'}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void saveEmbedding()}
-                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer"
-                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-                >
-                  {en ? 'Save' : '保存'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void reindexEmbeddings()}
-                  disabled={embBusy || !embResolved}
-                  className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50"
-                  style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
-                >
-                  {embBusy ? (en ? 'Indexing…' : '索引中…') : en ? 'Rebuild index' : '重建索引'}
-                </button>
-              </div>
             </div>
 
             <div
