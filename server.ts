@@ -1153,8 +1153,8 @@ async function runScheduledDream(): Promise<void> {
   }
 }
 
-// 启动 1 分钟后补做当天漏掉的梦；之后每 30 分钟检查一次
-setTimeout(() => { void runScheduledDream(); }, 60_000);
-setInterval(() => { void runScheduledDream(); }, 30 * 60_000);
+// 启动 1 分钟后补做当天漏掉的梦；之后每 30 分钟检查一次（测试时可用环境变量缩短）
+setTimeout(() => { void runScheduledDream(); }, Number(process.env.SINAN_DREAM_FIRST_MS) || 60_000);
+setInterval(() => { void runScheduledDream(); }, Number(process.env.SINAN_DREAM_TICK_MS) || 30 * 60_000);
 
 void startServer();

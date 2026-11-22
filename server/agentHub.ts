@@ -73,12 +73,44 @@ function nowTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour12: false });
 }
 
+// 配对码失败限流：同一 IP 每分钟最多 10 次
+const pairAttempts = new Map<string, { n: number; t: number }>();
+function allowPairAttempt(ip: string): boolean {
+  const now = Date.now();
+  const cur = pairAttempts.get(ip);
+  if (!cur || now - cur.t > 60_000) {
+    pairAttempts.set(ip, { n: 1, t: now });
+    return true;
+  }
+  cur.n += 1;
+  return cur.n <= 10;
+}
+
+/**
+ * 同一设备重复连接：旧连接还活着（45s 内有心跳）就拒绝新连接，避免两个 agent 互相顶掉；
+ * 旧连接像僵死连接则关掉它，让新连接接管。
+ */
+function deviceAlreadyConnected(deviceId: string, ws: WebSocket): boolean {
+  const prev = activeAgents.get(deviceId);
+  if (!prev || prev.ws === ws || prev.ws.readyState !== prev.ws.OPEN) return false;
+  if (Date.now() - prev.lastSeen > 45_000) {
+    try {
+      prev.ws.close(4002, 'stale connection replaced');
+    } catch {
+      // already closing
+    }
+    return false;
+  }
+  return true;
+}
+
 export function attachAgentSocket(
   ws: WebSocket,
   remoteIp: string,
   broadcast: (evt: { type: string; payload: unknown }) => void,
 ) {
   let boundDeviceId: string | null = null;
+  let sessionBinding = '';
 
   // 每次连接一把临时会话密钥（X25519 + HKDF + AES-GCM），长期设备令牌只用于握手
   let sessionKey: Buffer | null = null;
@@ -183,6 +215,11 @@ export function attachAgentSocket(
     }
 
     if (type === 'session:key') {
+      if (!boundDeviceId) {
+        send({ type: 'error', message: 'Not authenticated' });
+        ws.close();
+        return;
+      }
       try {
         const peer = crypto.createPublicKey({
           key: Buffer.from(String(msg.devicePub || ''), 'base64'),
@@ -191,7 +228,13 @@ export function attachAgentSocket(
         });
         const shared = crypto.diffieHellman({ privateKey: hubKeys.privateKey, publicKey: peer });
         const key = Buffer.from(
-          crypto.hkdfSync('sha256', shared, Buffer.from(sid), Buffer.from('sinan-agent-v1'), 32),
+          crypto.hkdfSync(
+            'sha256',
+            shared,
+            Buffer.from(sid),
+            Buffer.from(`sinan-agent-v1|${sessionBinding}`),
+            32,
+          ),
         );
         sendPlain({ type: 'session:ok' });
         sessionKey = key;
@@ -209,6 +252,11 @@ export function attachAgentSocket(
     }
 
     if (type === 'pair') {
+      if (!allowPairAttempt(remoteIp || 'unknown')) {
+        send({ type: 'error', message: 'Too many pairing attempts, try again later' });
+        ws.close();
+        return;
+      }
       const code = String(msg.code || '').trim().toUpperCase();
       if (!redeemPairingCode(code)) {
         send({ type: 'error', message: 'Invalid or expired pairing code' });
@@ -266,6 +314,7 @@ export function attachAgentSocket(
 
       const saved = upsertDevice(device, { agentTokenHash: tokenHash, isReal: true });
       boundDeviceId = saved.id;
+      sessionBinding = tokenHash;
       activeAgents.set(saved.id, {
         deviceId: saved.id,
         ws,
@@ -292,7 +341,13 @@ export function attachAgentSocket(
         return;
       }
 
+      if (deviceAlreadyConnected(existing.id, ws)) {
+        send({ type: 'error', message: 'Another connection is already active for this device' });
+        ws.close();
+        return;
+      }
       boundDeviceId = existing.id;
+      sessionBinding = crypto.createHash('sha256').update(token).digest('hex');
       const workdirs = Array.isArray(msg.workdirs)
         ? msg.workdirs.map((w) => String(w)).slice(0, 8)
         : existing.workdirs;
@@ -924,8 +979,18 @@ async function start() {
             type: 'spki',
           });
           const shared = crypto.diffieHellman({ privateKey: devKeys.privateKey, publicKey: peer });
+          const binding = crypto
+            .createHash('sha256')
+            .update(String(msg.deviceToken || (cfg && cfg.deviceToken) || ''))
+            .digest('hex');
           pendingKey = Buffer.from(
-            crypto.hkdfSync('sha256', shared, Buffer.from(String(msg.sid)), Buffer.from('sinan-agent-v1'), 32),
+            crypto.hkdfSync(
+              'sha256',
+              shared,
+              Buffer.from(String(msg.sid)),
+              Buffer.from('sinan-agent-v1|' + binding),
+              32,
+            ),
           );
           ws.sendJson({ type: 'session:key', devicePub: devPub });
         } catch {
