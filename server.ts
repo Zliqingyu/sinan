@@ -101,6 +101,31 @@ app.use((_req, res, next) => {
   next();
 });
 
+// 打包后的 App（Capacitor / Tauri）来自 capacitor:// / https://localhost 等源，
+// 跨源访问 hub 必须放行这些固定源；Web 版同源不需要。
+const APP_ORIGIN_RE = [
+  /^capacitor:\/\/localhost$/,
+  /^https?:\/\/localhost(:\d+)?$/,
+  /^https?:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https?:\/\/tauri\.localhost(:\d+)?$/,
+  /^tauri:\/\/localhost$/,
+];
+app.use((req, res, next) => {
+  const origin = req.headers.origin || '';
+  if (origin && (APP_ORIGIN_RE.some((re) => re.test(origin)) || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+});
+
 // 认证端点简单限流：同一 IP 每分钟最多 10 次
 const authHits = new Map<string, { n: number; t: number }>();
 function authLimiter(req: Request, res: Response, next: NextFunction) {
@@ -942,7 +967,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const distDir = path.resolve(process.env.SINAN_DIST_DIR || path.join(process.cwd(), 'dist'));
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

@@ -8,7 +8,7 @@ import type {
   StandaloneMessage,
   WebSource,
 } from '../types/sinan';
-import { apiFetch, getAuthToken } from './apiClient';
+import { apiFetch, apiUrl, getAuthToken } from './apiClient';
 
 export interface StreamDonePayload {
   content: string;
@@ -365,7 +365,7 @@ export async function streamStandaloneChat(params: {
   try {
     const token = getAuthToken();
     const sendAttachments = await Promise.all((attachments || []).map(attachmentForSend));
-    const resp = await fetch('/api/chat/stream', {
+    const resp = await fetch(apiUrl('/api/chat/stream'), {
       method: 'POST',
       signal,
       headers: {

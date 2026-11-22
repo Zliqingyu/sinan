@@ -45,6 +45,7 @@ import type {
   VaultKind,
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
+import { getHubBase } from '../utils/apiClient';
 
 export interface ManualHostInput {
   name: string;
@@ -2108,6 +2109,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {en ? 'Network' : '通道'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+          {getHubBase() && (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem('sinan:hub');
+                } catch {
+                  // ignore
+                }
+                window.location.reload();
+              }}
+              className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+            >
+              <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+              <div className="flex-1 min-w-0">
+                <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Client hub address' : '客户端连接地址'}
+                </div>
+                <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+                  {getHubBase()}
+                </div>
+              </div>
+              <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Change' : '更换'}
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onNavigate({ tab: 'settings', view: 'channels' })}

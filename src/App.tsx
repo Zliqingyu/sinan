@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Cpu, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { HubConnectScreen } from './components/HubConnectScreen';
 import { AppShell, type AppShellNavItem } from './components/AppShell';
 import { ToastHost } from './components/ToastHost';
 import {
@@ -33,7 +34,9 @@ import type {
 } from './types/sinan';
 import {
   apiFetch,
+  apiUrl,
   connectClientWs,
+  needsHubSetup,
   setAuthToken,
   setUnauthorizedHandler,
 } from './utils/apiClient';
@@ -86,6 +89,8 @@ function notifyHidden(title: string, body: string) {
 }
 
 export default function App() {
+  // 打包成 App 后界面不和 hub 同源，第一次必须先填 hub 地址
+  const [hubReady, setHubReady] = useState<boolean>(() => !needsHubSetup());
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
   const [authStatus, setAuthStatus] = useState<{ configured: boolean; envManaged: boolean }>({
     configured: true,
@@ -168,7 +173,7 @@ export default function App() {
 
     const tryAutoAuth = async (): Promise<boolean> => {
       try {
-        const res = await fetch('/api/auth/auto', { method: 'POST' });
+        const res = await fetch(apiUrl('/api/auth/auto'), { method: 'POST' });
         if (!res.ok) return false;
         const data = (await res.json()) as { token?: string };
         if (data.token && active) {
@@ -186,7 +191,7 @@ export default function App() {
       setAuthToken('');
       void (async () => {
         try {
-          const stRes = await fetch('/api/auth/status');
+          const stRes = await fetch(apiUrl('/api/auth/status'));
           if (stRes.ok) {
             const st = (await stRes.json()) as { configured: boolean; envManaged: boolean };
             if (active) setAuthStatus(st);
@@ -1466,6 +1471,18 @@ export default function App() {
     ...(chatTabEnabled ? [{ id: 'chat' as const, label: 'Chat', icon: MessagesSquare }] : []),
     { id: 'settings', label: en ? 'Settings' : '设置', icon: SlidersHorizontal },
   ];
+
+  if (!hubReady) {
+    return (
+      <HubConnectScreen
+        lang={prefs.lang}
+        onConnected={() => {
+          setHubReady(true);
+          window.location.reload();
+        }}
+      />
+    );
+  }
 
   return (
     <AppShell

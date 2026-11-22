@@ -1,4 +1,64 @@
 let memoryToken = '';
+
+// 打包成手机/桌面 App 时，界面不再和服务端同源，需要记住 hub 地址
+export function getHubBase(): string {
+  try {
+    return (localStorage.getItem('sinan:hub') || '').replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setHubBase(url: string) {
+  try {
+    localStorage.setItem('sinan:hub', url.trim().replace(/\/+$/, ''));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * 打包成 App（Capacitor / Tauri / file://）后界面不再与 hub 同源，
+ * 必须先让用户填一次 hub 地址。
+ */
+export function needsHubSetup(): boolean {
+  if (getHubBase()) return false;
+  const w = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+    __TAURI_INTERNALS__?: unknown;
+    __TAURI__?: unknown;
+  };
+  if (w.Capacitor?.isNativePlatform?.()) return true;
+  if (w.__TAURI_INTERNALS__ || w.__TAURI__) return true;
+  return window.location.protocol !== 'http:' && window.location.protocol !== 'https:';
+}
+
+export function normalizeHubUrl(input: string): string {
+  let url = input.trim().replace(/\/+$/, '');
+  if (!url) return '';
+  if (!/^https?:\/\//i.test(url)) url = `http://${url}`;
+  return url;
+}
+
+/** 探活：能读到 /api/auth/status 才算连对 hub。 */
+export async function probeHub(input: string): Promise<{ ok: boolean; error?: string }> {
+  const base = normalizeHubUrl(input);
+  if (!base) return { ok: false, error: '请输入地址' };
+  try {
+    const res = await fetch(`${base}/api/auth/status`, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as { configured?: boolean };
+    if (typeof data.configured !== 'boolean') return { ok: false, error: '这个地址不是司南 hub' };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '连不上，检查地址和端口' };
+  }
+}
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${getHubBase()}${path}`;
+}
 let onUnauthHandler: (() => void) | null = null;
 
 export function setAuthToken(token: string) {
@@ -24,7 +84,7 @@ export async function apiFetch<T = unknown>(
   if (init.body && !headers.has('Content-Type') && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetch(apiUrl(url), { ...init, headers });
   if (res.status === 401 && url !== '/api/auth/login' && url !== '/api/auth/claim') {
     memoryToken = '';
     onUnauthHandler?.();
@@ -44,6 +104,12 @@ export async function apiFetch<T = unknown>(
 }
 
 export function buildWsUrl(pathname: string): string {
+  const hub = getHubBase();
+  if (hub) {
+    const u = new URL(hub);
+    const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${u.host}${pathname}`;
+  }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}${pathname}`;
 }

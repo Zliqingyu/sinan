@@ -1,0 +1,118 @@
+// 司南桌面版：Electron 只做壳，hub 仍是原来的 server（打包成 server.cjs），
+// 数据放在系统用户目录，界面走 http://127.0.0.1:<port> 同源加载。
+const { app, BrowserWindow, Menu, shell } = require('electron');
+const path = require('node:path');
+const net = require('node:net');
+const http = require('node:http');
+const { fork } = require('node:child_process');
+
+const isDev = !app.isPackaged;
+const resDir = isDev ? path.join(__dirname, 'build') : process.resourcesPath;
+const serverEntry = path.join(resDir, 'server.cjs');
+const distDir = path.join(resDir, 'dist');
+
+let hub = null;
+let win = null;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function waitForHub(port, deadline = Date.now() + 20000) {
+  return new Promise((resolve, reject) => {
+    const ping = () => {
+      const req = http.get({ host: '127.0.0.1', port, path: '/api/auth/status', timeout: 1500 }, (res) => {
+        res.resume();
+        resolve();
+      });
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => {
+        if (Date.now() > deadline) reject(new Error('hub did not start'));
+        else setTimeout(ping, 250);
+      });
+    };
+    ping();
+  });
+}
+
+async function startHub() {
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: '1',
+    NODE_ENV: 'production',
+    PORT: String(port),
+    SINAN_DATA_DIR: path.join(app.getPath('userData'), 'data'),
+    SINAN_DIST_DIR: distDir,
+  };
+  hub = fork(serverEntry, [], { env, stdio: 'inherit', windowsHide: true });
+  hub.on('exit', (code) => {
+    if (code && win && !win.isDestroyed()) {
+      win.webContents.executeJavaScript(
+        `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:auto 16px 16px auto;padding:10px 14px;border-radius:10px;background:#e5484d;color:#fff;font:13px system-ui;z-index:9999">司南服务已退出 (${code})，请重启应用</div>')`,
+      );
+    }
+  });
+  await waitForHub(port);
+  return port;
+}
+
+async function createWindow(port) {
+  win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 900,
+    minHeight: 600,
+    title: '司南',
+    backgroundColor: '#0b0b0c',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  await win.loadURL(`http://127.0.0.1:${port}/`);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null);
+    try {
+      const port = await startHub();
+      await createWindow(port);
+    } catch (err) {
+      const { dialog } = require('electron');
+      dialog.showErrorBox('司南启动失败', String(err && err.stack ? err.stack : err));
+      app.quit();
+    }
+  });
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', () => {
+    if (hub) {
+      hub.kill();
+      hub = null;
+    }
+  });
+}

@@ -1,12 +1,48 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# 司南 Sinan
 
-# Run and deploy your AI Studio app
+手机上的 Claude/DeepSeek 式聊天窗口，连着你自己电脑上的 agent 和会话：聊天、下命令、看结果、管记忆，都在一个 App 里。
 
-This contains everything you need to run your app locally.
+## 结构（先看这个）
 
-View your app in AI Studio: https://ai.studio/apps/08df6184-5ff3-4e27-b048-4d9c21109ef5
+```
+┌────────────┐        HTTPS / WebSocket        ┌──────────────────────────┐
+│ 手机 App    │ ──────────────────────────────▶ │ 电脑上的 hub (server.ts)  │
+│ 桌面 App    │ ◀────────────────────────────── │ SQLite + agent 通道       │
+└────────────┘                                 └────────────┬─────────────┘
+                                                            │ 出站 WSS
+                                                  ┌─────────▼──────────┐
+                                                  │ 电脑上的 agent      │
+                                                  │ claude / codex / pi │
+                                                  └────────────────────┘
+```
+
+- **hub** 跑在电脑上，所有数据、密钥、会话都在那台电脑的本地 SQLite 里。
+- **手机 App / 桌面 App** 只是客户端。第一次启动填一次电脑地址：局域网 IP、Tailscale 名字、隧道地址都行——**不需要域名**。
+- 桌面版自带 hub（双击即用，数据放系统用户目录）；手机版连桌面版那台电脑。
+
+## 安装
+
+| 平台 | 方式 | 说明 |
+|---|---|---|
+| Windows / macOS / Linux | `desktop/` 打出的安装包（NSIS / dmg / AppImage） | 自带 hub，装完直接用 |
+| Android | `android/` 打出的 APK | 首次启动填电脑地址 |
+| iOS | Safari → 添加到主屏幕（PWA） | 上架需要 Mac + 开发者账号 |
+| 任何浏览器 | 直接开电脑上的 hub 地址 | 同源，无需填地址 |
+
+安装包由 CI 打：`.github/workflows/build-apps.yml`（`workflow_dispatch` 手动触发，或打 `v*` tag）。产物在 Actions 的 artifacts 里。
+
+在本机手动打：
+
+```bash
+npm run build                 # 前端
+node scripts/build-desktop.mjs # 把 hub 打成单文件 desktop/build/server.cjs
+cd desktop && npm install && npx electron-builder   # 需要 Electron 环境
+
+npm run build && npx cap sync android               # 安卓工程
+cd android && ./gradlew assembleDebug              # 需要 JDK 21 + Android SDK
+```
+
+`capacitor.config.ts` 里 `androidScheme: 'https'`，hub 已放行 `https://localhost`、`capacitor://localhost`、`tauri://localhost` 这些 App 源（`server.ts` 的 CORS 中间件），因此打包后的客户端能直接请求电脑上的 hub。局域网用 `http://`，所以安卓 manifest 开了 `usesCleartextTraffic`。
 
 ## 一行把这台机器接进来
 
@@ -32,22 +68,16 @@ Sinan ships the Living Agent OS memory contract natively — no Python, no MCP s
 - **Chat control mode**: 允许执行（直接在已连接电脑上跑命令/agent）/ 只读 / 关闭；能连上就代表已授权，不需要额外密码或逐条确认
 - **Git sync (optional, off by default)**: enable it and give a remote/branch; memory writes are committed and pushed in the background.
 
-## Install as an app (PWA)
+## 不用安装包的用法（PWA）
 
-The web UI ships a manifest and service worker, so it can be installed like a native app:
-
-- **Android/Chrome**: open the site → menu → 安装应用 / Add to Home screen
-- **iOS/Safari**: Share → 添加到主屏幕
-- It opens standalone (no browser chrome); API and WebSocket traffic always bypass the cache.
-- For a packaged build (Capacitor/Tauri) later, the same UI can be wrapped; the PWA is the zero-build first step.
+- **Android/Chrome**：打开 hub 地址 → 菜单 → 安装应用
+- **iOS/Safari**：分享 → 添加到主屏幕
+- 独立窗口打开，API 和 WebSocket 永远绕过缓存。
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js 22+
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. `npm install`（仓库用 bun 锁文件：`npx bun install --frozen-lockfile`）
+2. `npm run dev` → http://localhost:3000
+3. 打开后在「设置 → API 与模型」里填自己的 API key（也支持本地 Ollama / 兼容端点）
