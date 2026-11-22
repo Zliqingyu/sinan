@@ -1155,14 +1155,21 @@ async function startLink(hub) {
       const bin = binMap[agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (binPath) {
-        const cliArgs = bin === 'claude'
-          ? ['-p', clean, '--output-format', 'stream-json', '--include-partial-messages', '--verbose']
-          : bin === 'pi'
-            ? ['-p', clean]
-            : [clean];
-        if (msg.resumeId) {
-          if (bin === 'claude') cliArgs.push('--resume', String(msg.resumeId));
-          else if (bin === 'pi') cliArgs.push('--session', String(msg.resumeId));
+        let cliArgs;
+        if (bin === 'claude') {
+          cliArgs = ['-p', clean, '--output-format', 'stream-json', '--include-partial-messages', '--verbose'];
+          if (msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
+        } else if (bin === 'pi') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
+        } else if (bin === 'codex') {
+          cliArgs = msg.resumeId
+            ? ['exec', 'resume', String(msg.resumeId), clean]
+            : ['exec', clean];
+        } else if (bin === 'gemini') {
+          cliArgs = ['-p', clean];
+        } else {
+          cliArgs = [clean];
         }
         ws.sendJson({
           type: 'sinan:event',
@@ -1357,13 +1364,16 @@ async function startLink(hub) {
             }
           };
           walk(base, 0);
+          walk(path.join(os.homedir(), '.codex', 'archived_sessions'), 0);
         } else if (wanted === 'gemini') {
           const base = path.join(os.homedir(), '.gemini', 'tmp');
           for (const proj of listDir(base)) {
             const dir = path.join(base, proj, 'chats');
             const names = listDir(dir);
             for (const n of names) {
-              if (n.endsWith('.json')) add(path.join(dir, n), proj, n.replace(/\.json$/, ''));
+              if (n.endsWith('.json') || n.endsWith('.jsonl')) {
+                add(path.join(dir, n), proj, n.replace(/\.jsonl?$/, ''));
+              }
             }
           }
         }

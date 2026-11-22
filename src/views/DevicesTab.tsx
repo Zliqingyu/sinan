@@ -312,7 +312,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
   useEffect(() => {
     if (!agentSessModal) return;
-    if (agentSessAgentId !== 'claude' && agentSessAgentId !== 'pi') return;
+    if (!['claude', 'pi', 'codex'].includes(agentSessAgentId)) return;
     let active = true;
     void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number; preview?: string }> }>(
       `/api/devices/${encodeURIComponent(agentSessModal.devId)}/agent-sessions?agent=${agentSessAgentId}`,
@@ -1431,7 +1431,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 ))}
               </select>
             </div>
-            {(agentSessAgentId === 'claude' || agentSessAgentId === 'pi') && claudeSessList.length > 0 && (
+            {['claude', 'pi', 'codex'].includes(agentSessAgentId) && claudeSessList.length > 0 && (
               <div>
                 <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
                   {en ? 'Resume an existing session' : '继续已有的会话（可选）'}
