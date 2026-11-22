@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
@@ -137,14 +137,6 @@ interface SettingsTabProps {
 
 const PROTOCOLS: HostProtocol[] = ['SSH', 'Mosh', 'Telnet', 'Serial'];
 
-function mockFingerprint() {
-  const hex = '0123456789ABCDEF';
-  const segs: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    segs.push(hex[Math.floor(Math.random() * 16)] + hex[Math.floor(Math.random() * 16)]);
-  }
-  return `SHA256:${segs.join(':')}`;
-}
 
 
 /** hub 所在的局域网地址：手机第一次连接要填这个。 */
@@ -295,6 +287,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinErr, setJoinErr] = useState('');
   const [joinStatus, setJoinStatus] = useState<{ joined: boolean; hub: string }>({ joined: false, hub: '' });
+  const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
   const [hostPassword, setHostPassword] = useState('');
   const [hostJump, setHostJump] = useState('');
   const [hostAgentFwd, setHostAgentFwd] = useState(false);
@@ -491,6 +484,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostKeyPath(h.identityFile && h.keyExists ? h.identityFile : '');
     setHostErr('');
   };
+
+  useEffect(() => {
+    void apiFetch<{ installed: boolean; connected: boolean; cli: boolean; peers: number }>('/api/system/tailscale')
+      .then(setTsInfo)
+      .catch(() => setTsInfo({ installed: false, connected: false, cli: false, peers: 0 }));
+  }, []);
 
   /* ---------------- 1. API & Models ---------------- */
   if (route.view === 'providers') {
@@ -1297,9 +1296,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       </div>
                       <div className="font-mono-tabular text-[11px] truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
                         {k.username ? `${k.username} · ` : ''}
-                        {k.fp} · {lz(lang, k.added)}
+                        {k.fp || '—'} · {lz(lang, k.added)}
                       </div>
                     </div>
+                    {k.publicKey && (
+                      <button
+                        type="button"
+                        onClick={() => onCopy(k.publicKey || '', en ? 'Public key copied' : '公钥已复制')}
+                        className="min-h-[30px] px-2 rounded-lg text-[11px] shrink-0 cursor-pointer"
+                        style={{ background: 'var(--input)', color: 'var(--accent)' }}
+                      >
+                        {en ? 'Copy pub' : '复制公钥'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onDeleteKeychain(i)}
@@ -2083,7 +2092,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 kind: kcKind,
                 type: kcKind === 'identity' ? 'Identity' : vField2 || 'Ed25519',
                 username: kcKind === 'identity' ? vField3.trim() || 'root' : undefined,
-                fp: mockFingerprint(),
+                fp: '',
                 added: en ? 'Just now' : '刚刚',
                 privateKey: kcPrivKey.trim() || undefined,
                 passphrase: kcPassphrase.trim() || undefined,
@@ -2144,7 +2153,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 setVErr(en ? 'Host address is required' : '地址必填');
                 return;
               }
-              onAddKnown({ addr: vField1.trim(), fp: vField2.trim() || mockFingerprint() });
+              if (!vField2.trim()) {
+                setVErr(en ? 'Host key fingerprint is required' : '主机指纹必填');
+                return;
+              }
+              onAddKnown({ addr: vField1.trim(), fp: vField2.trim() });
               setVaultAddOpen(null);
             }
           }}
@@ -2228,6 +2241,48 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
                   style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                 />
+                {kcKind === 'key' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const name = vField1.trim();
+                      if (!name) {
+                        setVErr(en ? 'Name is required' : '名称必填');
+                        return;
+                      }
+                      try {
+                        const gen = await apiFetch<{ privateKey: string; publicKey: string; fp: string; type: string }>(
+                          '/api/keys/generate',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              type: vField2 === 'RSA 4096' ? 'rsa' : 'ed25519',
+                              comment: name,
+                            }),
+                          },
+                        );
+                        onAddKeychain({
+                          name,
+                          kind: 'key',
+                          type: gen.type,
+                          username: vField3.trim() || undefined,
+                          privateKey: gen.privateKey,
+                          publicKey: gen.publicKey,
+                          fp: gen.fp,
+                          added: en ? 'Just now' : '刚刚',
+                        });
+                        setVaultAddOpen(null);
+                        onToast(en ? 'Key generated' : '密钥已生成，复制公钥到服务器即可');
+                      } catch (err) {
+                        setVErr(err instanceof Error ? err.message : 'generate failed');
+                      }
+                    }}
+                    className="w-full min-h-[42px] rounded-xl border font-medium text-[13px] cursor-pointer"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                  >
+                    {en ? 'Generate Ed25519 key' : '生成 Ed25519 密钥'}
+                  </button>
+                )}
               </>
             )}
             {vaultAddOpen === 'pf' && (
@@ -2591,6 +2646,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {en ? 'Network' : '通道'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+          <div className="min-h-[52px] px-4 py-2.5 flex items-center gap-3">
+            <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <div className="flex-1 min-w-0">
+              <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>Tailscale</div>
+              <div className="text-[11.5px]" style={{ color: tsInfo?.installed && tsInfo.connected ? 'var(--ok)' : 'var(--fg-3)' }}>
+                {!tsInfo
+                  ? (en ? 'Checking…' : '检测中…')
+                  : !tsInfo.installed
+                    ? (en ? 'Not installed' : '未检测到')
+                    : tsInfo.connected
+                      ? (en ? `Connected · ${tsInfo.peers} peers` : `已连接 · ${tsInfo.peers} 台设备`)
+                      : (en ? 'Installed, not connected' : '已安装，未连接')}
+              </div>
+            </div>
+            {tsInfo && !tsInfo.installed ? (
+              <button
+                type="button"
+                onClick={() => window.open('https://tailscale.com/download', '_blank', 'noopener')}
+                className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
+                style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+              >
+                {en ? 'Download' : '下载'}
+              </button>
+            ) : (
+              <span className="text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                {tsInfo?.installed ? (tsInfo.cli ? 'CLI' : 'app') : ''}
+              </span>
+            )}
+          </div>
           {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
           {getHubBase() && (
             <button

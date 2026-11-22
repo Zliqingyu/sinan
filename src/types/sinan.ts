@@ -168,6 +168,7 @@ export interface KeychainItem {
   hasSecret?: boolean;
   privateKey?: string;
   passphrase?: string;
+  publicKey?: string;
 }
 
 export interface PortForwardRule {

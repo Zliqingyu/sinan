@@ -26,12 +26,13 @@ import {
   verifySessionToken,
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
-import { discoverNetwork } from './server/discovery.ts';
+import { discoverNetwork, tailscaleStatus } from './server/discovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
+import { generateSshKey, inspectPrivateKey } from './server/sshKeys.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -101,6 +102,7 @@ import type {
   AuditEntry,
   Device,
   DirNode,
+  KeychainItem,
   NetworkChannelConfig,
   PromptPreset,
   PortForwardRule,
@@ -499,6 +501,14 @@ app.post('/api/system/auto-import', requireAuth, async (req, res) => {
     res.json(report);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'auto import failed' });
+  }
+});
+
+app.get('/api/system/tailscale', requireAuth, async (_req, res) => {
+  try {
+    res.json(await tailscaleStatus());
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'tailscale check failed' });
   }
 });
 
@@ -1256,8 +1266,30 @@ app.post('/api/sinan/sessions/:id/stop', requireAuth, (req, res) => {
 
 /* ---------------- Vault, Channels, Audits & Logs ---------------- */
 app.post('/api/keychain', requireAuth, (req, res) => {
-  const saved = addKeychainItem(req.body);
+  const item = { ...(req.body as Record<string, unknown>) } as unknown as KeychainItem;
+  if (typeof item.privateKey === 'string' && item.privateKey.trim()) {
+    const info = inspectPrivateKey(item.privateKey, item.passphrase);
+    if (info) {
+      item.publicKey = item.publicKey || info.publicKey;
+      item.fp = info.fp;
+    } else {
+      item.fp = '';
+    }
+  } else if (!item.fp) {
+    item.fp = '';
+  }
+  const saved = addKeychainItem(item);
   res.json(saved);
+});
+
+app.post('/api/keys/generate', requireAuth, (req, res) => {
+  try {
+    const type = req.body?.type === 'rsa' ? 'rsa' : 'ed25519';
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment : 'sinan';
+    res.json(generateSshKey(type, comment));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'generate failed' });
+  }
 });
 
 app.delete('/api/keychain/:idx', requireAuth, (req, res) => {

@@ -34,6 +34,14 @@ export function ipv4ToInt(ip: string): number {
   return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
 }
 
+export function isTailscaleIPv4(ip: string): boolean {
+  const n = ipv4ToInt(ip);
+  if (n < 0) return false;
+  const a = n >>> 24;
+  const b = (n >>> 16) & 255;
+  return a === 100 && b >= 64 && b <= 127;
+}
+
 export function isPrivateIPv4(ip: string): boolean {
   const n = ipv4ToInt(ip);
   if (n < 0) return false;
@@ -253,6 +261,46 @@ function localSubnets(): string[] {
     }
   }
   return [...new Set(out)];
+}
+
+export async function tailscaleStatus(): Promise<{
+  installed: boolean;
+  connected: boolean;
+  cli: boolean;
+  peers: number;
+  error?: string;
+}> {
+  try {
+    const raw = await runFirst('tailscale', ['status', '--json'], 3000);
+    let backend = '';
+    let selfOnline = false;
+    let peers = 0;
+    try {
+      const data = JSON.parse(raw) as {
+        BackendState?: string;
+        Self?: { Online?: boolean };
+        Peer?: Record<string, { Online?: boolean }>;
+      };
+      backend = String(data.BackendState || '');
+      selfOnline = Boolean(data.Self?.Online);
+      peers = Object.values(data.Peer || {}).filter((p) => p?.Online).length;
+    } catch {
+      // JSON 解析失败就按不可用处理
+    }
+    return { installed: true, connected: backend === 'Running' || selfOnline || peers > 0, cli: true, peers };
+  } catch (err) {
+    const hasIface = Object.values(os.networkInterfaces()).some((infos) =>
+      (infos || []).some((i) => i && i.family === 'IPv4' && isTailscaleIPv4(i.address)),
+    );
+    if (hasIface) return { installed: true, connected: true, cli: false, peers: 0 };
+    return {
+      installed: false,
+      connected: false,
+      cli: false,
+      peers: 0,
+      error: err instanceof Error ? err.message.split('\n')[0] : 'unavailable',
+    };
+  }
 }
 
 export async function discoverNetwork(opts: { sweep?: boolean } = {}): Promise<NetworkDiscoveryResult> {

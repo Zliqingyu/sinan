@@ -116,7 +116,8 @@ db.exec(`
     kind TEXT NOT NULL DEFAULT 'key',
     username TEXT NOT NULL DEFAULT '',
     private_key_enc TEXT NOT NULL DEFAULT '',
-    passphrase_enc TEXT NOT NULL DEFAULT ''
+    passphrase_enc TEXT NOT NULL DEFAULT '',
+    public_key TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS pairing_codes (
@@ -134,6 +135,13 @@ for (const col of ['uses INTEGER NOT NULL DEFAULT 0', 'max_uses INTEGER NOT NULL
   } catch {
     // 已存在
   }
+}
+
+// 老库补列：密钥的公钥（用于复制到服务器）
+try {
+  db.exec("ALTER TABLE keychain ADD COLUMN public_key TEXT NOT NULL DEFAULT ''");
+} catch {
+  // 已存在
 }
 
 export const DEFAULT_PREFS: AppPrefs = {
@@ -632,6 +640,7 @@ export function listKeychainMasked(): KeychainItem[] {
     username: string;
     private_key_enc: string;
     passphrase_enc: string;
+    public_key: string;
   }>;
   return rows.map((r) => ({
     id: r.id,
@@ -641,6 +650,7 @@ export function listKeychainMasked(): KeychainItem[] {
     added: r.added,
     kind: (r.kind as KeychainItem['kind']) || 'key',
     username: r.username || undefined,
+    publicKey: r.public_key || undefined,
     hasSecret: Boolean(r.private_key_enc || r.passphrase_enc),
   }));
 }
@@ -670,7 +680,7 @@ export function addKeychainItem(item: KeychainItem): KeychainItem {
   const pkEnc = item.privateKey ? encryptSecret(item.privateKey) : '';
   const ppEnc = item.passphrase ? encryptSecret(item.passphrase) : '';
   db.prepare(
-    'INSERT INTO keychain (id, name, type, fp, added, kind, username, private_key_enc, passphrase_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO keychain (id, name, type, fp, added, kind, username, private_key_enc, passphrase_enc, public_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id,
     (item.name || '').trim(),
@@ -681,6 +691,7 @@ export function addKeychainItem(item: KeychainItem): KeychainItem {
     item.username || '',
     pkEnc,
     ppEnc,
+    (item.publicKey || '').trim(),
   );
   return {
     id,
@@ -690,6 +701,7 @@ export function addKeychainItem(item: KeychainItem): KeychainItem {
     added,
     kind: item.kind || 'key',
     username: item.username,
+    publicKey: item.publicKey || undefined,
     hasSecret: Boolean(pkEnc || ppEnc),
   };
 }
