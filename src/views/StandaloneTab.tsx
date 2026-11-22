@@ -83,8 +83,8 @@ interface StandaloneTabProps {
     approve: boolean,
   ) => void;
   onSyncProposalStatus: (proposalId: string, status: 'applied' | 'rejected') => void;
-  chatControlMode: 'off' | 'readonly' | 'full';
-  onChangeChatControlMode: (next: 'off' | 'readonly' | 'full') => void;
+  chatControlMode: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions';
+  onChangeChatControlMode: (next: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions') => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -1833,20 +1833,24 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   <select
                     value={chatControlMode}
                     onChange={(e) =>
-                      onChangeChatControlMode(e.target.value as 'off' | 'readonly' | 'full')
+                      onChangeChatControlMode(
+                        e.target.value as 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions',
+                      )
                     }
                     className="min-h-[32px] px-2 rounded-lg border text-[12px]"
                     style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                   >
-                    <option value="full">{en ? 'Allow (run commands)' : '允许执行'}</option>
-                    <option value="readonly">{en ? 'Read-only' : '只读'}</option>
+                    <option value="plan">{en ? 'Plan (read-only)' : '计划（只读）'}</option>
+                    <option value="default">{en ? 'Default (ask before acting)' : '默认（执行前确认）'}</option>
+                    <option value="acceptEdits">{en ? 'Accept edits (commands still ask)' : '自动接受编辑（命令仍确认）'}</option>
+                    <option value="bypassPermissions">{en ? 'Full access' : '完全放行'}</option>
                     <option value="off">{en ? 'Off' : '关闭'}</option>
                   </select>
                 </div>
                 <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                   {en
-                    ? 'Allow: commands, writes and agents run directly on paired computers. Read-only: inspect files only. Off: computer tools are refused.'
-                    : '允许：命令、写文件、agent 直接在已连接电脑上执行；只读：只能看文件；关闭：电脑工具一律拒绝。'}
+                    ? 'Same modes as pi / Claude Code: Plan reads only; Default asks before commands, writes and agents; Accept edits lets file writes through but still asks for commands; Full access runs everything; Off refuses computer tools.'
+                    : '沿用 pi / Claude Code 的权限模式：计划只读；默认在执行命令/写文件/跑 agent 前确认；自动接受编辑放行写文件但命令仍确认；完全放行全部直接执行；关闭则拒绝电脑工具。'}
                 </p>
               </div>
             </div>

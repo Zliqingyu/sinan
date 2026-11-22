@@ -349,7 +349,7 @@ export interface AppPrefs {
   memFilters: boolean;
   lang: 'zh' | 'en';
   allowChatDeviceControl?: boolean;
-  chatControlMode?: 'off' | 'readonly' | 'full';
+  chatControlMode?: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'readonly' | 'full';
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';

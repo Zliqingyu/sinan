@@ -769,15 +769,15 @@ export function issuePairingCode(baseUrl: string): PairingInfo {
   db.prepare('INSERT INTO pairing_codes (code, created_ms, expires_ms, used) VALUES (?, ?, ?, 0)').run(
     code,
     now,
-    now + 10 * 60 * 1000,
+    now + 24 * 60 * 60 * 1000,
   );
   const existing = getKv<PairingInfo>('pairing') || INITIAL_PAIRING;
   const cleanOrigin = baseUrl.replace(/\/$/, '');
   const next: PairingInfo = {
     ...existing,
     code,
-    ttl: '10 分钟',
-    expiresAt: now + 10 * 60 * 1000,
+    ttl: '配对成功后失效',
+    expiresAt: now + 24 * 60 * 60 * 1000,
     commands: {
       windows: `irm ${cleanOrigin}/api/agent/install.ps1?code=${code} | iex`,
       linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,

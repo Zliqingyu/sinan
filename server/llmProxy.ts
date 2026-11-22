@@ -82,18 +82,44 @@ function noteUsage(usage: TokenUsage, evt: Record<string, unknown>): void {
   }
 }
 
-function chatControlMode(): 'off' | 'readonly' | 'full' {
+type ChatControlMode = 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions';
+
+// 借鉴 pi / Claude Code 的权限模式：计划=只读；默认=执行前确认；自动接受编辑；完全放行
+function chatControlMode(): ChatControlMode {
   const prefs = getKv<{ chatControlMode?: string; allowChatDeviceControl?: boolean }>('prefs');
-  if (prefs?.allowChatDeviceControl === false && !prefs?.chatControlMode) return 'off';
-  const mode = prefs?.chatControlMode;
-  if (mode === 'off' || mode === 'readonly') return mode;
-  return 'full'; // 能连上就代表已授权；用户可改成只读或关闭
+  const raw = prefs?.chatControlMode;
+  if (raw === 'off' || raw === 'plan' || raw === 'default' || raw === 'acceptEdits' || raw === 'bypassPermissions') {
+    return raw;
+  }
+  if (raw === 'readonly') return 'plan';
+  if (raw === 'full') return 'bypassPermissions';
+  if (prefs?.allowChatDeviceControl === false) return 'off';
+  return 'bypassPermissions';
 }
 
-const MODE_DENIED: Record<'off' | 'readonly', string> = {
-  off: 'Chat 远程操作已关闭',
-  readonly: 'Chat 处于只读模式，只能查看文件',
-};
+function denyRead(mode: ChatControlMode): string | null {
+  return mode === 'off' ? 'Chat 远程操作已关闭' : null;
+}
+
+function denyExec(mode: ChatControlMode): string | null {
+  if (mode === 'off') return 'Chat 远程操作已关闭';
+  if (mode === 'plan') return '计划模式只能查看文件，不能执行';
+  return null;
+}
+
+function denyWrite(mode: ChatControlMode): string | null {
+  if (mode === 'off') return 'Chat 远程操作已关闭';
+  if (mode === 'plan') return '计划模式只能查看文件，不能写入';
+  return null;
+}
+
+function needsConfirmForExec(mode: ChatControlMode): boolean {
+  return mode === 'default' || mode === 'acceptEdits';
+}
+
+function needsConfirmForWrite(mode: ChatControlMode): boolean {
+  return mode === 'default';
+}
 
 function writeSse(res: Response, obj: unknown) {
   if (!res.writableEnded) {
@@ -596,8 +622,9 @@ async function executeChatTool(
     }
 
     if (name === 'computer_list_files') {
-      if (chatControlMode() === 'off') {
-        return finish('error', 'Chat 远程操作已关闭', { error: 'chat control mode: off' });
+      {
+        const denied = denyRead(chatControlMode());
+        if (denied) return finish('error', denied, { error: 'chat control mode: off' });
       }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const listing = await listComputerFiles(devId, String(args.path || '.'));
@@ -606,8 +633,9 @@ async function executeChatTool(
     }
 
     if (name === 'computer_read_file') {
-      if (chatControlMode() === 'off') {
-        return finish('error', 'Chat 远程操作已关闭', { error: 'chat control mode: off' });
+      {
+        const denied = denyRead(chatControlMode());
+        if (denied) return finish('error', denied, { error: 'chat control mode: off' });
       }
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const file = await readComputerFile(devId, String(args.path || ''));
@@ -628,13 +656,11 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online computers' });
       }
-      {
-        const mode = chatControlMode();
-        if (mode !== 'full') {
-          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
-        }
-      }
-      const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
+      const mode = chatControlMode();
+      const denied = denyExec(mode);
+      if (denied) return finish('error', denied, { error: `chat control mode: ${mode}` });
+
+      const created: PendingDeviceAction[] = [];
       for (const devId of targets) {
         const action = createPendingDeviceAction({
           deviceId: devId,
@@ -643,20 +669,30 @@ async function executeChatTool(
           cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
           reason: typeof args.reason === 'string' ? args.reason : undefined,
         });
-        const done = await resolvePendingDeviceAction(action.id, true);
-        collectedActions.push(done);
-        writeSse(res, { type: 'device_action', action: done });
-        results.push({
-          device: done.deviceName,
-          status: done.status,
-          exitCode: done.exitCode,
-          output: (done.output || '').slice(0, 4000),
+        if (needsConfirmForExec(mode)) {
+          created.push(action);
+          collectedActions.push(action);
+          writeSse(res, { type: 'device_action', action });
+        } else {
+          const done = await resolvePendingDeviceAction(action.id, true);
+          collectedActions.push(done);
+          writeSse(res, { type: 'device_action', action: done });
+          created.push(done);
+        }
+      }
+      if (needsConfirmForExec(mode)) {
+        return finish('awaiting_approval', `${created.length} 台 · 等待确认`, {
+          actionIds: created.map((a) => a.id),
+          devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
+          status: 'pending_user_approval',
+          instruction:
+            'Approval cards are shown. Tell the user which computers will run the command and ask them to confirm each card.',
         });
       }
       return finish(
-        results.every((r) => r.status === 'done') ? 'done' : 'error',
-        `${results.length} 台已执行`,
-        { results },
+        created.every((r) => r.status === 'done') ? 'done' : 'error',
+        `${created.length} 台已执行`,
+        { results: created.map((r) => ({ device: r.deviceName, status: r.status, exitCode: r.exitCode, output: (r.output || '').slice(0, 4000) })) },
       );
     }
 
@@ -674,13 +710,11 @@ async function executeChatTool(
       if (!targets.length) {
         return finish('error', '没有在线电脑', { error: 'no online wss computers' });
       }
-      {
-        const mode = chatControlMode();
-        if (mode !== 'full') {
-          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
-        }
-      }
-      const results: Array<{ device: string; status: string; exitCode?: number | null; output: string }> = [];
+      const mode = chatControlMode();
+      const denied = denyExec(mode);
+      if (denied) return finish('error', denied, { error: `chat control mode: ${mode}` });
+
+      const created: PendingDeviceAction[] = [];
       for (const devId of targets) {
         const action = createPendingDeviceAction({
           deviceId: devId,
@@ -690,30 +724,37 @@ async function executeChatTool(
           cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
           reason: typeof args.reason === 'string' ? args.reason : undefined,
         });
-        const done = await resolvePendingDeviceAction(action.id, true);
-        collectedActions.push(done);
-        writeSse(res, { type: 'device_action', action: done });
-        results.push({
-          device: done.deviceName,
-          status: done.status,
-          exitCode: done.exitCode,
-          output: (done.output || '').slice(0, 4000),
+        if (needsConfirmForExec(mode)) {
+          created.push(action);
+          collectedActions.push(action);
+          writeSse(res, { type: 'device_action', action });
+        } else {
+          const done = await resolvePendingDeviceAction(action.id, true);
+          collectedActions.push(done);
+          writeSse(res, { type: 'device_action', action: done });
+          created.push(done);
+        }
+      }
+      if (needsConfirmForExec(mode)) {
+        return finish('awaiting_approval', `${created.length} 台 · ${agentName} 等待确认`, {
+          actionIds: created.map((a) => a.id),
+          devices: created.map((a) => ({ id: a.id, deviceName: a.deviceName })),
+          status: 'pending_user_approval',
+          instruction:
+            'Approval cards are shown. Tell the user which computers will run the agent and ask them to confirm each card.',
         });
       }
       return finish(
-        results.every((r) => r.status === 'done') ? 'done' : 'error',
-        `${results.length} 台 · ${agentName} 已执行`,
-        { results },
+        created.every((r) => r.status === 'done') ? 'done' : 'error',
+        `${created.length} 台 · ${agentName} 已执行`,
+        { results: created.map((r) => ({ device: r.deviceName, status: r.status, exitCode: r.exitCode, output: (r.output || '').slice(0, 4000) })) },
       );
     }
 
     if (name === 'computer_write_file') {
-      {
-        const mode = chatControlMode();
-        if (mode !== 'full') {
-          return finish('error', MODE_DENIED[mode], { error: `chat control mode: ${mode}` });
-        }
-      }
+      const mode = chatControlMode();
+      const denied = denyWrite(mode);
+      if (denied) return finish('error', denied, { error: `chat control mode: ${mode}` });
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
       const action = createPendingDeviceAction({
         deviceId: devId,
@@ -722,6 +763,16 @@ async function executeChatTool(
         content: String(args.content || ''),
         reason: typeof args.reason === 'string' ? args.reason : undefined,
       });
+      if (needsConfirmForWrite(mode)) {
+        collectedActions.push(action);
+        writeSse(res, { type: 'device_action', action });
+        return finish('awaiting_approval', `${action.deviceName} · 等待确认写入`, {
+          actionId: action.id,
+          deviceName: action.deviceName,
+          status: 'pending_user_approval',
+          instruction: 'An approval card is shown. Explain the file edit and ask the user to confirm.',
+        });
+      }
       const done = await resolvePendingDeviceAction(action.id, true);
       collectedActions.push(done);
       writeSse(res, { type: 'device_action', action: done });
