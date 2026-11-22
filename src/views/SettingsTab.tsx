@@ -361,6 +361,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
     const netEndpointLabel: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
       Tunnel: '隧道服务地址',
+      Tailscale: 'Tailscale 控制台 / MagicDNS',
       Relay: en ? 'WSS URL' : 'WSS 地址',
       公网: en ? 'Gateway URL' : '入口地址',
       SSH: en ? 'Bastion Host' : '跳板机地址',
@@ -368,6 +369,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
     const netEndpointPlaceholder: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
       Tunnel: en ? 'https://your-tunnel-host (frp / ssh -R / cloudflared)' : 'https://你的隧道地址（frp / ssh -R / cloudflared）',
+      Tailscale: en ? 'https://controlplane.tailscale.com (optional)' : 'https://controlplane.tailscale.com（留空用官方）',
       Relay: 'wss://relay.example.com:8444',
       公网: 'https://gw.example.com:8444',
       SSH: 'user@bastion.example.com:22',
@@ -375,6 +377,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
     const netAuthPlaceholder: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
       Tunnel: en ? 'Token (optional)' : 'Token（可选）',
+      Tailscale: en ? 'AuthKey (tskey-auth-..., optional)' : 'AuthKey（tskey-auth-...，可选）',
       Relay: en ? 'Token (optional)' : 'Token（可选）',
       公网: en ? 'Token (optional)' : 'Token（可选）',
       SSH: en ? 'Keychain item (optional)' : 'Keychain 凭据名（可选）',
@@ -515,6 +518,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               );
             })}
+            {networkChannels.length === 0 && (
+              <div className="px-4 py-7 text-center space-y-2">
+                <div className="text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'No channels yet' : '还没有通道'}
+                </div>
+                <div className="text-[11.5px] leading-4 max-w-sm mx-auto" style={{ color: 'var(--fg-3)' }}>
+                  {en
+                    ? 'LAN, relay, Tailscale or a self-hosted tunnel (frp / ssh -R / cloudflared) are added here.'
+                    : '局域网、中继、Tailscale、自建隧道（frp / ssh -R / cloudflared）都在这里添加。'}
+                </div>
+                <button
+                  type="button"
+                  onClick={openAddNet}
+                  className="min-h-[36px] px-3.5 rounded-xl text-[12.5px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                >
+                  {en ? 'Add channel' : '添加通道'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between px-1 pt-2">
@@ -643,8 +666,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
                 {en ? 'Type' : '类型'}
               </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['Tunnel', 'Relay', '公网', 'SSH'] as const).map((k) => {
+              <div className="grid grid-cols-5 gap-1.5">
+                {(['Tunnel', 'Tailscale', 'Relay', '公网', 'SSH'] as const).map((k) => {
                   const active = netKind === k;
                   return (
                     <button

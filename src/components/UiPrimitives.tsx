@@ -6,6 +6,7 @@ import type { DeviceChannel, DeviceStatus, SessionStatus } from '../types/sinan'
 export const CH_LABEL: Record<string, string> = {
   LAN: '局域网',
   Tunnel: '隧道 / 内网穿透',
+  Tailscale: 'Tailscale',
   公网: '公网',
   Relay: '中继',
   SSH: 'SSH',
@@ -13,7 +14,7 @@ export const CH_LABEL: Record<string, string> = {
 };
 
 export function channelBadgeStyle(ch: DeviceChannel): { bg: string; fg: string } {
-  if (ch === 'LAN' || ch === 'Tunnel') return { bg: 'var(--ok-weak)', fg: 'var(--ok)' };
+  if (ch === 'LAN' || ch === 'Tunnel' || ch === 'Tailscale') return { bg: 'var(--ok-weak)', fg: 'var(--ok)' };
   if (ch === '公网' || ch === 'Relay') return { bg: 'var(--warn-weak)', fg: 'var(--warn)' };
   if (ch === 'SSH') return { bg: 'var(--accent-weak)', fg: 'var(--accent)' };
   return { bg: 'var(--offline-weak)', fg: 'var(--offline)' };

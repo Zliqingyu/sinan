@@ -1,7 +1,7 @@
 export type TabId = 'devices' | 'sinan' | 'chat' | 'settings';
 
-export type DeviceChannel = 'LAN' | 'Tunnel' | '公网' | 'Relay' | 'SSH' | '离线';
-export type NetworkChannelKind = 'LAN' | 'Tunnel' | '公网' | 'Relay' | 'SSH';
+export type DeviceChannel = 'LAN' | 'Tunnel' | 'Tailscale' | '公网' | 'Relay' | 'SSH' | '离线';
+export type NetworkChannelKind = 'LAN' | 'Tunnel' | 'Tailscale' | '公网' | 'Relay' | 'SSH';
 export type DeviceStatus = 'online' | 'offline';
 export type HostProtocol = 'SSH' | 'Mosh' | 'Telnet' | 'Serial';
 export type HostAuthType = 'key' | 'password' | 'identity';

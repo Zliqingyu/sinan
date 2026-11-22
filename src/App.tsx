@@ -1780,7 +1780,7 @@ export default function App() {
             }
             onAddManualHost={(host) => {
               const ch: DeviceChannel = host.channel || 'SSH';
-              const initLatency = ch === 'LAN' ? 4 : ch === 'Tunnel' ? 36 : 24;
+              const initLatency = ch === 'LAN' ? 4 : ch === 'Tunnel' || ch === 'Tailscale' ? 36 : 24;
               const newHost: Device = {
                 id: `manual-${Date.now().toString(36)}`,
                 machineId: `m_${Date.now().toString(36)}`,
@@ -1850,7 +1850,7 @@ export default function App() {
             networkChannels={networkChannels}
             onAddNetworkChannel={(ch) => {
               const id = `net-${Date.now().toString(36)}`;
-              const defaultLatency = ch.kind === 'LAN' ? 3 : ch.kind === 'Tunnel' ? 34 : 76;
+              const defaultLatency = ch.kind === 'LAN' ? 3 : ch.kind === 'Tunnel' || ch.kind === 'Tailscale' ? 34 : 76;
               const nextList: NetworkChannelConfig[] = [
                 ...networkChannels,
                 {
