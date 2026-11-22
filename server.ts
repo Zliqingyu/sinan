@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import http from 'node:http';
 import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -255,6 +256,70 @@ app.get('/api/system/addresses', requireAuth, (_req, res) => {
     }
   }
   res.json({ port: listeningPort, urls });
+});
+
+// 一键自检：给人、给 agent、给 CI 看的健康检查。不需要登录，只返回布尔和计数。
+const SINAN_VERSION = '0.3.2';
+app.get('/api/system/doctor', (_req, res) => {
+  type Check = { id: string; ok: boolean; detail: string; hint?: string };
+  const checks: Check[] = [];
+
+  checks.push({ id: 'hub', ok: true, detail: `hub 在跑（端口 ${listeningPort}）` });
+
+  let dbOk = true;
+  try {
+    listDevices();
+  } catch {
+    dbOk = false;
+  }
+  checks.push({
+    id: 'database',
+    ok: dbOk,
+    detail: dbOk ? 'SQLite 可读写' : 'SQLite 打不开',
+    hint: dbOk ? undefined : '检查 data/ 目录权限和磁盘空间',
+  });
+
+  const auth = getAuthStatus();
+  checks.push({
+    id: 'auth',
+    ok: auth.configured,
+    detail: auth.configured ? '已设置控制台密码' : '还没设置控制台密码',
+    hint: auth.configured ? undefined : '打开界面设置一个，否则同网段任何人都能进',
+  });
+
+  const providers = listProvidersMasked();
+  const ready = providers.filter((p) => p.enabled && p.hasKey);
+  checks.push({
+    id: 'providers',
+    ok: ready.length > 0,
+    detail: ready.length ? `${ready.length} 个供应商可用` : '没有可用的模型 API',
+    hint: ready.length ? undefined : '设置 → API 与模型 里加一个 key',
+  });
+
+  const devices = listDevices();
+  const online = devices.filter((d) => isAgentConnected(d.id)).length;
+  checks.push({
+    id: 'agents',
+    ok: online > 0,
+    detail: online ? `${online}/${devices.length} 台电脑在线` : '还没有电脑连上来',
+    hint: online ? undefined : '用配对码在那台电脑上跑一次安装命令',
+  });
+
+  let memoryOk = true;
+  try {
+    fs.mkdirSync(agentHome(), { recursive: true });
+    fs.accessSync(agentHome(), fs.constants.W_OK);
+  } catch {
+    memoryOk = false;
+  }
+  checks.push({
+    id: 'memory',
+    ok: memoryOk,
+    detail: memoryOk ? '记忆目录可写' : '记忆目录不可写',
+    hint: memoryOk ? undefined : agentHome(),
+  });
+
+  res.json({ ok: checks.every((c) => c.ok), version: SINAN_VERSION, checks });
 });
 
 app.get('/api/bootstrap', requireAuth, (req, res) => {

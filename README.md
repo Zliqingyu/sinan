@@ -1,8 +1,87 @@
 # 司南 Sinan
 
-手机上的 Claude/DeepSeek 式聊天窗口，连着你自己电脑上的 agent 和会话：聊天、下命令、看结果、管记忆，都在一个 App 里。
+**在手机上用你自己电脑上的 Claude Code / Codex / Gemini / pi。**
 
-## 结构（先看这个）
+聊天窗口在你手上，执行、文件、终端在那台电脑上。数据、密钥、会话都留在电脑本地，模型用你自己的 key。
+
+<p align="center">
+  <img src="docs/screenshots/mobile-connect.png" width="240" alt="手机首次连接" />
+  <img src="docs/screenshots/desktop-devices.png" width="520" alt="设备页" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-chat.png" width="520" alt="新对话" />
+  <img src="docs/screenshots/desktop-settings.png" width="520" alt="设置" />
+</p>
+
+## 和现成方案比
+
+| | 司南 | ChatGPT / DeepSeek App | 远程桌面（ToDesk、向日葵） | 只用 Claude Code |
+|---|---|---|---|---|
+| 跑在哪 | 你的电脑 | 厂商云端 | 你的电脑（传画面） | 你的电脑（终端） |
+| 手机上能用 | ✅ 聊天 + 执行 + 文件 | ✅ 但只能聊天 | ✅ 但要拖一个桌面 | ❌ 得开终端 |
+| 能碰你的文件/命令 | ✅ 授权后直接跑 | ❌ | ✅ 等于整台机器 | ✅ |
+| 多台电脑 | ✅ 同时操作 | ❌ | 一台一个窗口 | 一台一个终端 |
+| 模型 | 自己的 key，随便换 | 厂商定 | 无关 | 自己的 key |
+| 数据落在哪 | 电脑本地 SQLite | 厂商服务器 | 你的电脑 | 电脑本地 |
+| 长期记忆 / MCP | ✅ 内置 | 部分 | ❌ | 插件 |
+
+一句话：**不是"云上再放一个聊天框"，是"手机上的遥控台 + 电脑上的执行端"。**
+
+## 装
+
+| 平台 | 怎么装 |
+|---|---|
+| Windows / macOS / Linux | 下载安装包（`.exe` / `.dmg` / `.AppImage`），自带 hub，装完直接用 |
+| Android | 下载 APK，第一次打开填电脑地址（局域网 IP、Tailscale 名字、隧道地址都行，**不需要域名**） |
+| iOS | Safari → 添加到主屏幕（PWA） |
+| 任何浏览器 | 直接开电脑上的 hub 地址 |
+
+安装包由 CI 打（`.github/workflows/build-apps.yml`，手动触发或打 `v*` tag），产物在 Actions 的 artifacts 里。
+
+### 把一台电脑接进来（一行）
+
+```bash
+curl -fsSL "<HUB>/api/agent/install.sh?code=<CODE>" | bash
+```
+
+Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
+
+配对码在控制台「设备 → 添加设备」生成，一次性。用 Claude Code 的话仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
+
+### 体检
+
+```bash
+node scripts/doctor.mjs --hub http://192.168.1.10:3000
+```
+
+逐项检查 hub、数据库、密码、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
+
+```
+司南 doctor · http://127.0.0.1:3000 · v0.3.2
+
+✓ hub        hub 在跑（端口 3000）
+✓ database   SQLite 可读写
+✗ auth       还没设置控制台密码
+             → 打开界面设置一个，否则同网段任何人都能进
+✗ providers  没有可用的模型 API
+             → 设置 → API 与模型 里加一个 key
+✗ agents     还没有电脑连上来
+             → 用配对码在那台电脑上跑一次安装命令
+✓ memory     记忆目录可写
+```
+
+## 能干什么
+
+- **手机聊天 + 遥控**：聊天走手机，需要动电脑时切「允许执行」，命令和 agent 直接在那台机器上跑，结果流式回传。
+- **多台电脑一起操作**：`device_id` 填 `*` 就是所有在线电脑同时执行。
+- **聊天即 agent**：Claude Code / Codex / Gemini CLI / pi 都能通过聊天调用，支持计划/默认/自动接受/全权限几种控制模式。
+- **文件与终端**：列目录、读文件、上传下载、开 shell，都在手机上调。
+- **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），可选语义检索和 Git 同步。
+- **MCP**：图形界面管理 stdio MCP 服务器，聊天里直接调工具。
+- **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
+- **BYOK**：OpenAI / Anthropic / Gemini 兼容协议，支持本地 Ollama 之类端点。
+
+架构：
 
 ```
 ┌────────────┐        HTTPS / WebSocket        ┌──────────────────────────┐
@@ -16,68 +95,26 @@
                                                   └────────────────────┘
 ```
 
-- **hub** 跑在电脑上，所有数据、密钥、会话都在那台电脑的本地 SQLite 里。
-- **手机 App / 桌面 App** 只是客户端。第一次启动填一次电脑地址：局域网 IP、Tailscale 名字、隧道地址都行——**不需要域名**。
-- 桌面版自带 hub（双击即用，数据放系统用户目录）；手机版连桌面版那台电脑。
+## 本地跑
 
-## 安装
-
-| 平台 | 方式 | 说明 |
-|---|---|---|
-| Windows / macOS / Linux | `desktop/` 打出的安装包（NSIS / dmg / AppImage） | 自带 hub，装完直接用 |
-| Android | `android/` 打出的 APK | 首次启动填电脑地址 |
-| iOS | Safari → 添加到主屏幕（PWA） | 上架需要 Mac + 开发者账号 |
-| 任何浏览器 | 直接开电脑上的 hub 地址 | 同源，无需填地址 |
-
-安装包由 CI 打：`.github/workflows/build-apps.yml`（`workflow_dispatch` 手动触发，或打 `v*` tag）。产物在 Actions 的 artifacts 里。
-
-在本机手动打：
+需要 Node.js 22+。
 
 ```bash
-npm run build                 # 前端
-node scripts/build-desktop.mjs # 把 hub 打成单文件 desktop/build/server.cjs
-cd desktop && npm install && npx electron-builder   # 需要 Electron 环境
+npx bun install --frozen-lockfile
+npm run dev        # http://localhost:3000
+```
+
+第一次打开会让你设控制台密码，然后去「设置 → API 与模型」填自己的 key。
+
+打包：
+
+```bash
+npm run build                  # 前端
+node scripts/build-desktop.mjs # hub 打成单文件 desktop/build/server.cjs
+cd desktop && npm install && npx electron-builder   # 桌面安装包
 
 npm run build && npx cap sync android               # 安卓工程
 cd android && ./gradlew assembleDebug              # 需要 JDK 21 + Android SDK
 ```
 
-`capacitor.config.ts` 里 `androidScheme: 'https'`，hub 已放行 `https://localhost`、`capacitor://localhost`、`tauri://localhost` 这些 App 源（`server.ts` 的 CORS 中间件），因此打包后的客户端能直接请求电脑上的 hub。局域网用 `http://`，所以安卓 manifest 开了 `usesCleartextTraffic`。
-
-## 一行把这台机器接进来
-
-```bash
-curl -fsSL "<HUB>/api/agent/install.sh?code=<CODE>" | bash
-```
-
-Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
-
-配对码在控制台「设备 → 添加设备」生成，一次性。用 Claude Code 的话，仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
-
-实测数据（冷启动 / 空闲内存 / 首字延迟）见 [docs/benchmark.md](docs/benchmark.md)，可用 `node scripts/bench.mjs` 复现。
-
-## Agent OS memory (built in)
-
-Sinan ships the Living Agent OS memory contract natively — no Python, no MCP sidecar:
-
-- `server/livingMemory.ts`: wake / recall / read / note / propose / dream, rollover, safe path handling
-- Model tools in companion mode: `memory_recall`, `memory_read_lines`, `memory_note_today`, `memory_propose`, `agent_time`, `agent_context`, `agent_git_status`
-- Memory home defaults to `data/living-agent`; set `SINAN_AGENT_HOME=/path/to/Agent-OS` to point it at an existing repo (`Brain/`, `MemoryPack/`)
-- Durable memory still needs the user's confirmation (proposal card), same as the MCP original
-- **Semantic search (optional)**: set an embeddings provider + model in the memory sheet, then rebuild the index. Unset or failing, recall falls back to keyword search.
-- **Chat control mode**: 允许执行（直接在已连接电脑上跑命令/agent）/ 只读 / 关闭；能连上就代表已授权，不需要额外密码或逐条确认
-- **Git sync (optional, off by default)**: enable it and give a remote/branch; memory writes are committed and pushed in the background.
-
-## 不用安装包的用法（PWA）
-
-- **Android/Chrome**：打开 hub 地址 → 菜单 → 安装应用
-- **iOS/Safari**：分享 → 添加到主屏幕
-- 独立窗口打开，API 和 WebSocket 永远绕过缓存。
-
-## Run Locally
-
-**Prerequisites:** Node.js 22+
-
-1. `npm install`（仓库用 bun 锁文件：`npx bun install --frozen-lockfile`）
-2. `npm run dev` → http://localhost:3000
-3. 打开后在「设置 → API 与模型」里填自己的 API key（也支持本地 Ollama / 兼容端点）
+在 Linux 服务器上用模拟器测 APK 的完整步骤见 [docs/android-testing.md](docs/android-testing.md)；实测数据见 [docs/benchmark.md](docs/benchmark.md)（`node scripts/bench.mjs` 可复现）。
