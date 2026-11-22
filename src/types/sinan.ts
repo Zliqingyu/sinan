@@ -197,7 +197,7 @@ export interface PairingInfo {
   code: string;
   ttl: string;
   expiresAt?: number;
-  fingerprint: string;
+  fingerprint?: string;
   newDevice: string;
   commands: {
     windows: string;

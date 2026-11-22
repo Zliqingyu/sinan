@@ -49,8 +49,7 @@ interface DevicesTabProps {
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
   onCopy: (text: string, msg?: string) => void;
-  onRefreshPairingCode: () => void;
-  onCompletePairing: () => void;
+  onRefreshPairingCode: (opts?: { ttlDays?: number; reusable?: boolean }) => void;
   onProbeDevice?: (id: string) => Promise<{ ok: boolean; latencyMs: number; error?: string; mode?: string }>;
   onUpdateDevice: (id: string, updater: (d: Device) => Device) => void;
   onRemoveDevice: (id: string) => void;
@@ -178,7 +177,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onToast,
   onCopy,
   onRefreshPairingCode,
-  onCompletePairing,
   onProbeDevice,
   onUpdateDevice,
   onRemoveDevice,
@@ -364,13 +362,21 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onRefreshPairingCode}
+                  onClick={() => onRefreshPairingCode()}
                   aria-label={en ? 'Refresh pairing code' : '换一个配对码'}
                   className="w-10 h-10 inline-flex items-center justify-center rounded-lg cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => onRefreshPairingCode({ ttlDays: 7, reusable: true })}
+                className="mt-2 self-start text-[11.5px] cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                {en ? 'Or issue a reusable 7-day code' : '或生成 7 天可复用码'}
+              </button>
             </div>
 
             <div className="rounded-2xl border p-3 text-center flex flex-col items-center justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
@@ -436,42 +442,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border p-3" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-            <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Verify self-signed CA fingerprint' : '核对自签 CA 指纹（防中间人）'}
-            </div>
-            <div
-              className="rounded-xl border p-2.5 text-[11.5px] font-mono-tabular break-all leading-relaxed"
-              style={{ background: 'var(--code-bg)', borderColor: 'var(--kbd-border)', color: 'var(--fg-2)' }}
-            >
-              {pairing.fingerprint}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPairArmed(true);
-                onToast(
-                  en
-                    ? 'WSS Hub listening — run command on host to connect'
-                    : 'WSS 网关已就绪，请在目标主机运行安装命令',
-                );
-              }}
-              className="mt-3 w-full min-h-[44px] rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2 cursor-pointer"
-              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-            >
-              <Shield className="w-4 h-4" />
-              <span>
-                {pairArmed
-                  ? en
-                    ? 'Listening on WSS Hub…'
-                    : 'WSS 网关监听中…'
-                  : en
-                    ? 'Verified, Listen for Host'
-                    : '核对完成，等待真实主机接入'}
-              </span>
-            </button>
-          </div>
-
           <div className="rounded-2xl border p-3 flex items-center justify-between gap-2" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
             <div className="min-w-0">
               <div className="text-[12.5px] font-medium flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
@@ -480,18 +450,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               </div>
               <div className="text-[11.5px] mt-0.5 truncate" style={{ color: 'var(--fg-3)' }}>
                 {en
-                  ? 'Node connects outbound via WebSocket; device jumps automatically once paired.'
-                  : '目标机器执行命令后会主动反向连接本服务并自动跳转设备页'}
+                  ? 'The agent dials out over WebSocket; the device appears in the list once paired.'
+                  : '目标机器执行命令后会主动连回来，配对成功即出现在设备列表'}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onCompletePairing}
-              className="px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium shrink-0 cursor-pointer"
-              style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
-            >
-              {en ? 'Demo Pair' : '模拟演示接入'}
-            </button>
           </div>
           </div>
         </div>
@@ -514,8 +476,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         >
           <p className="text-[12.5px] mb-2.5" style={{ color: 'var(--fg-2)' }}>
             {en
-              ? 'Review the install script before running locally and verify CA fingerprint.'
-              : '首次信任建立阶段允许先下载审查脚本内容，校验指纹无误后再本机执行：'}
+              ? 'Review the install script before running it on the target machine.'
+              : '先看一眼脚本内容，确认没问题再在目标机器上执行：'}
           </p>
           <pre
             className="rounded-xl border p-3 text-[11.5px] leading-relaxed font-mono-tabular overflow-x-auto"
@@ -1932,8 +1894,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         {en ? 'Generate a pairing code' : '生成配对码'}
                       </span>
                       <span className="font-mono-tabular text-[13px] font-bold" style={{ color: 'var(--accent)' }}>{pairing.code}</span>
-                      <button type="button" onClick={onRefreshPairingCode} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
+                      <button type="button" onClick={() => onRefreshPairingCode()} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
                         {en ? 'Refresh' : '刷新'}
+                      </button>
+                      <button type="button" onClick={() => onRefreshPairingCode({ ttlDays: 7, reusable: true })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
+                        {en ? '7-day' : '7 天码'}
                       </button>
                     </div>
                     <div className="pl-7 space-y-1">

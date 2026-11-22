@@ -127,6 +127,15 @@ db.exec(`
   );
 `);
 
+// 老库补列：允许多次使用的长期配对码
+for (const col of ['uses INTEGER NOT NULL DEFAULT 0', 'max_uses INTEGER NOT NULL DEFAULT 1']) {
+  try {
+    db.exec(`ALTER TABLE pairing_codes ADD COLUMN ${col}`);
+  } catch {
+    // 已存在
+  }
+}
+
 export const DEFAULT_PREFS: AppPrefs = {
   theme: 'dark',
   font: 'm',
@@ -689,21 +698,26 @@ export function deleteKeychainByIndex(idx: number): void {
 }
 
 /* ---------------- Pairing ---------------- */
-export function issuePairingCode(baseUrl: string): PairingInfo {
+export function issuePairingCode(
+  baseUrl: string,
+  opts: { ttlDays?: number; reusable?: boolean } = {},
+): PairingInfo {
+  const ttlDays = Math.min(30, Math.max(1, Math.round(opts.ttlDays || 1)));
+  const maxUses = opts.reusable ? 9999 : 1;
   const code = generatePairingCode();
   const now = Date.now();
-  db.prepare('INSERT INTO pairing_codes (code, created_ms, expires_ms, used) VALUES (?, ?, ?, 0)').run(
-    code,
-    now,
-    now + 24 * 60 * 60 * 1000,
-  );
+  // 同一时间只保留一个有效配对码，刷新即作废旧的
+  db.prepare('DELETE FROM pairing_codes').run();
+  db.prepare(
+    'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
+  ).run(code, now, now + ttlDays * 24 * 60 * 60 * 1000, maxUses);
   const existing = getKv<PairingInfo>('pairing') || INITIAL_PAIRING;
   const cleanOrigin = baseUrl.replace(/\/$/, '');
   const next: PairingInfo = {
     ...existing,
     code,
-    ttl: '配对成功后失效',
-    expiresAt: now + 24 * 60 * 60 * 1000,
+    ttl: opts.reusable ? `${ttlDays} 天内有效，可多次使用` : ttlDays > 1 ? `${ttlDays} 天内有效，仅一次` : '配对成功后失效',
+    expiresAt: now + ttlDays * 24 * 60 * 60 * 1000,
     commands: {
       windows: `irm ${cleanOrigin}/api/agent/install.ps1?code=${code} | iex`,
       linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
@@ -719,7 +733,7 @@ export function redeemPairingCode(code: string): boolean {
   const now = Date.now();
   const res = db
     .prepare(
-      'UPDATE pairing_codes SET used = 1 WHERE code = ? AND used = 0 AND expires_ms > ?',
+      'UPDATE pairing_codes SET uses = uses + 1, used = CASE WHEN uses + 1 >= max_uses THEN 1 ELSE 0 END WHERE code = ? AND uses < max_uses AND expires_ms > ?',
     )
     .run(clean, now);
   return res.changes > 0;

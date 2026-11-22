@@ -457,7 +457,6 @@ export const INITIAL_CONN_LOGS: ConnLog[] = [
 export const INITIAL_PAIRING: PairingInfo = {
   code: 'SN-7F3K-9QD2',
   ttl: '5 分钟',
-  fingerprint: 'SHA256:9F:2C:AB:74:D1:0E:58:33:B6:AA:41:07:DC:95:1F:6B:E0:28:C3:52:77:0D:F4:19',
   newDevice: 'laptop-linux-06',
   commands: {
     windows: '.\\sinan-probe.exe install -hub https://192.168.1.20:8444 -code SN-7F3K-9QD2 -fp 9F2C…F419',

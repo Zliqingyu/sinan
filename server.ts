@@ -364,7 +364,9 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
 });
 
 app.post('/api/pairing/refresh', requireAuth, (req, res) => {
-  const next = issuePairingCode(getRequestOrigin(req));
+  const ttlDays = Number(req.body?.ttlDays) || 1;
+  const reusable = Boolean(req.body?.reusable);
+  const next = issuePairingCode(getRequestOrigin(req), { ttlDays, reusable });
   res.json(next);
 });
 

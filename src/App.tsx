@@ -111,7 +111,6 @@ export default function App() {
   const [pairing, setPairing] = useState<PairingInfo>({
     code: '------',
     ttl: '点击刷新生成',
-    fingerprint: '',
     newDevice: '',
     commands: { windows: '', linux: '' },
     scriptPreview: { windows: '', linux: '' },
@@ -1378,56 +1377,29 @@ export default function App() {
   );
 
   /* ---------------- 配对与真实探针 ---------------- */
-  const refreshPairingCode = useCallback(() => {
+  const refreshPairingCode = useCallback((opts?: { ttlDays?: number; reusable?: boolean }) => {
     void (async () => {
       try {
-        const next = await apiFetch<PairingInfo>('/api/pairing/refresh', { method: 'POST' });
+        const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
+          method: 'POST',
+          body: JSON.stringify(opts || {}),
+        });
         setPairing(next);
-        toast(en ? 'Pairing code updated' : '配对码已更新');
+        toast(
+          opts?.reusable
+            ? en
+              ? `Reusable code, valid ${opts?.ttlDays || 1} days`
+              : `已生成 ${opts?.ttlDays || 1} 天多次可用码`
+            : en
+              ? 'Pairing code updated'
+              : '配对码已更新',
+        );
       } catch (err) {
         toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
       }
     })();
   }, [toast, en]);
 
-  const completePairing = useCallback(() => {
-    const devId = pairing.newDevice;
-    const demoDev: Device = {
-      id: devId,
-      machineId: 'm_06a912ff',
-      name: devId,
-      os: 'Linux',
-      arch: 'arm64',
-      channel: 'LAN',
-      latency: 5,
-      status: 'online',
-      ip: '192.168.1.42',
-      lastActive: '刚刚',
-      user: 'nathaniel',
-      port: '22',
-      keyId: 'sinan-ed25519',
-      workdirs: ['~/work', '/tmp'],
-      agentVer: 'sinan-agent 0.3.1',
-      uptime: '0 分钟',
-      diag: '正常 · 演示接入',
-      heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
-      agents: [{ name: 'pi', ver: 'v1.3.0', path: '/usr/local/bin/pi', state: 'ok' }],
-      sec: { extExec: false, roOutside: true, revoked: false },
-      endpoints: [{ label: 'LAN', url: 'https://192.168.1.42:8444', channel: 'LAN', active: true, latencyMs: 5 }],
-      files: {
-        name: '根目录',
-        dirs: [{ name: 'work', dirs: [], files: [{ name: 'hello.sh', size: '1 KB', mtime: '刚刚' }] }],
-        files: [{ name: 'readme.txt', size: '1 KB', mtime: '刚刚' }],
-      },
-    };
-    setDevices((prev) => (prev.some((d) => d.id === devId) ? prev : [...prev, demoDev]));
-    void apiFetch('/api/devices', { method: 'POST', body: JSON.stringify(demoDev) }).catch(() => {});
-    setChannelFilter('all');
-    addAudit(devId, en ? 'Device paired (demo)' : '设备演示接入', 'ok');
-    toast(en ? `${devId} paired` : `${devId} 已接入`);
-    setHist((prev) => prev.filter((r) => !(r.tab === 'devices' && r.view === 'add')));
-    setRoute({ tab: 'devices', view: 'detail', id: devId, section: 'over' });
-  }, [pairing.newDevice, addAudit, toast, en]);
 
   const handleProbeDevice = useCallback(
     async (id: string) => {
@@ -1543,7 +1515,6 @@ export default function App() {
             onToast={toast}
             onCopy={copyText}
             onRefreshPairingCode={refreshPairingCode}
-            onCompletePairing={completePairing}
             onProbeDevice={handleProbeDevice}
             onUpdateDevice={(id, updater) =>
               setDevices((prev) =>
