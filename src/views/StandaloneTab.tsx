@@ -87,6 +87,8 @@ interface StandaloneTabProps {
   chatControlMode: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions';
   onChangeChatControlMode: (next: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions') => void;
   onImportSession: (data: unknown) => void;
+  autoRotateChat: boolean;
+  onToggleAutoRotateChat: (next: boolean) => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -148,6 +150,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onSyncProposalStatus,
   onResolveDeviceAction,
   onImportSession,
+  autoRotateChat,
+  onToggleAutoRotateChat,
   chatControlMode,
   onChangeChatControlMode,
   onBack,
@@ -1798,6 +1802,25 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                     : '沿用 pi / Claude Code 的权限模式：计划只读；默认在执行命令/写文件/跑 agent 前确认；自动接受编辑放行写文件但命令仍确认；完全放行全部直接执行；关闭则拒绝电脑工具。'}
                 </p>
               </div>
+
+              <label className="min-h-[40px] flex items-center justify-between gap-2 cursor-pointer">
+                <span className="flex flex-col">
+                  <span className="text-[12px] font-medium" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Auto-rotate chat' : '自动轮换对话'}
+                  </span>
+                  <span className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
+                    {en
+                      ? 'After 3 context compactions, summarise and start a new chat that continues from the summary.'
+                      : '上下文累计压缩 3 次后，自动总结并开一个新对话，从摘要接着聊。'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoRotateChat}
+                  onChange={(e) => onToggleAutoRotateChat(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </label>
             </div>
           </div>
 

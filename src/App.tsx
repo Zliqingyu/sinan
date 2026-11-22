@@ -1018,6 +1018,14 @@ export default function App() {
             );
           },
           onDone: (final) => {
+            if (final.rotatedTo) {
+              const next = final.rotatedTo;
+              setStandaloneSessions((prev) =>
+                prev.some((s) => s.id === next.id) ? prev : [next, ...prev],
+              );
+              setActiveStandaloneId(next.id);
+              toast(en ? 'Context compacted 3×, started a new chat' : '已压缩 3 次，自动开启新对话');
+            }
             notifyHidden(
               en ? 'Reply ready' : '回复好了',
               (final.content || '').replace(/\s+/g, ' ').slice(0, 100) || '...',
@@ -1631,6 +1639,8 @@ export default function App() {
             }
             onChangeChatControlMode={(next) => updatePrefs({ chatControlMode: next })}
             onImportSession={handleImportStandaloneSession}
+            autoRotateChat={Boolean(prefs.autoRotateChat)}
+            onToggleAutoRotateChat={(next) => updatePrefs({ autoRotateChat: next })}
             onResolveDeviceAction={handleResolveDeviceAction}
             onCopy={copyText}
             onToast={toast}

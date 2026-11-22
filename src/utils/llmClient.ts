@@ -6,6 +6,7 @@ import type {
   MemoryProposal,
   PendingDeviceAction,
   StandaloneMessage,
+  StandaloneSession,
   WebSource,
 } from '../types/sinan';
 import { apiFetch, getAuthToken } from './apiClient';
@@ -18,6 +19,7 @@ export interface StreamDonePayload {
   memoryProposals?: MemoryProposal[];
   deviceActions?: PendingDeviceAction[];
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
+  rotatedTo?: StandaloneSession;
   durationMs: number;
 }
 
@@ -445,6 +447,7 @@ export async function streamStandaloneChat(params: {
           memoryProposals?: MemoryProposal[];
           deviceActions?: PendingDeviceAction[];
           usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
+          rotatedTo?: StandaloneSession;
         };
         try {
           evt = JSON.parse(raw);
@@ -491,6 +494,7 @@ export async function streamStandaloneChat(params: {
                 : undefined,
             durationMs: evt.durationMs ?? Math.round(performance.now() - start),
             usage: evt.usage,
+            rotatedTo: evt.rotatedTo,
           });
           return;
         } else if (evt.type === 'error') {

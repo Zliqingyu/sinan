@@ -1016,15 +1016,16 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   const contextOverride = provider.models.find((m) => m.id === modelId)?.contextWindow;
   let historyForModel: StandaloneMessage[] = history;
   let contextSummaryBlock = '';
+  let rotatedTo: StandaloneSession | null = null;
   if (sessionId) {
     const existing = getStandaloneSession(sessionId);
     const summary = existing?.contextSummary;
-    if (summary?.text && summary.uptoMessageId) {
-      const idx = history.findIndex((m) => m.id === summary.uptoMessageId);
-      if (idx >= 0) {
-        historyForModel = history.slice(idx + 1);
-        contextSummaryBlock = summary.text;
-      }
+    if (summary?.text) {
+      contextSummaryBlock = summary.text;
+      const idx = summary.uptoMessageId
+        ? history.findIndex((m) => m.id === summary.uptoMessageId)
+        : -1;
+      if (idx >= 0) historyForModel = history.slice(idx + 1);
     }
     const windowTokens = modelContextTokens(modelId, contextOverride);
     const reserve = Math.min(16384, Math.floor(windowTokens / 4));
@@ -1063,10 +1064,33 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
               updatedAt: '刚刚',
               messages: [],
             };
+            const nextCount = ((existing?.compactionCount ?? 0) + 1);
             upsertStandaloneSession({
               ...target,
               contextSummary: { text: summaryText, uptoMessageId: older[older.length - 1].id },
+              compactionCount: nextCount,
             });
+            const prefs = getKv<{ autoRotateChat?: boolean }>('prefs');
+            if (prefs?.autoRotateChat && nextCount >= 3) {
+              const newId = `s-${Date.now().toString(36)}`;
+              rotatedTo = {
+                id: newId,
+                title: `${target.title.replace(/\s*\(续\)$/, '')} (续)`.slice(0, 60),
+                providerId,
+                modelId,
+                presetId: '',
+                deepThinking: Boolean(deepThinking),
+                webSearch: Boolean(webSearch),
+                companionMode: Boolean(companionMode),
+                targetDeviceId,
+                temperature,
+                updatedAt: '刚刚',
+                contextSummary: { text: summaryText, uptoMessageId: '' },
+                compactionCount: 0,
+                messages: [],
+              };
+              upsertStandaloneSession(rotatedTo);
+            }
           }
         } catch {
           // best-effort; buildMessagesPayload still trims if the provider fails
@@ -1191,6 +1215,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       memoryProposals: collectedProposals.length ? collectedProposals : undefined,
       deviceActions: collectedActions.length ? collectedActions : undefined,
       durationMs: Math.round(performance.now() - start),
+      ...(rotatedTo ? { rotatedTo } : {}),
       usage: usage.totalTokens
         ? usage
         : {

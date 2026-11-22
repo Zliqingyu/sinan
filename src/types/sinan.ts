@@ -324,6 +324,7 @@ export interface StandaloneMessage {
 export interface StandaloneSession {
   id: string;
   contextSummary?: { text: string; uptoMessageId: string };
+  compactionCount?: number;
   title: string;
   providerId: string;
   modelId: string;
@@ -351,6 +352,7 @@ export interface AppPrefs {
   lang: 'zh' | 'en';
   allowChatDeviceControl?: boolean;
   chatControlMode?: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'readonly' | 'full';
+  autoRotateChat?: boolean;
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';
