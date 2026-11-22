@@ -154,112 +154,56 @@ function generatePairingCode(): string {
 function seedIfEmpty() {
   const devCount = (db.prepare('SELECT COUNT(*) as c FROM devices').get() as { c: number }).c;
   if (devCount === 0 && !getKv('seeded_v1')) {
-    const insDev = db.prepare(
-      'INSERT INTO devices (id, data, password_enc, agent_token_hash, is_real, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
-    );
-    INITIAL_DEVICES.forEach((d, idx) => {
-      insDev.run(d.id, JSON.stringify(d), '', '', 0, idx);
-    });
-
-    const insProv = db.prepare(
-      'INSERT INTO providers (id, name, protocol, base_url, api_key_enc, enabled, models_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    );
-    INITIAL_PROVIDERS.forEach((p, idx) => {
-      insProv.run(
-        p.id,
-        p.name,
-        p.protocol,
-        p.baseUrl,
-        p.apiKey ? encryptSecret(p.apiKey) : '',
-        p.enabled ? 1 : 0,
-        JSON.stringify(p.models),
-        idx,
-      );
-    });
-
+    // 真实产品：不塞演示设备/会话；只保留默认偏好和几个提示词预设
+    setKv('prefs', DEFAULT_PREFS);
+    setKv('chatTabEnabled', true);
+    setKv('audits', []);
+    setKv('pfRules', []);
+    setKv('snippets', []);
+    setKv('knownHosts', []);
+    setKv('connLogs', []);
+    setKv('channels', []);
     const insPreset = db.prepare(
-      'INSERT INTO presets (id, name, prompt, sort_order) VALUES (?, ?, ?, ?)',
+      'INSERT OR IGNORE INTO presets (id, name, prompt, sort_order) VALUES (?, ?, ?, ?)',
     );
     INITIAL_PRESETS.forEach((pr, idx) => {
       insPreset.run(pr.id, pr.name, pr.prompt, idx);
     });
-
-    const insChat = db.prepare(
-      'INSERT INTO standalone_sessions (id, data, updated_ms) VALUES (?, ?, ?)',
-    );
-    INITIAL_STANDALONE_SESSIONS.forEach((s, idx) => {
-      insChat.run(s.id, JSON.stringify(s), Date.now() - idx * 1000);
-    });
-
-    const insSinan = db.prepare(
-      'INSERT INTO sinan_sessions (id, data, updated_ms) VALUES (?, ?, ?)',
-    );
-    INITIAL_SESSIONS.forEach((s, idx) => {
-      insSinan.run(s.id, JSON.stringify(s), Date.now() - idx * 1000);
-    });
-
-    const insKey = db.prepare(
-      'INSERT INTO keychain (id, name, type, fp, added, kind, username, private_key_enc, passphrase_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    );
-    INITIAL_KEYCHAIN.forEach((k, idx) => {
-      insKey.run(
-        `key-${idx + 1}`,
-        k.name,
-        k.type,
-        k.fp,
-        k.added,
-        k.kind || 'key',
-        k.username || '',
-        '',
-        '',
-      );
-    });
-
-    setKv('prefs', DEFAULT_PREFS);
-    setKv('chatTabEnabled', true);
-    setKv('audits', INITIAL_AUDIT);
-    setKv('pfRules', INITIAL_PF_RULES);
-    setKv('snippets', INITIAL_SNIPPETS);
-    setKv('knownHosts', INITIAL_KNOWN_HOSTS);
-    setKv('connLogs', INITIAL_CONN_LOGS);
-    setKv('channels', INITIAL_NETWORK_CHANNELS);
-
-    const code = INITIAL_PAIRING.code;
-    db.prepare(
-      'INSERT OR REPLACE INTO pairing_codes (code, created_ms, expires_ms, used) VALUES (?, ?, ?, 0)',
-    ).run(code, Date.now(), Date.now() + 24 * 60 * 60 * 1000);
-    setKv('pairing', INITIAL_PAIRING);
     setKv('seeded_v1', true);
-    setKv('seeded_providers_v2', true);
   }
 }
 
-function syncBuiltinProvidersV2() {
-  if (getKv<boolean>('seeded_providers_v2')) return;
-  const maxRow = db.prepare('SELECT COALESCE(MAX(sort_order), -1) as maxOrder FROM providers').get() as {
-    maxOrder: number;
+// 老版本塞过演示数据；第一次升级时清掉，真实设备/会话不动
+function cleanupDemoSeed() {
+  if (getKv<boolean>('demo_cleanup_v1')) return;
+  const demo = {
+    sessions: new Set(INITIAL_STANDALONE_SESSIONS.map((s) => s.id)),
+    sinan: new Set(INITIAL_SESSIONS.map((s) => s.id)),
+    providers: new Set(INITIAL_PROVIDERS.map((p) => p.id)),
+    keys: new Set(INITIAL_KEYCHAIN.map((_, i) => `key-${i + 1}`)),
+    channels: new Set(INITIAL_NETWORK_CHANNELS.map((c) => c.id)),
   };
-  let nextOrder = maxRow.maxOrder + 1;
-  const ins = db.prepare(
-    'INSERT OR IGNORE INTO providers (id, name, protocol, base_url, api_key_enc, enabled, models_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  );
-  for (const p of INITIAL_PROVIDERS) {
-    const res = ins.run(
-      p.id,
-      p.name,
-      p.protocol,
-      p.baseUrl,
-      p.apiKey ? encryptSecret(p.apiKey) : '',
-      p.enabled ? 1 : 0,
-      JSON.stringify(p.models),
-      nextOrder,
-    );
-    if (res.changes > 0) {
-      nextOrder += 1;
-    }
+  db.prepare('DELETE FROM devices WHERE is_real = 0').run();
+  for (const id of demo.sessions) db.prepare('DELETE FROM standalone_sessions WHERE id = ?').run(id);
+  for (const id of demo.sinan) db.prepare('DELETE FROM sinan_sessions WHERE id = ?').run(id);
+  for (const id of demo.providers) {
+    db.prepare("DELETE FROM providers WHERE id = ? AND api_key_enc = ''").run(id);
   }
-  setKv('seeded_providers_v2', true);
+  for (const id of demo.keys) db.prepare('DELETE FROM keychain WHERE id = ?').run(id);
+
+  const storedChannels = getKv<NetworkChannelConfig[]>('channels');
+  if (Array.isArray(storedChannels) && storedChannels.length && storedChannels.every((c) => demo.channels.has(c.id))) {
+    setKv('channels', []);
+  }
+  const pairing = getKv<PairingInfo>('pairing');
+  if (pairing && pairing.code === INITIAL_PAIRING.code) setKv('pairing', null);
+  for (const key of ['audits', 'pfRules', 'snippets', 'knownHosts', 'connLogs']) {
+    const value = getKv<unknown[]>(key);
+    if (Array.isArray(value) && value.length === 0) continue;
+  }
+  setKv('demo_cleanup_v1', true);
 }
+
 
 export function getKv<T = unknown>(key: string): T | null {
   const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
@@ -319,7 +263,7 @@ export function setKv(key: string, value: unknown): void {
 }
 
 seedIfEmpty();
-syncBuiltinProvidersV2();
+cleanupDemoSeed();
 
 /* ---------------- Auth ---------------- */
 export function getAuthStatus(): { configured: boolean; envManaged: boolean } {
@@ -834,7 +778,7 @@ export function addKnownHostIfMissing(addr: string, fp: string): KnownHost[] {
 }
 
 export function getBootstrapState(origin: string) {
-  const pairing = getKv<PairingInfo>('pairing') || INITIAL_PAIRING;
+  const pairing = getKv<PairingInfo>('pairing') || issuePairingCode(origin);
   const cleanOrigin = origin.replace(/\/$/, '');
   const dynamicPairing: PairingInfo = cleanOrigin
     ? {
@@ -854,13 +798,13 @@ export function getBootstrapState(origin: string) {
     presets: listPresets(),
     standaloneSessions: listStandaloneSessions(),
     sinanSessions: listSinanSessions(),
-    audits: getKv<AuditEntry[]>('audits') || INITIAL_AUDIT,
+    audits: getKv<AuditEntry[]>('audits') || [],
     keychain: listKeychainMasked(),
-    pfRules: getKv<PortForwardRule[]>('pfRules') || INITIAL_PF_RULES,
-    snippets: getKv<SnippetItem[]>('snippets') || INITIAL_SNIPPETS,
-    knownHosts: getKv<KnownHost[]>('knownHosts') || INITIAL_KNOWN_HOSTS,
-    connLogs: getKv<ConnLog[]>('connLogs') || INITIAL_CONN_LOGS,
-    channels: getKv<NetworkChannelConfig[]>('channels') || INITIAL_NETWORK_CHANNELS,
+    pfRules: getKv<PortForwardRule[]>('pfRules') || [],
+    snippets: getKv<SnippetItem[]>('snippets') || [],
+    knownHosts: getKv<KnownHost[]>('knownHosts') || [],
+    connLogs: getKv<ConnLog[]>('connLogs') || [],
+    channels: getKv<NetworkChannelConfig[]>('channels') || [],
     pairing: dynamicPairing,
   };
 }

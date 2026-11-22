@@ -258,7 +258,45 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   }, [activeSession?.id]);
 
   if (!activeSession) {
-    return null;
+    return (
+      <div className="flex-1 flex flex-col">
+        <div
+          className="h-12 shrink-0 flex items-center gap-2 px-2 border-b"
+          style={{ borderColor: 'var(--divider)' }}
+        >
+          <button
+            type="button"
+            aria-label={en ? 'Back' : '返回'}
+            onClick={onBack}
+            className="w-10 h-10 inline-flex items-center justify-center rounded-xl cursor-pointer"
+            style={{ color: 'var(--fg-2)' }}
+          >
+            ←
+          </button>
+          <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+            {en ? 'Chat' : '聊天'}
+          </span>
+        </div>
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
+        <div className="text-[15px] font-semibold" style={{ color: 'var(--fg)' }}>
+          {en ? 'No chats yet' : '还没有对话'}
+        </div>
+        <div className="text-[12px] max-w-xs leading-5" style={{ color: 'var(--fg-3)' }}>
+          {en
+            ? 'Start a chat. If the model list is empty, add an API provider in Settings → API & Models first.'
+            : '新建一个对话开始聊天。如果模型列表是空的，先去「设置 → API 与模型」添加供应商和 Key。'}
+        </div>
+        <button
+          type="button"
+          onClick={() => onCreateSession()}
+          className="min-h-[42px] px-4 rounded-xl text-[13px] font-semibold cursor-pointer"
+          style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+        >
+          {en ? 'New chat' : '新建对话'}
+        </button>
+      </div>
+      </div>
+    );
   }
 
   const starterPrompts = en ? STARTER_PROMPTS_EN : STARTER_PROMPTS_ZH;

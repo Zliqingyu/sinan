@@ -5,19 +5,6 @@ import { AppShell, type AppShellNavItem } from './components/AppShell';
 import { ToastHost } from './components/ToastHost';
 import {
   INITIAL_AGENTS,
-  INITIAL_AUDIT,
-  INITIAL_CONN_LOGS,
-  INITIAL_DEVICES,
-  INITIAL_KEYCHAIN,
-  INITIAL_KNOWN_HOSTS,
-  INITIAL_NETWORK_CHANNELS,
-  INITIAL_PAIRING,
-  INITIAL_PF_RULES,
-  INITIAL_PRESETS,
-  INITIAL_PROVIDERS,
-  INITIAL_SESSIONS,
-  INITIAL_SNIPPETS,
-  INITIAL_STANDALONE_SESSIONS,
   REPLY_SCRIPTS,
 } from './data/mockData';
 import type {
@@ -107,30 +94,33 @@ export default function App() {
 
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
-  const [devices, setDevices] = useState<Device[]>(() => structuredClone(INITIAL_DEVICES));
-  const [sessions, setSessions] = useState<SinanSession[]>(() => structuredClone(INITIAL_SESSIONS));
-  const [audits, setAudits] = useState<AuditEntry[]>(() => structuredClone(INITIAL_AUDIT));
-  const [keychain, setKeychain] = useState<KeychainItem[]>(() => structuredClone(INITIAL_KEYCHAIN));
-  const [pfRules, setPfRules] = useState<PortForwardRule[]>(() => structuredClone(INITIAL_PF_RULES));
-  const [snippets, setSnippets] = useState<SnippetItem[]>(() => structuredClone(INITIAL_SNIPPETS));
-  const [knownHosts, setKnownHosts] = useState<KnownHost[]>(() => structuredClone(INITIAL_KNOWN_HOSTS));
-  const [connLogs, setConnLogs] = useState<ConnLog[]>(() => structuredClone(INITIAL_CONN_LOGS));
-  const [pairing, setPairing] = useState<PairingInfo>(() => structuredClone(INITIAL_PAIRING));
-  const [networkChannels, setNetworkChannels] = useState<NetworkChannelConfig[]>(() =>
-    structuredClone(INITIAL_NETWORK_CHANNELS),
-  );
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [sessions, setSessions] = useState<SinanSession[]>([]);
+  const [audits, setAudits] = useState<AuditEntry[]>([]);
+  const [keychain, setKeychain] = useState<KeychainItem[]>([]);
+  const [pfRules, setPfRules] = useState<PortForwardRule[]>([]);
+  const [snippets, setSnippets] = useState<SnippetItem[]>([]);
+  const [knownHosts, setKnownHosts] = useState<KnownHost[]>([]);
+  const [connLogs, setConnLogs] = useState<ConnLog[]>([]);
+  const [pairing, setPairing] = useState<PairingInfo>({
+    code: '------',
+    ttl: '点击刷新生成',
+    fingerprint: '',
+    newDevice: '',
+    commands: { windows: '', linux: '' },
+    scriptPreview: { windows: '', linux: '' },
+  });
+  const [networkChannels, setNetworkChannels] = useState<NetworkChannelConfig[]>([]);
 
-  const [providers, setProviders] = useState<ApiProviderConfig[]>(() => structuredClone(INITIAL_PROVIDERS));
-  const [presets, setPresets] = useState<PromptPreset[]>(() => structuredClone(INITIAL_PRESETS));
+  const [providers, setProviders] = useState<ApiProviderConfig[]>([]);
+  const [presets, setPresets] = useState<PromptPreset[]>([]);
   const [memoryOverview, setMemoryOverview] = useState<LivingMemoryOverview | null>(null);
-  const [standaloneSessions, setStandaloneSessions] = useState<StandaloneSession[]>(() =>
-    structuredClone(INITIAL_STANDALONE_SESSIONS),
-  );
+  const [standaloneSessions, setStandaloneSessions] = useState<StandaloneSession[]>([]);
   const [activeStandaloneId, setActiveStandaloneId] = useState<string>(() => {
     try {
-      return localStorage.getItem('sinan:lastChatId') || INITIAL_STANDALONE_SESSIONS[0].id;
+      return localStorage.getItem('sinan:lastChatId') || '';
     } catch {
-      return INITIAL_STANDALONE_SESSIONS[0].id;
+      return '';
     }
   });
 
@@ -1790,7 +1780,7 @@ export default function App() {
             }
             onAddManualHost={(host) => {
               const ch: DeviceChannel = host.channel || 'SSH';
-              const initLatency = ch === 'LAN' ? 4 : ch === 'Tailscale' ? 36 : 24;
+              const initLatency = ch === 'LAN' ? 4 : ch === 'Tunnel' ? 36 : 24;
               const newHost: Device = {
                 id: `manual-${Date.now().toString(36)}`,
                 machineId: `m_${Date.now().toString(36)}`,
@@ -1860,7 +1850,7 @@ export default function App() {
             networkChannels={networkChannels}
             onAddNetworkChannel={(ch) => {
               const id = `net-${Date.now().toString(36)}`;
-              const defaultLatency = ch.kind === 'LAN' ? 3 : ch.kind === 'Tailscale' ? 34 : 76;
+              const defaultLatency = ch.kind === 'LAN' ? 3 : ch.kind === 'Tunnel' ? 34 : 76;
               const nextList: NetworkChannelConfig[] = [
                 ...networkChannels,
                 {

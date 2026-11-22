@@ -15,7 +15,7 @@ const SEED_ZH_TO_EN: Record<string, string> = {
   '正常 · 证书余 90 天': 'Healthy · Cert 90d left',
   '离线 · 中继不可达': 'Offline · Relay unreachable',
   'Relay · 延迟偏高': 'Relay · High latency',
-  '正常 · Tailscale': 'Healthy · Tailscale',
+  '正常 · Tunnel': 'Healthy · Tunnel',
   '未知': 'Unknown',
 
   // Sessions
@@ -91,7 +91,7 @@ export function chLabel(lang: Lang, ch: DeviceChannel | string): string {
   if (lang === 'zh') {
     const map: Record<string, string> = {
       LAN: '局域网',
-      Tailscale: 'Tailscale',
+      Tunnel: '隧道 / 内网穿透',
       公网: '公网',
       Relay: '中继',
       SSH: 'SSH',
@@ -101,7 +101,7 @@ export function chLabel(lang: Lang, ch: DeviceChannel | string): string {
   }
   const map: Record<string, string> = {
     LAN: 'LAN',
-    Tailscale: 'Tailscale',
+    Tunnel: '隧道 / 内网穿透',
     公网: 'Public',
     Relay: 'Relay',
     SSH: 'SSH',

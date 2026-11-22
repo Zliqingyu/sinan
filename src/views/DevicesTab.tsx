@@ -139,7 +139,7 @@ function buildDoctorSteps(dev: Device, lang: Lang, liveProbe?: LiveProbeResult |
             ? 'Open Terminal directly via SSH, or install the probe from Add Device.'
             : '点击下方「打开终端」直接使用 SSH 救急，或按添加引导安装探针。')
         : (en
-            ? 'Check power and network, or verify Tailscale / Relay daemon.'
+            ? 'Check power and network, or verify the tunnel / relay daemon.'
             : '检查设备电源与网络，或确认 Tailscale / 自建 Relay 容器正在运行。'),
     },
     {
@@ -1913,17 +1913,32 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         ) : (
           <div className="py-12 text-center space-y-2.5">
             <Activity className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
-            <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
-              {en ? 'No matching devices' : '无匹配设备'}
-            </div>
-            <button
-              type="button"
-              onClick={() => onChangeChannelFilter('all')}
-              className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
-              style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            >
-              {en ? 'Clear Filter' : '清除筛选'}
-            </button>
+            {devices.length === 0 ? (
+              <>
+                <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'No computers yet' : '还没有电脑'}
+                </div>
+                <div className="text-[12px] max-w-sm mx-auto leading-5" style={{ color: 'var(--fg-3)' }}>
+                  {en
+                    ? 'Click + above to pair a computer. It installs a small agent and connects out — no inbound port needed.'
+                    : '点右上角 + 添加电脑。它会在那台电脑上装一个小 agent，主动连出来，不需要开放入站端口。'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'No matching devices' : '无匹配设备'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeChannelFilter('all')}
+                  className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
+                  style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                >
+                  {en ? 'Clear Filter' : '清除筛选'}
+                </button>
+              </>
+            )}
           </div>
         )}
         </div>
