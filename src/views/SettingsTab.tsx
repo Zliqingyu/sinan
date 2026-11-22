@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -306,6 +306,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; url?: string; error?: string } | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupErr, setBackupErr] = useState('');
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [hostPassword, setHostPassword] = useState('');
   const [hostTotp, setHostTotp] = useState('');
   const [hostJump, setHostJump] = useState('');
@@ -386,6 +390,52 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostCharset(d.charset || 'UTF-8');
     setHostChan(d.channel);
     setHostErr('');
+  };
+
+  const exportBackupFile = async (includeSecrets: boolean) => {
+    setBackupBusy(true);
+    setBackupErr('');
+    try {
+      const data = await apiFetch<Record<string, unknown>>(
+        `/api/backup/export${includeSecrets ? '?secrets=1' : ''}`,
+      );
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sinan-backup-${new Date().toISOString().slice(0, 10)}${includeSecrets ? '-with-keys' : ''}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onToast(en ? 'Backup downloaded' : '备份已下载');
+    } catch (err) {
+      setBackupErr(err instanceof Error ? err.message : 'export failed');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const importBackupFile = async (file: File) => {
+    setBackupBusy(true);
+    setBackupErr('');
+    try {
+      const data = JSON.parse(await file.text());
+      const res = await apiFetch<{ devices: number; keys: number; providers: number }>('/api/backup/import', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      onToast(
+        en
+          ? `Imported ${res.devices} hosts, ${res.keys} keys, ${res.providers} providers`
+          : `已导入 ${res.devices} 台主机、${res.keys} 个密钥、${res.providers} 个提供商`,
+      );
+      setTimeout(() => window.location.reload(), 600);
+    } catch (err) {
+      setBackupErr(err instanceof Error ? err.message : 'import failed');
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const checkUpdate = async () => {
@@ -2871,6 +2921,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           <button
             type="button"
+            onClick={() => {
+              setBackupOpen(true);
+              setBackupErr('');
+            }}
+            className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'Backup & Restore' : '备份与恢复'}
+            </span>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate({ tab: 'settings', view: 'audit' })}
             className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
@@ -2971,6 +3035,60 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
         </div>
       </div>
+
+      {/* Backup & restore */}
+      <BottomSheet
+        open={backupOpen}
+        title={en ? 'Backup & Restore' : '备份与恢复'}
+        lang={lang}
+        onClose={() => setBackupOpen(false)}
+      >
+        <div className="space-y-3 pb-2">
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void importBackupFile(file);
+            }}
+          />
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={() => void exportBackupFile(false)}
+            className="w-full min-h-[42px] rounded-xl border font-medium text-[13px] cursor-pointer disabled:opacity-40"
+            style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          >
+            {en ? 'Export (without secrets)' : '导出（不含密钥）'}
+          </button>
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={() => void exportBackupFile(true)}
+            className="w-full min-h-[42px] rounded-xl border font-medium text-[13px] cursor-pointer disabled:opacity-40"
+            style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
+          >
+            {en ? 'Export (with keys and passwords)' : '导出（含私钥和密码）'}
+          </button>
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={() => backupInputRef.current?.click()}
+            className="w-full min-h-[42px] rounded-xl font-semibold text-[13px] cursor-pointer disabled:opacity-40"
+            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+          >
+            {backupBusy ? (en ? 'Working…' : '处理中…') : (en ? 'Import backup file' : '导入备份文件')}
+          </button>
+          {backupErr && (
+            <div className="text-[12px]" style={{ color: 'var(--err)' }}>
+              {backupErr}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
 
       {/* Join another Sinan as agent */}
       <BottomSheet

@@ -319,6 +319,14 @@ export default function App() {
         setDevices((prev) => prev.map((d) => (d.id === dev.id ? dev : d)));
       } else if (evt.type === 'sinan:session') {
         const ses = evt.payload as SinanSession;
+        const before = sessionsRef.current.find((s) => s.id === ses.id);
+        if (before && before.status !== ses.status) {
+          if (ses.status === 'waiting') {
+            notifyHidden(en ? 'Needs your approval' : '需要你确认', ses.name);
+          } else if (before.status === 'running' && ses.status !== 'running') {
+            notifyHidden(en ? 'Session finished' : '会话结束', ses.name);
+          }
+        }
         setSessions((prev) => {
           const exists = prev.some((s) => s.id === ses.id);
           return exists ? prev.map((s) => (s.id === ses.id ? ses : s)) : [ses, ...prev];

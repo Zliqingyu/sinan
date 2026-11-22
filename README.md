@@ -96,7 +96,8 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **看看远程电脑装了什么**：SSH 主机自动读取它装了哪些智能体（CLI）（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
 - **SSH 密钥**：Vault → Keychain 可以直接生成 Ed25519 密钥，公钥一键复制；导入私钥时指纹由 `ssh-keygen` 真算，不再用占位符。
 - **Tailscale**：设置 → 通道显示是否安装/已连接，没装给官方下载入口。
-- **通知**：设置里开关桌面通知，开启时请求浏览器/系统授权。
+- **通知**：设置里开关桌面通知；电脑离线、远程 Agent 等你确认/会话结束、Chat 回复完成时会提醒。
+- **备份与恢复**：设置里导出/导入主机、密钥、Known Hosts、Snippets、转发规则和 API 配置；可选是否带私钥和密码。
 - **更新检查**：设置里检查 GitHub 最新 release，有新版给下载入口（不做静默安装）。
 - **2FA**：主机配置里可以存 TOTP 密钥（加密保存），服务器要验证码时自动生成 6 位码。
 - **Agent Forwarding**：主机配置里勾选后，远端可直接用本机 ssh-agent 的密钥（Windows 走 Pageant）。

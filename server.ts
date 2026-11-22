@@ -57,6 +57,8 @@ import {
   listProvidersMasked,
   setKv,
   upsertDevice,
+  exportBackup,
+  importBackup,
   upsertPreset,
   upsertProvider,
   upsertSinanSession,
@@ -528,6 +530,21 @@ app.get('/api/system/discover-hosts', requireAuth, async (req, res) => {
 });
 
 let updateCache: { at: number; data: Record<string, unknown> } | null = null;
+
+app.get('/api/backup/export', requireAuth, (req, res) => {
+  const secrets = req.query.secrets === '1' || req.query.secrets === 'true';
+  res.json(exportBackup(secrets));
+});
+
+app.post('/api/backup/import', requireAuth, (req, res) => {
+  try {
+    const summary = importBackup(req.body);
+    broadcast({ type: 'devices:updated', payload: listDevices() });
+    res.json({ ok: true, ...summary });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'import failed' });
+  }
+});
 
 app.get('/api/system/update-check', requireAuth, async (_req, res) => {
   if (updateCache && Date.now() - updateCache.at < 10 * 60 * 1000) {

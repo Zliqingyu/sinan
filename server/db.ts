@@ -408,6 +408,89 @@ export function upsertDevice(
   return { ...stored, hasPassword: Boolean(passwordEnc), hasTotp: Boolean(totpEnc) };
 }
 
+export interface BackupBundle {
+  sinan: 1;
+  exportedAt: string;
+  includeSecrets: boolean;
+  prefs: unknown;
+  devices: Device[];
+  keychain: KeychainItem[];
+  providers: ApiProviderConfig[];
+  knownHosts: unknown;
+  snippets: unknown;
+  pfRules: unknown;
+}
+
+/** 只导出用户自己的配置；会话、审计、日志、agent 令牌不进来。 */
+export function exportBackup(includeSecrets: boolean): BackupBundle {
+  const devices = listDevices()
+    .filter((d) => !d.agentConnected && !d.agentRemote && !d.stdioAgent)
+    .map((d) => {
+      if (!includeSecrets) return d;
+      const rec = getDeviceInternal(d.id);
+      return { ...d, password: rec?.password || '', totpSecret: rec?.totpSecret || '' };
+    });
+  const keychain = listKeychainMasked().map((k) => {
+    if (!includeSecrets) return k;
+    const rec = getKeychainInternal(k.name);
+    return { ...k, privateKey: rec?.privateKey || '', passphrase: rec?.passphrase || '' };
+  });
+  const providers = listProvidersMasked().map((p) => {
+    if (!includeSecrets) return p;
+    const rec = getProviderInternal(p.id);
+    return { ...p, apiKey: rec?.apiKey || '' };
+  });
+  return {
+    sinan: 1,
+    exportedAt: new Date().toISOString(),
+    includeSecrets,
+    prefs: getKv('prefs') || DEFAULT_PREFS,
+    devices,
+    keychain,
+    providers,
+    knownHosts: getKv('knownHosts') || [],
+    snippets: getKv('snippets') || [],
+    pfRules: getKv('pfRules') || [],
+  };
+}
+
+export function importBackup(raw: unknown): { devices: number; keys: number; providers: number } {
+  const data = raw as Partial<BackupBundle>;
+  if (!data || data.sinan !== 1) throw new Error('不是司南的备份文件');
+  let devices = 0;
+  let keys = 0;
+  let providers = 0;
+  for (const d of Array.isArray(data.devices) ? data.devices : []) {
+    if (!d?.id || !d?.name) continue;
+    const password = typeof d.password === 'string' ? d.password : undefined;
+    const totpSecret = typeof d.totpSecret === 'string' ? d.totpSecret : undefined;
+    upsertDevice(
+      { ...d, agentConnected: false, isReal: true },
+      { password, totpSecret, isReal: true },
+    );
+    devices += 1;
+  }
+  const existingKeys = new Set(listKeychainMasked().map((k) => k.name));
+  for (const k of Array.isArray(data.keychain) ? data.keychain : []) {
+    if (!k?.name || existingKeys.has(k.name)) continue;
+    addKeychainItem(k);
+    existingKeys.add(k.name);
+    keys += 1;
+  }
+  for (const p of Array.isArray(data.providers) ? data.providers : []) {
+    if (!p?.id) continue;
+    upsertProvider(p);
+    providers += 1;
+  }
+  if (data.prefs && typeof data.prefs === 'object') {
+    setKv('prefs', { ...DEFAULT_PREFS, ...(data.prefs as Record<string, unknown>) });
+  }
+  if (Array.isArray(data.knownHosts)) setKv('knownHosts', data.knownHosts);
+  if (Array.isArray(data.snippets)) setKv('snippets', data.snippets);
+  if (Array.isArray(data.pfRules)) setKv('pfRules', data.pfRules);
+  return { devices, keys, providers };
+}
+
 export function deleteDevice(id: string): void {
   db.prepare('DELETE FROM devices WHERE id = ?').run(id);
 }
