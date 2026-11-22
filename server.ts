@@ -784,7 +784,8 @@ app.put('/api/memory/embeddings', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Missing providerId' });
     return;
   }
-  res.json(setEmbeddingConfig(providerId, modelId || 'text-embedding-3-small'));
+  // 'auto' = 跟着聊天用的那家 API 走，modelId 留空就按接口自动挑
+  res.json(setEmbeddingConfig(providerId, modelId || ''));
 });
 
 app.get('/api/memory/git', requireAuth, (_req, res) => {

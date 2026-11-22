@@ -58,9 +58,10 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   const [enabled, setEnabled] = useState(true);
   const [dreamEnabled, setDreamEnabled] = useState(true);
   const [dreamHour, setDreamHour] = useState(3);
-  const [embProvider, setEmbProvider] = useState('');
-  const [embModel, setEmbModel] = useState('text-embedding-3-small');
+  const [embProvider, setEmbProvider] = useState('auto');
+  const [embModel, setEmbModel] = useState('');
   const [embIndexed, setEmbIndexed] = useState(0);
+  const [embResolved, setEmbResolved] = useState<{ providerName: string; modelId: string; auto: boolean } | null>(null);
   const [embBusy, setEmbBusy] = useState(false);
   const [providers, setProviders] = useState<{ id: string; name: string; hasKey?: boolean }[]>([]);
   const [gitEnabled, setGitEnabled] = useState(false);
@@ -93,14 +94,15 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    void apiFetch<{ config: { providerId: string; modelId: string } | null; indexed: number }>(
-      '/api/memory/embeddings',
-    )
+    void apiFetch<{
+      config: { providerId: string; modelId: string } | null;
+      resolved: { providerName: string; modelId: string; auto: boolean } | null;
+      indexed: number;
+    }>('/api/memory/embeddings')
       .then((data) => {
-        if (data.config) {
-          setEmbProvider(data.config.providerId);
-          setEmbModel(data.config.modelId);
-        }
+        if (data.config?.providerId) setEmbProvider(data.config.providerId);
+        if (data.config?.modelId) setEmbModel(data.config.modelId);
+        setEmbResolved(data.resolved);
         setEmbIndexed(data.indexed);
       })
       .catch(() => {});
@@ -133,16 +135,16 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
   }, [overview]);
 
   const saveEmbedding = async () => {
-    if (!embProvider) {
-      onToast(en ? 'Pick a provider first' : '先选一个供应商', 'err');
-      return;
-    }
     try {
       await apiFetch('/api/memory/embeddings', {
         method: 'PUT',
-        body: JSON.stringify({ providerId: embProvider, modelId: embModel }),
+        body: JSON.stringify({ providerId: embProvider || 'auto', modelId: embModel.trim() }),
       });
-      onToast(en ? 'Embedding provider saved' : '语义检索配置已保存');
+      const status = await apiFetch<{ resolved: { providerName: string; modelId: string; auto: boolean } | null }>(
+        '/api/memory/embeddings',
+      );
+      setEmbResolved(status.resolved);
+      onToast(en ? 'Saved' : '已保存');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'save failed', 'err');
     }
@@ -428,8 +430,8 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
               </div>
               <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                 {en
-                  ? 'Indexes memory with your own embeddings endpoint. Leave it unset to keep keyword search.'
-                  : '用你自己的 embedding 接口把记忆转成向量；不配置就继续用关键词检索。'}
+                  ? 'Reuses the API key you already use for Chat. The model must be an embedding model (it outputs vectors, not chat). Leave the model empty to auto-pick. Without a usable API, recall stays keyword-based.'
+                  : '直接复用 Chat 那家 API 的 key；这里只填 embedding 模型名（它输出向量，不是聊天模型），留空就按接口自动挑。没有可用 API 时，记忆检索仍走关键词。'}
               </p>
               <div className="flex gap-2">
                 <select
@@ -438,7 +440,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                   className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border text-[12px]"
                   style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                 >
-                  <option value="">{en ? 'Provider' : '选择供应商'}</option>
+                  <option value="auto">{en ? 'Same as Chat (auto)' : '跟 Chat 用同一个（自动）'}</option>
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -449,11 +451,20 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                 <input
                   value={embModel}
                   onChange={(e) => setEmbModel(e.target.value)}
-                  placeholder="text-embedding-3-small"
+                  placeholder={en ? 'auto' : '留空自动'}
                   className="flex-1 min-w-0 min-h-[38px] px-2 rounded-xl border font-mono-tabular text-[12px]"
                   style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                 />
               </div>
+              <p className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+                {embResolved
+                  ? en
+                    ? `Will use ${embResolved.providerName} · ${embResolved.modelId}`
+                    : `将使用：${embResolved.providerName} · ${embResolved.modelId}`
+                  : en
+                    ? 'No usable API yet — add a key in Settings → API & Models.'
+                    : '还没有可用的 API——先去「设置 → API 与模型」加一个 key。'}
+              </p>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -466,7 +477,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                 <button
                   type="button"
                   onClick={() => void reindexEmbeddings()}
-                  disabled={embBusy || !embProvider}
+                  disabled={embBusy || !embResolved}
                   className="flex-1 min-h-[36px] rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                   style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
                 >

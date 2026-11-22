@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { countMemoryVectors, listMemoryVectors, replaceMemoryVectors } from './db.ts';
 import { getKv, setKv } from './db.ts';
-import { getProviderInternal } from './db.ts';
+import { getProviderInternal, listProvidersMasked } from './db.ts';
 
 export interface EmbeddingConfig {
   providerId: string;
@@ -23,8 +23,54 @@ const BATCH = 64;
 
 export function getEmbeddingConfig(): EmbeddingConfig | null {
   const cfg = getKv<EmbeddingConfig>(CONFIG_KEY);
-  if (!cfg || !cfg.providerId || !cfg.modelId) return null;
+  if (!cfg || !cfg.providerId) return null;
   return cfg;
+}
+
+/**
+ * 解析出真正要用的向量化目标。
+ * 默认（providerId = 'auto' 或没配置）就跟着聊天用的那家 API 走——
+ * 用户只填一次 key，不该为了记忆检索再配一遍。
+ */
+export interface ResolvedEmbedding {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  auto: boolean;
+}
+
+function defaultEmbeddingModel(baseUrl: string): string {
+  const url = baseUrl.toLowerCase();
+  if (url.includes('googleapis') || url.includes('generativelanguage')) return 'text-embedding-004';
+  if (url.includes('bigmodel') || url.includes('z.ai')) return 'embedding-3';
+  if (url.includes('dashscope')) return 'text-embedding-v3';
+  if (url.includes('siliconflow')) return 'BAAI/bge-m3';
+  return DEFAULT_MODEL;
+}
+
+export function resolveEmbeddingConfig(): ResolvedEmbedding | null {
+  const cfg = getEmbeddingConfig();
+  if (cfg && cfg.providerId !== 'auto') {
+    const provider = getProviderInternal(cfg.providerId);
+    return {
+      providerId: cfg.providerId,
+      providerName: provider?.name || cfg.providerId,
+      modelId: cfg.modelId || DEFAULT_MODEL,
+      auto: false,
+    };
+  }
+  // 自动：优先能走 OpenAI 兼容 /embeddings 的那家
+  const usable = listProvidersMasked().filter((p) => p.enabled && p.hasKey);
+  const pick =
+    usable.find((p) => p.protocol === 'openai-chat') ||
+    usable.find((p) => p.protocol === 'openai-responses');
+  if (!pick) return null;
+  return {
+    providerId: pick.id,
+    providerName: pick.name,
+    modelId: cfg?.modelId?.trim() || defaultEmbeddingModel(pick.baseUrl),
+    auto: true,
+  };
 }
 
 export function setEmbeddingConfig(providerId: string, modelId: string): EmbeddingConfig {
@@ -37,8 +83,12 @@ export function setEmbeddingConfig(providerId: string, modelId: string): Embeddi
   return cfg;
 }
 
-export function embeddingStatus(): { config: EmbeddingConfig | null; indexed: number } {
-  return { config: getEmbeddingConfig(), indexed: countMemoryVectors() };
+export function embeddingStatus(): {
+  config: EmbeddingConfig | null;
+  resolved: ResolvedEmbedding | null;
+  indexed: number;
+} {
+  return { config: getEmbeddingConfig(), resolved: resolveEmbeddingConfig(), indexed: countMemoryVectors() };
 }
 
 function embeddingsUrl(baseUrl: string): string {
@@ -113,8 +163,8 @@ function collectChunks(home: string): Array<{ file: string; line: number; text: 
 }
 
 export async function buildMemoryIndex(home: string): Promise<{ indexed: number }> {
-  const cfg = getEmbeddingConfig();
-  if (!cfg) throw new Error('Semantic memory is not configured');
+  const cfg = resolveEmbeddingConfig();
+  if (!cfg) throw new Error('先配置一个可用的模型 API（语义检索复用聊天的 key）');
   const chunks = collectChunks(home);
   if (!chunks.length) {
     replaceMemoryVectors([]);
@@ -155,7 +205,7 @@ function cosine(a: Float32Array, b: Float32Array): number {
 }
 
 export async function semanticRecall(query: string, limit = 6): Promise<SemanticHit[]> {
-  const cfg = getEmbeddingConfig();
+  const cfg = resolveEmbeddingConfig();
   if (!cfg) return [];
   const rows = listMemoryVectors();
   if (!rows.length) return [];
