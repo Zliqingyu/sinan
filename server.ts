@@ -48,6 +48,7 @@ import {
   upsertStandaloneSession,
 } from './server/db.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
+import { listForwards, startForward, stopForward } from './server/portForward.ts';
 import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
 import { buildMemoryIndex, embeddingStatus, setEmbeddingConfig } from './server/memoryEmbeddings.ts';
 import { getMemoryGitConfig, setMemoryGitConfig, syncMemoryRepo } from './server/memoryGit.ts';
@@ -87,6 +88,7 @@ import type {
   DirNode,
   NetworkChannelConfig,
   PromptPreset,
+  PortForwardRule,
   SinanSession,
   StandaloneSession,
 } from './src/types/sinan.ts';
@@ -895,6 +897,32 @@ app.delete('/api/keychain/:idx', requireAuth, (req, res) => {
 app.put('/api/pf-rules', requireAuth, (req, res) => {
   setKv('pfRules', req.body);
   res.json({ ok: true });
+});
+
+app.get('/api/pf/status', requireAuth, (_req, res) => {
+  res.json({ forwards: listForwards() });
+});
+
+app.post('/api/pf/start', requireAuth, async (req, res) => {
+  const { deviceId, rule } = (req.body || {}) as { deviceId?: string; rule?: PortForwardRule };
+  if (!deviceId || !rule) {
+    res.status(400).json({ error: 'Missing deviceId or rule' });
+    return;
+  }
+  try {
+    res.json(await startForward(deviceId, rule));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Start failed' });
+  }
+});
+
+app.post('/api/pf/stop', requireAuth, (req, res) => {
+  const { deviceId, rule } = (req.body || {}) as { deviceId?: string; rule?: PortForwardRule };
+  if (!deviceId || !rule) {
+    res.status(400).json({ error: 'Missing deviceId or rule' });
+    return;
+  }
+  res.json({ ok: stopForward(deviceId, rule) });
 });
 
 app.put('/api/snippets', requireAuth, (req, res) => {

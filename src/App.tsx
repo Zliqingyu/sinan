@@ -256,7 +256,8 @@ export default function App() {
         setSessions(data.sinanSessions || []);
         setAudits(data.audits || []);
         setKeychain(data.keychain || []);
-        setPfRules(data.pfRules || []);
+        // 转发是运行时状态：重启后一律显示为关闭，避免开关说谎
+        setPfRules((data.pfRules || []).map((r) => ({ ...r, enabled: false })));
         setSnippets(data.snippets || []);
         setKnownHosts(data.knownHosts || []);
         setConnLogs(data.connLogs || []);
@@ -2085,12 +2086,53 @@ export default function App() {
               setPfRules(next);
               void apiFetch('/api/pf-rules', { method: 'PUT', body: JSON.stringify(next) }).catch(() => {});
               addAudit(en ? 'Local' : '本机', en ? `Add forwarding ${rule.name}` : `添加转发 ${rule.name}`, 'ok');
-              toast(en ? 'Added' : '已添加');
+              if (!rule.viaDeviceId || !rule.enabled) {
+                toast(en ? 'Added' : '已添加');
+                return;
+              }
+              void apiFetch<{ listening: string }>('/api/pf/start', {
+                method: 'POST',
+                body: JSON.stringify({ deviceId: rule.viaDeviceId, rule }),
+              })
+                .then((r) => toast(`${rule.name} · ${r.listening}`))
+                .catch((err) => {
+                  const off = next.map((r) => (r.name === rule.name ? { ...r, enabled: false } : r));
+                  setPfRules(off);
+                  void apiFetch('/api/pf-rules', { method: 'PUT', body: JSON.stringify(off) }).catch(() => {});
+                  toast(err instanceof Error ? err.message : 'Forward failed', 'err');
+                });
             }}
             onTogglePf={(idx) => {
-              const next = pfRules.map((r, i) => (i === idx ? { ...r, enabled: !r.enabled } : r));
-              setPfRules(next);
-              void apiFetch('/api/pf-rules', { method: 'PUT', body: JSON.stringify(next) }).catch(() => {});
+              const rule = pfRules[idx];
+              const enable = !rule.enabled;
+              const persist = (list: PortForwardRule[]) => {
+                setPfRules(list);
+                void apiFetch('/api/pf-rules', { method: 'PUT', body: JSON.stringify(list) }).catch(() => {});
+              };
+              persist(pfRules.map((r, i) => (i === idx ? { ...r, enabled: enable } : r)));
+              if (!enable) {
+                if (rule.viaDeviceId) {
+                  void apiFetch('/api/pf/stop', {
+                    method: 'POST',
+                    body: JSON.stringify({ deviceId: rule.viaDeviceId, rule }),
+                  }).catch(() => {});
+                }
+                return;
+              }
+              if (!rule.viaDeviceId) {
+                toast(en ? 'Pick a computer for this rule first' : '这条规则还没选经由的电脑', 'err');
+                persist(pfRules);
+                return;
+              }
+              void apiFetch<{ listening: string }>('/api/pf/start', {
+                method: 'POST',
+                body: JSON.stringify({ deviceId: rule.viaDeviceId, rule: { ...rule, enabled: true } }),
+              })
+                .then((r) => toast(`${rule.name} · ${r.listening}`))
+                .catch((err) => {
+                  toast(err instanceof Error ? err.message : 'Forward failed', 'err');
+                  persist(pfRules);
+                });
             }}
             onDeletePf={(idx) => {
               const next = pfRules.filter((_, i) => i !== idx);

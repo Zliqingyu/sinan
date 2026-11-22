@@ -79,7 +79,7 @@ function buildConnectConfig(deviceId: string): {
   return { config, device };
 }
 
-function connectSshClient(deviceId: string): Promise<{ client: SshClient; device: Device }> {
+export function connectSshClient(deviceId: string): Promise<{ client: SshClient; device: Device }> {
   return new Promise((resolve, reject) => {
     let built: { config: ConnectConfig; device: Device };
     try {

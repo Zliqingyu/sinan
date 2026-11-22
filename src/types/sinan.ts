@@ -153,6 +153,12 @@ export interface PortForwardRule {
   map: string;
   via: string;
   enabled?: boolean;
+  /** 结构化字段：新规则都会填，老规则只有 map 字符串 */
+  bindHost?: string;
+  bindPort?: string;
+  destHost?: string;
+  destPort?: string;
+  viaDeviceId?: string;
 }
 
 export interface SnippetItem {

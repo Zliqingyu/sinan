@@ -291,6 +291,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [vField2, setVField2] = useState('');
   const [vField3, setVField3] = useState('');
   const [vField4, setVField4] = useState('');
+  const [pfKind, setPfKind] = useState<PortForwardRule['kind']>('Local');
+  const [pfName, setPfName] = useState('');
+  const [pfBindHost, setPfBindHost] = useState('127.0.0.1');
+  const [pfBindPort, setPfBindPort] = useState('');
+  const [pfDestHost, setPfDestHost] = useState('127.0.0.1');
+  const [pfDestPort, setPfDestPort] = useState('');
+  const [pfVia, setPfVia] = useState('');
+  const [pfViaId, setPfViaId] = useState('');
   const [kcKind, setKcKind] = useState<'key' | 'identity'>('key');
   const [kcPrivKey, setKcPrivKey] = useState('');
   const [kcPassphrase, setKcPassphrase] = useState('');
@@ -1019,10 +1027,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         setKcPrivKey('');
         setKcPassphrase('');
       } else if (kind === 'pf') {
-        setVField1('Local');
-        setVField2('');
-        setVField3('');
-        setVField4(`${en ? 'via ' : '经 '}${devices[0]?.name || 'desk-win-01'}`);
+        setPfKind('Local');
+        setPfName('');
+        setPfBindHost('127.0.0.1');
+        setPfBindPort('');
+        setPfDestHost('127.0.0.1');
+        setPfDestPort('');
+        setPfVia(devices[0]?.name || '');
+        setPfViaId(devices[0]?.id || '');
       } else if (kind === 'snippets') {
         setVField1('');
         setVField2('');
@@ -1797,16 +1809,36 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               return;
             }
             if (vaultAddOpen === 'pf') {
-              if (!vField2.trim() || !vField3.trim()) {
-                setVErr(en ? 'Name and mapping are required' : '名称和映射规则必填');
+              if (!pfName.trim()) {
+                setVErr(en ? 'Name is required' : '名称必填');
                 return;
               }
+              if (!/^\d{1,5}$/.test(pfBindPort.trim())) {
+                setVErr(en ? 'Listen port is required' : '监听端口必填（1-65535）');
+                return;
+              }
+              if (pfKind !== 'Dynamic' && !/^\d{1,5}$/.test(pfDestPort.trim())) {
+                setVErr(en ? 'Target port is required' : '目标端口必填（1-65535）');
+                return;
+              }
+              const bindHost = pfBindHost.trim() || '127.0.0.1';
+              const bind = `${bindHost}:${pfBindPort.trim()}`;
+              const destHost = pfDestHost.trim() || '127.0.0.1';
+              const map =
+                pfKind === 'Dynamic'
+                  ? `${bind} (SOCKS5)`
+                  : `${bind} → ${destHost}:${pfDestPort.trim()}`;
               onAddPf({
-                kind: (vField1 as PortForwardRule['kind']) || 'Local',
-                name: vField2.trim(),
-                map: vField3.trim(),
-                via: vField4.trim() || `${en ? 'via ' : '经 '}${devices[0]?.name || 'desk-win-01'}`,
-                enabled: true,
+                kind: pfKind,
+                name: pfName.trim(),
+                map,
+                via: pfVia.trim(),
+                enabled: Boolean(pfViaId),
+                bindHost,
+                bindPort: pfBindPort.trim(),
+                destHost: pfKind === 'Dynamic' ? '' : destHost,
+                destPort: pfKind === 'Dynamic' ? '' : pfDestPort.trim(),
+                viaDeviceId: pfViaId || undefined,
               });
               setVaultAddOpen(null);
               return;
@@ -1917,43 +1949,130 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             )}
             {vaultAddOpen === 'pf' && (
               <>
-                <select
-                  value={vField1}
-                  onChange={(e) => setVField1(e.target.value)}
-                  className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                >
-                  <option value="Local">Local</option>
-                  <option value="Remote">Remote</option>
-                  <option value="Dynamic">Dynamic (SOCKS5)</option>
-                </select>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['Local', en ? 'Local' : '本地'],
+                      ['Dynamic', 'SOCKS5'],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setPfKind(k)}
+                      className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
+                      style={{
+                        borderColor: pfKind === k ? 'var(--accent)' : 'var(--divider)',
+                        background: pfKind === k ? 'var(--accent-weak)' : 'var(--input)',
+                        color: pfKind === k ? 'var(--accent)' : 'var(--fg-2)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <input
-                  value={vField2}
+                  value={pfName}
                   onChange={(e) => {
-                    setVField2(e.target.value);
+                    setPfName(e.target.value);
                     setVErr('');
                   }}
-                  placeholder={en ? 'Rule name' : '规则名称'}
+                  placeholder={en ? 'Rule name (e.g. Web app)' : '规则名称（如 内部 Web）'}
                   className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px] outline-none"
                   style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                 />
-                <input
-                  value={vField3}
-                  onChange={(e) => {
-                    setVField3(e.target.value);
-                    setVErr('');
-                  }}
-                  placeholder="127.0.0.1:8080 → 10.8.0.34:5000"
-                  className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-                <input
-                  value={vField4}
-                  onChange={(e) => setVField4(e.target.value)}
-                  placeholder={en ? 'Via host (e.g. via desk-win-01)' : '经由主机（如 经 desk-win-01）'}
-                  className="w-full min-h-[40px] px-3 rounded-xl border text-[12.5px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
+                <div className="space-y-1">
+                  <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                    {pfKind === 'Remote'
+                      ? en ? 'Listen on the remote host' : '远端监听'
+                      : en ? 'Listen locally' : '本地监听'}
+                  </div>
+                  <div className="grid grid-cols-[1fr_110px] gap-1.5">
+                    <input
+                      value={pfBindHost}
+                      onChange={(e) => {
+                        setPfBindHost(e.target.value);
+                        setVErr('');
+                      }}
+                      placeholder={pfKind === 'Remote' ? '0.0.0.0' : '127.0.0.1'}
+                      className="min-w-0 min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                      style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    />
+                    <input
+                      value={pfBindPort}
+                      onChange={(e) => {
+                        setPfBindPort(e.target.value.replace(/\D/g, '').slice(0, 5));
+                        setVErr('');
+                      }}
+                      inputMode="numeric"
+                      placeholder={en ? 'Port' : '端口'}
+                      className="min-w-0 min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                      style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    />
+                  </div>
+                </div>
+                {pfKind !== 'Dynamic' && (
+                  <div className="space-y-1">
+                    <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                      {pfKind === 'Remote'
+                        ? en ? 'Forward to (reachable from this computer)' : '转发到（这台电脑能访问的地址）'
+                        : en ? 'Target on the other side' : '目标地址（经那台电脑访问）'}
+                    </div>
+                    <div className="grid grid-cols-[1fr_110px] gap-1.5">
+                      <input
+                        value={pfDestHost}
+                        onChange={(e) => {
+                          setPfDestHost(e.target.value);
+                          setVErr('');
+                        }}
+                        placeholder="10.8.0.34"
+                        className="min-w-0 min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                        style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                      />
+                      <input
+                        value={pfDestPort}
+                        onChange={(e) => {
+                          setPfDestPort(e.target.value.replace(/\D/g, '').slice(0, 5));
+                          setVErr('');
+                        }}
+                        inputMode="numeric"
+                        placeholder={en ? 'Port' : '端口'}
+                        className="min-w-0 min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                        style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {devices.length ? (
+                  <select
+                    value={pfViaId}
+                    onChange={(e) => {
+                      setPfViaId(e.target.value);
+                      setPfVia(devices.find((d) => d.id === e.target.value)?.name || '');
+                    }}
+                    className="w-full min-h-[40px] px-3 rounded-xl border text-[13px]"
+                    style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                  >
+                    <option value="">{en ? 'Via (pick a computer)' : '经由（选一台电脑）'}</option>
+                    {devices.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={pfVia}
+                    onChange={(e) => setPfVia(e.target.value)}
+                    placeholder={en ? 'Via computer' : '经由哪台电脑'}
+                    className="w-full min-h-[40px] px-3 rounded-xl border text-[12.5px] outline-none"
+                    style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                  />
+                )}
+                <p className="text-[11px] font-mono-tabular px-1 truncate" style={{ color: 'var(--fg-3)' }}>
+                  {(pfBindHost.trim() || '127.0.0.1') + ':' + (pfBindPort || '…')}
+                  {pfKind === 'Dynamic' ? ' (SOCKS5)' : ` → ${pfDestHost.trim() || '…'}:${pfDestPort || '…'}`}
+                </p>
               </>
             )}
             {vaultAddOpen === 'snippets' && (
