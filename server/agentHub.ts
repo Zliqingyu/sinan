@@ -410,7 +410,7 @@ export function attachAgentSocket(
       return;
     }
 
-    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res' || type === 'agent:sessions:res') {
+    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res' || type === 'agent:sessions:res' || type === 'agent:session:res') {
       const reqId = String(msg.reqId || '');
       const pending = conn?.pendingFs.get(reqId);
       if (pending) {
@@ -593,6 +593,27 @@ export async function requestAgentSessions(
     }, timeoutMs);
     conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
     conn.ws.send(JSON.stringify({ type: 'agent:sessions', agent, reqId }));
+  });
+}
+
+export async function requestAgentSession(
+  deviceId: string,
+  agent: string,
+  path: string,
+  timeoutMs = 15000,
+): Promise<{ messages: Array<{ role: string; text: string }>; truncated: boolean; agent: string }> {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
+    throw new Error('Agent is offline');
+  }
+  const reqId = `as-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      conn.pendingFs.delete(reqId);
+      reject(new Error('Read session timeout'));
+    }, timeoutMs);
+    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
+    conn.ws.send(JSON.stringify({ type: 'agent:session', agent, path, reqId }));
   });
 }
 
@@ -1444,6 +1465,7 @@ async function startLink(hub) {
             size: st.size,
             preview: previewOf(file, wanted),
             resumeCommand: resumeFor(wanted, id),
+            sourcePath: file,
           });
         };
         const scanClaude = () => {
@@ -1672,6 +1694,99 @@ async function startLink(hub) {
         ws.sendJson({ type: 'agent:sessions:res', reqId: msg.reqId, data: out.slice(0, 500) });
       } catch (err) {
         ws.sendJson({ type: 'agent:sessions:res', reqId: msg.reqId, error: err.message });
+      }
+    } else if (msg.type === 'agent:session') {
+      try {
+        const file = String(msg.path || '');
+        const agent = String(msg.agent || '');
+        const limit = Math.min(Number(msg.limit) || 400, 2000);
+        if (!file || !fs.existsSync(file)) throw new Error('会话文件不存在');
+        const messages = [];
+        let dropped = 0;
+        let tailCut = false;
+        const addMsg = (role, text, extra) => {
+          const t = String(text || '').replace(/\\u0000/g, '').trim();
+          if (!t) return;
+          messages.push({ role, text: t.slice(0, 20000), ...(extra || {}) });
+          if (messages.length > limit) { messages.shift(); dropped += 1; }
+        };
+        const textOfContent = (c) => {
+          if (typeof c === 'string') return c;
+          if (Array.isArray(c)) {
+            return c
+              .map((x) => {
+                if (!x) return '';
+                if (x.type === 'text' || x.type === 'input_text' || x.type === 'output_text') return x.text || '';
+                if (x.type === 'tool_use') return '[tool] ' + (x.name || 'tool');
+                if (x.type === 'tool_result') return '[tool result] ' + textOfContent(x.content);
+                if (x.type === 'thinking') return '';
+                return x.text || '';
+              })
+              .filter(Boolean)
+              .join('\\n');
+          }
+          return '';
+        };
+        if (agent === 'gemini') {
+          const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const list = Array.isArray(data.messages) ? data.messages : [];
+          for (const m of list) {
+            const role = m.type === 'user' ? 'user' : m.type === 'model' || m.type === 'assistant' ? 'assistant' : m.role || 'assistant';
+            addMsg(role, typeof m.content === 'string' ? m.content : textOfContent(m.content));
+          }
+        } else {
+          let raw = '';
+          try {
+            const st = fs.statSync(file);
+            const maxBytes = 4 * 1024 * 1024;
+            if (st.size > maxBytes) {
+              tailCut = true;
+              const fd = fs.openSync(file, 'r');
+              const buf = Buffer.alloc(maxBytes);
+              fs.readSync(fd, buf, 0, maxBytes, st.size - maxBytes);
+              fs.closeSync(fd);
+              raw = buf.toString('utf8');
+              const nl = raw.indexOf('\\n');
+              if (nl >= 0) raw = raw.slice(nl + 1);
+            } else {
+              raw = fs.readFileSync(file, 'utf8');
+            }
+          } catch {}
+          for (const line of raw.split('\\n')) {
+            if (!line.trim()) continue;
+            let d;
+            try { d = JSON.parse(line); } catch { continue; }
+            if (agent === 'claude') {
+              if ((d.type === 'user' || d.type === 'assistant') && d.message) {
+                const hasToolResult = Array.isArray(d.message.content) && d.message.content.some((b) => b && b.type === 'tool_result');
+                addMsg(hasToolResult ? 'tool' : d.type, textOfContent(d.message.content));
+              }
+            } else if (agent === 'pi') {
+              if (d.type === 'message' && d.message) addMsg(d.message.role === 'user' ? 'user' : d.message.role === 'assistant' ? 'assistant' : 'system', textOfContent(d.message.content));
+            } else if (agent === 'codex') {
+              if (d.type === 'event_msg' && d.payload && d.payload.type === 'user_message') addMsg('user', d.payload.message);
+              else if (d.type === 'event_msg' && d.payload && d.payload.type === 'agent_message') addMsg('assistant', d.payload.message);
+              else if (d.type === 'response_item' && d.payload) {
+                const p = d.payload;
+                if (p.type === 'message' && p.role) addMsg(p.role === 'user' ? 'user' : 'assistant', textOfContent(p.content));
+                else if (p.type === 'function_call') addMsg('assistant', '[tool] ' + (p.name || 'tool') + ' ' + String(p.arguments || '').slice(0, 500));
+                else if (p.type === 'function_call_output') addMsg('tool', String(p.output || '').slice(0, 2000));
+              }
+            } else {
+              const role =
+                (d.message && d.message.role) || (d.payload && d.payload.role) || d.role || (d.type === 'user' ? 'user' : d.type === 'assistant' ? 'assistant' : '');
+              const content = (d.message && d.message.content) || (d.payload && (d.payload.message || d.payload.content)) || d.content || d.text;
+              if (role && content) addMsg(role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'system', textOfContent(content));
+            }
+          }
+        }
+        ws.sendJson({
+          type: 'agent:session:res',
+          reqId: msg.reqId,
+          data: { messages, truncated: tailCut || dropped > 0, agent },
+        });
+      } catch (err) {
+        ws.sendJson({ type: 'agent:session:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'sinan:approve') {
       const pending = Array.from(pendingApprovals.entries()).find(([, v]) => v.sessionId === msg.sessionId);

@@ -132,6 +132,7 @@ export type SessionMessage =
     };
 
 export interface SinanSession {
+  folder?: string;
   id: string;
   name: string;
   device: string;
@@ -346,6 +347,7 @@ export interface StandaloneMessage {
 }
 
 export interface StandaloneSession {
+  folder?: string;
   id: string;
   contextSummary?: { text: string; uptoMessageId: string };
   compactionCount?: number;

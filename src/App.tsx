@@ -1579,6 +1579,16 @@ export default function App() {
             onCreateSession={handleCreateSinanSession}
             onSendMessage={handleSendSinanMessage}
             onStopStream={handleStopSinanStream}
+            onUpdateSessionFolder={(sesId, folder) =>
+              setSessions((prev) =>
+                prev.map((s) => {
+                  if (s.id !== sesId) return s;
+                  const upd = { ...s, folder };
+                  persistSinanSession(upd);
+                  return upd;
+                }),
+              )
+            }
             onUpdateSessionCwd={(sesId, cwd) =>
               setSessions((prev) =>
                 prev.map((s) => {

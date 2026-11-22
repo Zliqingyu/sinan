@@ -180,6 +180,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgText, setEditingMsgText] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
+  const [folderFilter, setFolderFilter] = useState('all');
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
@@ -451,7 +452,9 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
     onToast(en ? 'Saved' : '已重命名');
   };
 
+  const folderNames = Array.from(new Set(sessions.map((s) => (s.folder || '').trim()).filter(Boolean)));
   const filteredHistory = sessions.filter((s) => {
+    if (folderFilter !== 'all' && (s.folder || '').trim() !== folderFilter) return false;
     if (!historySearch.trim()) return true;
     const q = historySearch.trim().toLowerCase();
     return (
@@ -540,11 +543,34 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               style={{ color: 'var(--fg)' }}
             />
           </div>
+          {folderNames.length > 0 && (
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto mt-2">
+              {['all', ...folderNames].map((f) => {
+                const active = folderFilter === f;
+                return (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFolderFilter(f)}
+                    className="min-h-[26px] px-2.5 rounded-full border text-[11px] shrink-0 cursor-pointer"
+                    style={{
+                      borderColor: active ? 'var(--accent)' : 'var(--divider)',
+                      background: active ? 'var(--accent-weak)' : 'var(--raised)',
+                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    }}
+                  >
+                    {f === 'all' ? (en ? 'All' : '全部') : f}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="sn-scroll flex-1 p-2 space-y-1">
           {filteredHistory.map((s) => {
             const isCur = s.id === activeSession.id;
+            const tokTotal = s.messages.reduce((n, m) => n + (m.usage?.totalTokens || 0), 0);
             return (
               <div key={s.id} className="flex items-center gap-1 group">
                 <button
@@ -561,6 +587,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   </div>
                   <div className="mt-0.5 font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
                     {s.modelId} · {lz(lang, s.updatedAt)}
+                    {tokTotal > 0 ? ` · ${tokTotal >= 1000 ? (tokTotal / 1000).toFixed(1) + 'k' : tokTotal} tok` : ''}
                   </div>
                 </button>
                 {sessions.length > 1 && (
@@ -1785,6 +1812,19 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                 {en ? 'Save' : '保存'}
               </button>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Folder' : '文件夹'}
+            </label>
+            <input
+              value={activeSession.folder || ''}
+              onChange={(e) => onUpdateSession(activeSession.id, { folder: e.target.value })}
+              placeholder={en ? 'e.g. Work / Research' : '如 工作 / 研究（可留空）'}
+              className="w-full min-h-[40px] px-3 rounded-xl border text-[13px] outline-none"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            />
           </div>
 
           <div>

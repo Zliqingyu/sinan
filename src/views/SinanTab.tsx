@@ -46,6 +46,7 @@ interface SinanTabProps {
   onSendMessage: (sesId: string, text: string) => void;
   onStopStream: (sesId: string) => void;
   onUpdateSessionCwd: (sesId: string, cwd: string) => void;
+  onUpdateSessionFolder: (sesId: string, folder: string) => void;
   onToolDecision: (sesId: string, msgIdx: number, approve: boolean) => void;
   onOpenAudit: () => void;
   onDeleteSession: (id: string) => void;
@@ -69,6 +70,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   onSendMessage,
   onStopStream,
   onUpdateSessionCwd,
+  onUpdateSessionFolder,
   onToolDecision,
   onOpenAudit,
   onDeleteSession,
@@ -78,6 +80,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   const [agSheetOpen, setAgSheetOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState<'run' | 'audit' | null>(null);
   const [newSesOpen, setNewSesOpen] = useState(false);
+  const [folderFilter, setFolderFilter] = useState('all');
   const [delSesId, setDelSesId] = useState<string | null>(null);
   const [newDevId, setNewDevId] = useState('');
   const [newCwd, setNewCwd] = useState('');
@@ -648,6 +651,18 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           lang={lang}
           onClose={() => setCwdSheetOpen(false)}
         >
+          <div className="px-1 pb-3">
+            <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Folder' : '文件夹'}
+            </label>
+            <input
+              value={activeSession.folder || ''}
+              onChange={(e) => onUpdateSessionFolder(activeSession.id, e.target.value)}
+              placeholder={en ? 'e.g. Work / Research' : '如 工作 / 研究（可留空）'}
+              className="w-full min-h-[38px] px-3 rounded-xl border text-[13px] outline-none"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            />
+          </div>
           <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
             {Array.from(new Set([...(dev?.workdirs || []), ...(activeCwd ? [activeCwd] : [])])).map((dir) => {
               const selected = activeCwd === dir;
@@ -746,7 +761,9 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   }
 
   /* ---------------- 2. Sinan 会话列表页 ---------------- */
+  const folderNames = Array.from(new Set(sessions.map((x) => (x.folder || '').trim()).filter(Boolean)));
   const filteredSessions = sessions.filter((s) => {
+    if (folderFilter !== 'all' && (s.folder || '').trim() !== folderFilter) return false;
     if (sesFilter.device !== 'all' && s.device !== sesFilter.device) return false;
     if (sesFilter.agent !== 'all' && s.agent !== sesFilter.agent) return false;
     if (sesFilter.q.trim()) {
@@ -837,6 +854,20 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             <span className="max-w-[78px] truncate">{devChipLabel}</span>
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
+
+          {folderNames.length > 0 && (
+            <select
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
+              style={{ background: 'var(--raised)', borderColor: folderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)', color: folderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }}
+            >
+              <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
+              {folderNames.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"

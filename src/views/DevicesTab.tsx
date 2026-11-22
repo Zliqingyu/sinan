@@ -232,10 +232,15 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentSessCwd, setAgentSessCwd] = useState('');
   const [agentSessResumeId, setAgentSessResumeId] = useState('');
   const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number; preview?: string }>>([]);
-  const [cliSessions, setCliSessions] = useState<Array<{ id: string; agent: string; project: string; mtime: number; preview?: string; resumeCommand?: string | null }>>([]);
+  const [cliSessions, setCliSessions] = useState<Array<{ id: string; agent: string; project: string; mtime: number; preview?: string; resumeCommand?: string | null; sourcePath?: string | null }>>([]);
   const [cliBusy, setCliBusy] = useState(false);
   const [cliLoaded, setCliLoaded] = useState(false);
   const [cliQuery, setCliQuery] = useState('');
+  const [cliViewer, setCliViewer] = useState<{ agent: string; path: string; title: string } | null>(null);
+  const [cliViewerMsgs, setCliViewerMsgs] = useState<Array<{ role: string; text: string }>>([]);
+  const [cliViewerBusy, setCliViewerBusy] = useState(false);
+  const [cliViewerTruncated, setCliViewerTruncated] = useState(false);
+  const [cliViewerQuery, setCliViewerQuery] = useState('');
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -908,7 +913,32 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         return `${cs.preview || ''} ${cs.project} ${cs.agent} ${cs.id}`.toLowerCase().includes(q);
                       })
                       .map((cs) => (
-                        <div key={`${cs.agent}-${cs.id}`} className="px-3.5 py-2.5 flex items-start gap-2">
+                        <div
+                          key={`${cs.agent}-${cs.id}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            if (!cs.sourcePath) {
+                              onToast(en ? 'Content lives in a database; not viewable yet' : '会话内容在数据库里，暂不支持查看');
+                              return;
+                            }
+                            setCliViewer({ agent: cs.agent, path: cs.sourcePath, title: cs.preview || cs.id });
+                            setCliViewerMsgs([]);
+                            setCliViewerTruncated(false);
+                            setCliViewerQuery('');
+                            setCliViewerBusy(true);
+                            void apiFetch<{ messages: Array<{ role: string; text: string }>; truncated: boolean }>(
+                              `/api/devices/${encodeURIComponent(dev.id)}/agent-session?agent=${encodeURIComponent(cs.agent)}&path=${encodeURIComponent(cs.sourcePath)}`,
+                            )
+                              .then((r) => {
+                                setCliViewerMsgs(r.messages || []);
+                                setCliViewerTruncated(Boolean(r.truncated));
+                              })
+                              .catch((err) => onToast(err instanceof Error ? err.message : 'read failed', 'err'))
+                              .finally(() => setCliViewerBusy(false));
+                          }}
+                          className="px-3.5 py-2.5 flex items-start gap-2 cursor-pointer"
+                        >
                           <span
                             className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded shrink-0 mt-0.5"
                             style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
@@ -926,7 +956,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                           {cs.resumeCommand && (
                             <button
                               type="button"
-                              onClick={() => onCopy(cs.resumeCommand as string, en ? 'Resume command copied' : '续接命令已复制')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCopy(cs.resumeCommand as string, en ? 'Resume command copied' : '续接命令已复制');
+                              }}
                               className="text-[11px] shrink-0 cursor-pointer"
                               style={{ color: 'var(--accent)' }}
                             >
@@ -1844,6 +1877,75 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             onRemoveDevice(dev.id);
           }}
         />
+
+        <BottomSheet
+          open={!!cliViewer}
+          title={cliViewer ? `${cliViewer.agent} · ${cliViewer.title}` : ''}
+          lang={lang}
+          onClose={() => setCliViewer(null)}
+        >
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <input
+                value={cliViewerQuery}
+                onChange={(e) => setCliViewerQuery(e.target.value)}
+                placeholder={en ? 'Search this session' : '在这个会话里搜索'}
+                className="flex-1 min-h-[36px] px-3 rounded-xl border text-[13px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <button
+                type="button"
+                disabled={!cliViewerMsgs.length}
+                onClick={() => {
+                  const md = cliViewerMsgs.map((m) => `**${m.role}**\n\n${m.text}`).join('\n\n---\n\n');
+                  const head = cliViewer ? `# ${cliViewer.agent} · ${cliViewer.title}\n\n${cliViewer.path}\n\n` : '';
+                  onCopy(head + md, en ? 'Markdown copied' : 'Markdown 已复制');
+                }}
+                className="min-h-[36px] px-3 rounded-xl text-[12.5px] font-medium shrink-0 cursor-pointer disabled:opacity-40"
+                style={{ background: 'var(--input)', color: 'var(--accent)' }}
+              >
+                {en ? 'Copy Markdown' : '复制 Markdown'}
+              </button>
+            </div>
+            {cliViewerTruncated && (
+              <div className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Long session: showing the most recent part only.' : '会话较长，只显示最近的部分。'}
+              </div>
+            )}
+            {cliViewerBusy ? (
+              <div className="py-8 text-center text-[12.5px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Reading…' : '读取中…'}
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[62vh] overflow-y-auto pr-1">
+                {cliViewerMsgs
+                  .filter((m) => !cliViewerQuery.trim() || m.text.toLowerCase().includes(cliViewerQuery.trim().toLowerCase()))
+                  .map((m, i) => (
+                    <div
+                      key={i}
+                      className="rounded-xl border p-2.5"
+                      style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
+                    >
+                      <div
+                        className="text-[10.5px] font-mono-tabular mb-1"
+                        style={{ color: m.role === 'user' ? 'var(--accent)' : 'var(--fg-3)' }}
+                      >
+                        {m.role}
+                      </div>
+                      <div className="text-[12.5px] whitespace-pre-wrap break-words" style={{ color: 'var(--fg)' }}>
+                        {m.text}
+                      </div>
+                    </div>
+                  ))}
+                {!cliViewerMsgs.length && (
+                  <div className="py-6 text-center text-[12.5px]" style={{ color: 'var(--fg-3)' }}>
+                    {en ? 'No readable messages' : '没有可读的消息'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </BottomSheet>
       </div>
     );
   }

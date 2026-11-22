@@ -17,6 +17,7 @@ import {
   requestAgentFs,
   requestAgentExec,
   requestAgentSessions,
+  requestAgentSession,
 } from './server/agentHub.ts';
 import {
   signSessionToken,
@@ -487,6 +488,20 @@ app.get('/api/devices/:id/agent-sessions', requireAuth, async (req, res) => {
     res.json({ sessions: await requestAgentSessions(req.params.id, agent) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'List failed' });
+  }
+});
+
+app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
+  const agent = typeof req.query.agent === 'string' ? req.query.agent : '';
+  const file = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!agent || !file) {
+    res.status(400).json({ error: 'Missing agent or path' });
+    return;
+  }
+  try {
+    res.json(await requestAgentSession(req.params.id, agent, file));
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Read failed' });
   }
 });
 
