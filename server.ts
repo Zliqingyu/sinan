@@ -26,6 +26,7 @@ import {
 import { discoverSshConfig } from './server/sshConfig.ts';
 import { discoverNetwork } from './server/discovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImport.ts';
+import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -529,6 +530,46 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
     res.json(await requestAgentSession(req.params.id, agent, file));
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Read failed' });
+  }
+});
+
+app.post('/api/devices/:id/scan-agents', requireAuth, async (req, res) => {
+  try {
+    const agents = await scanAgentsForDevice(req.params.id);
+    const updated = getDevicePublic(req.params.id);
+    if (updated) broadcast({ type: 'device:updated', payload: updated });
+    res.json({ agents });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Scan failed' });
+  }
+});
+
+app.post('/api/devices/:id/install-cli', requireAuth, async (req, res) => {
+  const agentId = typeof req.body?.agent === 'string' ? req.body.agent : '';
+  const command = installCommandFor(agentId);
+  if (!command) {
+    res.status(400).json({ error: 'No install command for this agent' });
+    return;
+  }
+  const device = getDevicePublic(req.params.id);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  if (device.agentConnected || !device.manual) {
+    res.status(400).json({ error: 'Only SSH-connected hosts can be installed from here' });
+    return;
+  }
+  try {
+    const result = await sshExecCommand(req.params.id, `bash -lc ${JSON.stringify(command)}`, undefined, 300000);
+    const agents = await scanAgentsForDevice(req.params.id);
+    const updated = getDevicePublic(req.params.id);
+    if (updated) broadcast({ type: 'device:updated', payload: updated });
+    const audits = appendAudit({ t: '刚刚', dev: device.name, act: `安装 ${agentId}`, res: result.exitCode ? 'warn' : 'ok' });
+    broadcast({ type: 'audits:updated', payload: audits });
+    res.json({ ...result, agents });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Install failed' });
   }
 });
 
@@ -1206,6 +1247,20 @@ async function startServer() {
           if (report.imported.length) {
             console.log(`[auto-import] added: ${report.imported.join(', ')}`);
             broadcast({ type: 'devices:updated', payload: listDevices() });
+            // 顺带读一下这些机器上装了哪些 CLI（只读 command -v，不安装）
+            const fresh = listDevices()
+              .filter((d) => d.id.startsWith('auto-') && !d.agentConnected && !(d.agents || []).length)
+              .slice(0, 8);
+            void (async () => {
+              for (const d of fresh) {
+                try {
+                  await scanAgentsForDevice(d.id);
+                } catch {
+                  // 单台失败不影响其它机器
+                }
+              }
+              if (fresh.length) broadcast({ type: 'devices:updated', payload: listDevices() });
+            })();
           }
         })
         .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));

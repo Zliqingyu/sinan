@@ -241,6 +241,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [cliViewerBusy, setCliViewerBusy] = useState(false);
   const [cliViewerTruncated, setCliViewerTruncated] = useState(false);
   const [cliViewerQuery, setCliViewerQuery] = useState('');
+  const [agentsScanBusy, setAgentsScanBusy] = useState(false);
+  const [installingAgent, setInstallingAgent] = useState('');
+  const [installAgent, setInstallAgent] = useState<{ id: string; name: string } | null>(null);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -339,6 +342,35 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       active = false;
     };
   }, [agentSessModal, agentSessAgentId]);
+
+  const scanAgentsOnDevice = async () => {
+    if (!currentDevice) return;
+    setAgentsScanBusy(true);
+    try {
+      await apiFetch(`/api/devices/${encodeURIComponent(currentDevice.id)}/scan-agents`, { method: 'POST' });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'scan failed', 'err');
+    } finally {
+      setAgentsScanBusy(false);
+    }
+  };
+
+  const installAgentCli = async (agentId: string) => {
+    if (!currentDevice) return;
+    setInstallingAgent(agentId);
+    try {
+      const res = await apiFetch<{ exitCode: number | null; output?: string }>(
+        `/api/devices/${encodeURIComponent(currentDevice.id)}/install-cli`,
+        { method: 'POST', body: JSON.stringify({ agent: agentId }) },
+      );
+      if (res.exitCode === 0) onToast(en ? 'Installed' : '安装完成');
+      else onToast((res.output || '').slice(-200) || 'install failed', 'err');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'install failed', 'err');
+    } finally {
+      setInstallingAgent('');
+    }
+  };
 
   const openAgentSessionModal = (dev: Device, agentName?: string) => {
     if (dev.status === 'offline') {
@@ -632,16 +664,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 <Terminal className="w-4 h-4" />
                 <span>{en ? 'Terminal' : 'SSH 终端'}</span>
               </button>
-              <button
-                type="button"
-                disabled={off}
-                onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
-                className="min-h-[44px] px-3.5 rounded-xl border font-medium text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>{en ? 'New Session' : '新会话'}</span>
-              </button>
+              {dev.agentConnected && (
+                <button
+                  type="button"
+                  disabled={off}
+                  onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
+                  className="min-h-[44px] px-3.5 rounded-xl border font-medium text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{en ? 'New Session' : '新会话'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -761,35 +795,47 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
           )}
 
-          {section === 'agents' && (
-            <div className="rounded-2xl border px-3.5 py-1" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-              {dev.agents.length ? (
+          {section === 'agents' && (() => {
+            const installedNames = new Set((dev.agents || []).map((a) => a.name));
+            const installable = new Set(['claude', 'codex', 'gemini', 'opencode', 'copilot']);
+            const canInstallOverSsh = Boolean(dev.manual && !dev.agentConnected && !off);
+            return (
+              <div className="rounded-2xl border" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Agents on this computer' : '这台电脑上的 Agent'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={off || agentsScanBusy}
+                    onClick={() => void scanAgentsOnDevice()}
+                    className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-40"
+                    style={{ background: 'var(--input)', color: 'var(--accent)' }}
+                  >
+                    {agentsScanBusy ? (en ? 'Scanning…' : '探测中…') : (en ? 'Scan' : '重新探测')}
+                  </button>
+                </div>
                 <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-                  {dev.agents.map((a, idx) => {
-                    const st = off ? 'unknown' : a.state;
-                    return (
-                      <div key={idx} className="py-3 flex items-center gap-2.5">
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[14px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
-                            <span>{a.name}</span>
-                            <span className="font-mono-tabular text-[11.5px] font-normal" style={{ color: 'var(--fg-3)' }}>
-                              {a.ver}
-                            </span>
-                          </div>
-                          <div className="text-[11px] font-mono-tabular truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
-                            {a.path}
-                          </div>
+                  {(dev.agents || []).map((a, idx) => (
+                    <div key={`i-${idx}`} className="px-3.5 py-3 flex items-center gap-2.5">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[14px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
+                          <span>{a.name}</span>
+                          <span className="font-mono-tabular text-[11.5px] font-normal" style={{ color: 'var(--fg-3)' }}>
+                            {a.ver}
+                          </span>
                         </div>
-                        <span
-                          className="text-[11px] font-mono-tabular px-2 py-0.5 rounded shrink-0"
-                          style={{
-                            background:
-                              st === 'ok' ? 'var(--ok-weak)' : st === 'update' ? 'var(--warn-weak)' : 'var(--offline-weak)',
-                            color: st === 'ok' ? 'var(--ok)' : st === 'update' ? 'var(--warn)' : 'var(--offline)',
-                          }}
-                        >
-                          {st === 'ok' ? (en ? 'OK' : '正常') : st === 'update' ? (en ? 'Update' : '待更新') : (en ? 'Unknown' : '未知')}
-                        </span>
+                        <div className="text-[11px] font-mono-tabular truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                          {a.path}
+                        </div>
+                      </div>
+                      <span
+                        className="text-[11px] font-mono-tabular px-2 py-0.5 rounded shrink-0"
+                        style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}
+                      >
+                        {en ? 'Installed' : '已安装'}
+                      </span>
+                      {dev.agentConnected ? (
                         <button
                           type="button"
                           disabled={off}
@@ -799,22 +845,79 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         >
                           {en ? 'Session' : '新会话'}
                         </button>
-                      </div>
-                    );
-                  })}
+                      ) : (
+                        <span className="text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                          {en ? 'Needs sinan-agent' : '需 sinan-agent'}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  {CLI_AGENTS.filter((a) => enabledAgents.includes(a.id) && a.runnable && !installedNames.has(a.name)).map(
+                    (a) => {
+                      const busy = installingAgent === a.id;
+                      const canInstall = canInstallOverSsh && installable.has(a.id);
+                      return (
+                        <div key={`m-${a.id}`} className="px-3.5 py-3 flex items-center gap-2.5">
+                          <div className="flex-1 min-w-0">
+                            <div className="text-[14px] font-semibold" style={{ color: 'var(--fg-2)' }}>
+                              {a.name}
+                            </div>
+                            <div className="text-[11px] mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                              {en ? 'Not installed' : '未安装'}
+                            </div>
+                          </div>
+                          {canInstall ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setInstallAgent({ id: a.id, name: a.name })}
+                              className="min-h-[34px] px-3 rounded-xl text-[12px] font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+                              style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                            >
+                              {busy ? (en ? 'Installing…' : '安装中…') : (en ? 'Install' : '安装')}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                              {canInstallOverSsh ? (en ? 'Manual install' : '需手动安装') : ''}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    },
+                  )}
                 </div>
-              ) : (
-                <div className="py-6 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'No managed agents detected' : '未探测到受管 Agent'}
-                </div>
-              )}
-              {off && (
-                <div className="pb-2.5 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'Device offline, live probe unavailable' : '设备离线，实时探针检测不可用'}
-                </div>
-              )}
-            </div>
-          )}
+                {(dev.agents || []).length === 0 && (
+                  <div className="px-3.5 pb-3 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                    {agentsScanBusy
+                      ? (en ? 'Scanning…' : '探测中…')
+                      : off
+                        ? (en ? 'Device offline' : '设备离线')
+                        : (en ? 'Nothing detected yet — press Scan' : '还没探测到，点「重新探测」')}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          <ConfirmDialog
+            open={!!installAgent}
+            title={en ? `Install ${installAgent?.name || ''}?` : `安装 ${installAgent?.name || ''}？`}
+            description={
+              installAgent
+                ? en
+                  ? `Runs the official install command over SSH on ${dev.name}. This changes that computer.`
+                  : `会通过 SSH 在 ${dev.name} 上执行官方安装命令，会改动那台电脑。`
+                : undefined
+            }
+            confirmLabel={en ? 'Install' : '安装'}
+            lang={lang}
+            onCancel={() => setInstallAgent(null)}
+            onConfirm={() => {
+              const target = installAgent;
+              setInstallAgent(null);
+              if (target) void installAgentCli(target.id);
+            }}
+          />
 
           {section === 'sessions' && (
             <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
