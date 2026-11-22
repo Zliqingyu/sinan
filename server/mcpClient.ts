@@ -37,8 +37,10 @@ function baseHeaders(cfg: McpServerConfig, extra: Record<string, string> = {}): 
 
 /** 一次 stdio 会话：起进程、跑完、关掉。 */
 async function withStdio<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, timeoutMs = 30_000): Promise<T> {
+  const env = { ...process.env, ...(cfg.env || {}) };
+  delete env.SINAN_API_TOKEN;
   const child = spawn(cfg.command, cfg.args || [], {
-    env: { ...process.env, ...(cfg.env || {}) },
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -257,8 +259,10 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
 
   let endpoint = '';
   let endpointResolve: () => void = () => {};
-  const endpointReady = new Promise<void>((resolve) => {
+  let endpointReject: (err: Error) => void = () => {};
+  const endpointReady = new Promise<void>((resolve, reject) => {
     endpointResolve = resolve;
+    endpointReject = reject;
   });
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 1;
@@ -287,6 +291,7 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
   }).catch(() => {
     for (const p of pending.values()) p.reject(new Error('MCP SSE closed'));
     pending.clear();
+    endpointReject(new Error('MCP SSE closed before endpoint'));
   });
 
   try {

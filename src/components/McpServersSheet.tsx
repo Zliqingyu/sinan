@@ -76,6 +76,22 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
       );
       return;
     }
+    if (transport !== 'stdio') {
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        onToast(en ? 'Invalid MCP URL' : 'MCP 地址格式不对', 'err');
+        return;
+      }
+      const privateHost =
+        /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(parsed.hostname) ||
+        parsed.hostname.endsWith('.local');
+      if (parsed.protocol !== 'https:' && !privateHost) {
+        onToast(en ? 'Public MCP endpoints must use https' : '公网 MCP 请用 https，避免明文发送密钥', 'err');
+        return;
+      }
+    }
     const id = draft.id || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
     try {
       await apiFetch('/api/mcp/servers', {
