@@ -7,9 +7,12 @@ import type { Lang } from '../i18n/translations';
 interface McpServer {
   id: string;
   name: string;
+  transport?: 'stdio' | 'http' | 'sse';
   command: string;
   args: string[];
   env: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
   enabled: boolean;
 }
 
@@ -20,7 +23,7 @@ interface Props {
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
 }
 
-const emptyDraft = () => ({ id: '', name: '', command: '', args: '', env: '' });
+const emptyDraft = () => ({ id: '', name: '', transport: 'stdio' as 'stdio' | 'http' | 'sse', command: '', args: '', env: '', url: '', headers: '' });
 
 export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast }) => {
   const en = lang === 'en';
@@ -28,6 +31,7 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
   const [draft, setDraft] = useState(emptyDraft());
   const [testingId, setTestingId] = useState<string | null>(null);
   const [toolCounts, setToolCounts] = useState<Record<string, number | string>>({});
+  const nativeOnlyRemote = Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
 
   const load = useCallback(async () => {
     try {
@@ -56,9 +60,20 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
 
   const save = async () => {
     const name = draft.name.trim();
+    const transport = nativeOnlyRemote ? (draft.transport === 'sse' ? 'sse' : 'http') : draft.transport;
     const command = draft.command.trim();
-    if (!name || !command) {
-      onToast(en ? 'Name and command are required' : '名称和命令必填', 'err');
+    const url = draft.url.trim();
+    if (!name || (transport === 'stdio' ? !command : !url)) {
+      onToast(
+        en
+          ? transport === 'stdio'
+            ? 'Name and command are required'
+            : 'Name and URL are required'
+          : transport === 'stdio'
+            ? '名称和命令必填'
+            : '名称和 URL 必填',
+        'err',
+      );
       return;
     }
     const id = draft.id || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
@@ -68,9 +83,12 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
         body: JSON.stringify({
           id,
           name,
-          command,
-          args: draft.args.trim() ? draft.args.trim().split(/\s+/) : [],
-          env: parseEnv(draft.env),
+          transport,
+          command: transport === 'stdio' ? command : '',
+          args: transport === 'stdio' && draft.args.trim() ? draft.args.trim().split(/\s+/) : [],
+          env: transport === 'stdio' ? parseEnv(draft.env) : {},
+          url: transport === 'stdio' ? '' : url,
+          headers: transport === 'stdio' ? {} : parseEnv(draft.headers),
           enabled: true,
         }),
       });
@@ -119,8 +137,8 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
       <div className="p-4 space-y-3">
         <p className="text-[11.5px] leading-4" style={{ color: 'var(--fg-3)' }}>
           {en
-            ? 'MCP servers run on the hub computer and expose tools to Chat. Only add ones you trust.'
-            : 'MCP 服务器运行在 hub 电脑上，聊天时模型可以调用它们的工具。只添加你信任的服务。'}
+            ? 'Local MCP runs on the hub; HTTP / SSE connect to remote MCP servers. Phones can only use remote ones. Only add servers you trust.'
+            : '本地 MCP 在 hub 电脑上运行；HTTP / SSE 可以接远程 MCP。手机端只能用远程。只添加你信任的服务。'}
         </p>
 
         <div className="space-y-2">
@@ -136,7 +154,9 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
                     {s.name}
                   </div>
                   <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
-                    {s.command} {s.args.join(' ')}
+                    {s.transport === 'http' || s.transport === 'sse'
+                      ? `${s.transport.toUpperCase()} · ${s.url || ''}`
+                      : `${s.command} ${s.args.join(' ')}`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -183,6 +203,31 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
           <div className="text-[12px] font-semibold" style={{ color: 'var(--fg-2)' }}>
             {en ? 'Add server' : '添加服务器'}
           </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ['stdio', en ? 'Local' : '本地'],
+                ['http', 'HTTP'],
+                ['sse', 'SSE'],
+              ] as const
+            )
+              .filter(([k]) => !nativeOnlyRemote || k !== 'stdio')
+              .map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setDraft((d) => ({ ...d, transport: k }))}
+                  className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
+                  style={{
+                    borderColor: draft.transport === k ? 'var(--accent)' : 'var(--divider)',
+                    background: draft.transport === k ? 'var(--accent-weak)' : 'var(--input)',
+                    color: draft.transport === k ? 'var(--accent)' : 'var(--fg-2)',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+          </div>
           <input
             value={draft.name}
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
@@ -190,28 +235,50 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
             className="w-full min-h-[40px] px-3 rounded-xl border text-[13px] outline-none"
             style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
           />
-          <input
-            value={draft.command}
-            onChange={(e) => setDraft((d) => ({ ...d, command: e.target.value }))}
-            placeholder={en ? 'Command (e.g. npx)' : '命令（例如 npx）'}
-            className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <input
-            value={draft.args}
-            onChange={(e) => setDraft((d) => ({ ...d, args: e.target.value }))}
-            placeholder={en ? 'Arguments (space separated)' : '参数（空格分隔）'}
-            className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <textarea
-            value={draft.env}
-            onChange={(e) => setDraft((d) => ({ ...d, env: e.target.value }))}
-            placeholder={en ? 'Env, one KEY=VALUE per line (optional)' : '环境变量，每行 KEY=VALUE（可选）'}
-            rows={3}
-            className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] outline-none resize-y"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
+          {draft.transport === 'stdio' ? (
+            <>
+              <input
+                value={draft.command}
+                onChange={(e) => setDraft((d) => ({ ...d, command: e.target.value }))}
+                placeholder={en ? 'Command (e.g. npx)' : '命令（例如 npx）'}
+                className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <input
+                value={draft.args}
+                onChange={(e) => setDraft((d) => ({ ...d, args: e.target.value }))}
+                placeholder={en ? 'Arguments (space separated)' : '参数（空格分隔）'}
+                className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <textarea
+                value={draft.env}
+                onChange={(e) => setDraft((d) => ({ ...d, env: e.target.value }))}
+                placeholder={en ? 'Env, one KEY=VALUE per line (optional)' : '环境变量，每行 KEY=VALUE（可选）'}
+                rows={3}
+                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] outline-none resize-y"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+            </>
+          ) : (
+            <>
+              <input
+                value={draft.url}
+                onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
+                placeholder={en ? 'MCP URL (https://…/mcp)' : 'MCP 地址（https://…/mcp）'}
+                className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <textarea
+                value={draft.headers}
+                onChange={(e) => setDraft((d) => ({ ...d, headers: e.target.value }))}
+                placeholder={en ? 'Headers, one KEY=VALUE per line (optional)' : '请求头，每行 KEY=VALUE（可选）'}
+                rows={3}
+                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] outline-none resize-y"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+            </>
+          )}
           <button
             type="button"
             onClick={() => void save()}

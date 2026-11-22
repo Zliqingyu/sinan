@@ -1126,8 +1126,9 @@ app.get('/api/mcp/servers', requireAuth, (_req, res) => {
 
 app.post('/api/mcp/servers', requireAuth, (req, res) => {
   const body = (req.body || {}) as Partial<McpServerConfig> & { id?: string };
-  if (!body.id || !body.command) {
-    res.status(400).json({ error: 'Missing id or command' });
+  const remote = body.transport === 'http' || body.transport === 'sse';
+  if (!body.id || (remote ? !body.url : !body.command)) {
+    res.status(400).json({ error: 'Missing id, command or url' });
     return;
   }
   const saved = upsertMcpServer({ ...body, id: body.id });
