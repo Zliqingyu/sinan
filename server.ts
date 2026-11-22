@@ -31,6 +31,7 @@ import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImpor
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
+import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -635,6 +636,7 @@ app.put('/api/devices/:id', requireAuth, (req, res) => {
 app.delete('/api/devices/:id', requireAuth, (req, res) => {
   if (req.params.id.startsWith('auto-')) dismissAutoDevice(req.params.id);
   closeRemoteTunnel(req.params.id);
+  stopStdioAgent(req.params.id);
   disconnectAgent(req.params.id);
   deleteDevice(req.params.id);
   res.json({ ok: true });
@@ -737,6 +739,12 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
 app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
   try {
     const result = await installAgentOverSsh(req.params.id, listeningPort, getRequestOrigin(req));
+    if (result.mode === 'stdio') {
+      closeRemoteTunnel(req.params.id);
+      await startStdioAgent(req.params.id, broadcast);
+    } else {
+      stopStdioAgent(req.params.id);
+    }
     const updated = getDevicePublic(req.params.id);
     if (updated) broadcast({ type: 'device:updated', payload: updated });
     appendAudit({ t: '刚刚', dev: updated?.name || req.params.id, act: 'SSH 接入远程智能体', res: 'ok' });
@@ -1484,6 +1492,16 @@ async function startServer() {
         .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));
     };
     setTimeout(runAutoImport, 1500);
+    // hub 重启后重新拉起走 SSH stdio 的 agent
+    setTimeout(() => {
+      for (const d of listDevices()) {
+        if (d.stdioAgent) {
+          void startStdioAgent(d.id, broadcast).catch(() => {
+            // 下一轮由设备重试
+          });
+        }
+      }
+    }, 2000);
     // hub 重启后把上次接入时建的反向隧道补回来
     setTimeout(() => {
       for (const d of listDevices()) {

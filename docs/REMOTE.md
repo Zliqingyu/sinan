@@ -6,43 +6,42 @@
 
 前提：A 能 SSH 到 B（`~/.ssh/config`、Tailscale 或手动加过主机），B 上有 Node.js 18+。
 
-在 A 的设备页打开 B → 点「接入」。A 会：
+在 A 的设备页打开 B → 点「接入」。A 会先用 B 试连 A 的地址（你打开 A 用的地址、局域网 IP、Tailscale IP）：
 
-1. 用现有的 SSH 密钥登录 B；
-2. 先让 B 试连 A 的地址；能直连就直接连，**B 上不开任何端口**；
-3. 直连不了（两边都在 NAT 后面）才建一条只监听 B 的 `127.0.0.1` 的临时转发端口，不是对外开放的端口；
-4. 把司南的接入端写到 B 的 `~/.sinan-agent/agent.mjs`；
-5. 装成开机自启：Linux 用 systemd 用户服务，macOS 用 LaunchAgent，Windows 用登录计划任务；没有对应机制就退到后台进程；
-6. 用一次性配对码让 B 连回来。
+- **B 能连到 A**：让 B 主动连 A，装成开机服务（Linux systemd / macOS LaunchAgent / Windows 计划任务）。B 上不开任何端口。
+- **B 连不到 A**（两边都在 NAT 后面）：不装服务、不开端口。A 以后通过 SSH 在 B 上直接运行 `node ~/.sinan-agent/agent.mjs --stdio`，消息走 SSH 的 stdin/stdout。B 上只留一个 `agent.mjs`。
 
-整个过程是固定脚本，不调用任何模型，不消耗 token。装完后 B 会出现在 A 的设备列表里，和本机安装的一样，Chat、远程智能体、文件、终端都能用。
+两种情况都不需要 B 对外开放端口，也不需要域名。整个过程是固定脚本，不调用模型，不消耗 token。接入后 Chat、远程智能体、文件、终端都能用。
 
 **B 上留下了什么**
 
-- `~/.sinan-agent/agent.mjs`
-- Linux：`~/.config/systemd/user/sinan-agent-remote.service`
-- macOS：`~/Library/LaunchAgents/app.sinan.agent-remote.plist`
-- Windows：`SinanAgentRemote` 计划任务 + `%USERPROFILE%\.sinan-agent\agent-remote.cmd`
+- 第一种：`~/.sinan-agent/agent.mjs` + systemd / LaunchAgent / 计划任务
+- 第二种：只有 `~/.sinan-agent/agent.mjs`（没有服务、没有监听端口）
 
-不用了可以手动删：
+卸载：
 
 ```bash
-# Linux
+# Linux（第一种）
 systemctl --user disable --now sinan-agent-remote
 rm -f ~/.config/systemd/user/sinan-agent-remote.service
 rm -rf ~/.sinan-agent
 ```
 
 ```powershell
-# Windows
+# Windows（第一种）
 schtasks /Delete /TN SinanAgentRemote /F
 Remove-Item -Recurse -Force "$env:USERPROFILE\.sinan-agent"
 ```
 
 ```bash
-# macOS
+# macOS（第一种）
 launchctl unload ~/Library/LaunchAgents/app.sinan.agent-remote.plist
 rm -f ~/Library/LaunchAgents/app.sinan.agent-remote.plist
+rm -rf ~/.sinan-agent
+```
+
+```bash
+# 第二种：直接删掉即可（A 下次连接会失败，设备显示离线）
 rm -rf ~/.sinan-agent
 ```
 
@@ -66,8 +65,8 @@ A 能 SSH 到 B 时，B 会自动出现在设备列表（来自 `~/.ssh/config` 
 
 - B 没有 Node.js 时，「接入」会直接报错并提示先装 Node。
 - Windows 的「接入」是尽力而为（计划任务），没有在真机验证过；Linux 已验证，macOS 逻辑同 Linux 但未实测。
-- 反向隧道依赖 SSH 允许 TCP 转发（默认允许）。关掉了就退回情况 2：让 B 自己连 A。
-- 隧道端口只绑在 B 的 `127.0.0.1`，随机挑选，连接断开就释放；B 不监听任何对外端口。
+- A 通过 SSH 直接跑 agent 时，SSH 断开会话就断；A 会自动重连，B 上不需要做任何事。
+- 第二种模式 B 不装服务、不开端口，只依赖 A 能 SSH 进来。
 - 只有 SSH 的设备，终端走 SSH；接入后的设备，优先 SSH，SSH 不通时走司南自己的终端通道。
 
 ## 安全

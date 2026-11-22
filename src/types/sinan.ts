@@ -85,6 +85,7 @@ export interface Device {
   remoteHostname?: string;
   tunnelPort?: number;
   agentRemote?: boolean;
+  stdioAgent?: boolean;
   workdirs: string[];
   manual?: boolean;
   isReal?: boolean;

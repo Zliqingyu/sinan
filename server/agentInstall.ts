@@ -39,7 +39,7 @@ function hubHostCandidates(origin?: string): string[] {
 export interface InstallResult {
   already?: boolean;
   remotePort: number;
-  mode: 'systemd' | 'launchd' | 'scheduled' | 'background';
+  mode: 'systemd' | 'launchd' | 'scheduled' | 'background' | 'stdio';
   nodePath: string;
 }
 
@@ -110,22 +110,26 @@ async function installPosix(
     }
   }
 
-  let remotePort = 0;
-  let wsUrl = '';
-  if (directHost) {
-    wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
-  } else {
-    remotePort = await ensureRemoteTunnel(deviceId, 0, hubPort);
-    wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
-  }
-
   const dir = `${home}/.sinan-agent`;
   const agentPath = `${dir}/agent.mjs`;
   const q = shQuote;
-  const execLine = `${q(nodePath)} ${q(agentPath)} --hub ${q(wsUrl)} --code ${q(code)}`;
-
   await runLogin(deviceId, `mkdir -p ${q(dir)}`, 10000);
   await sftpWriteFile(deviceId, agentPath, Buffer.from(agentSource, 'utf8'));
+
+  if (!directHost) {
+    // B 连不到 A：不装常驻服务、不开任何端口，A 以后通过 SSH 直接跑这个脚本
+    await runLogin(
+      deviceId,
+      `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; systemctl --user disable --now sinan-agent-remote >/dev/null 2>&1 || true; rm -f ${q(`${home}/.config/systemd/user/sinan-agent-remote.service`)}; systemctl --user daemon-reload >/dev/null 2>&1 || true; launchctl unload ${q(`${home}/Library/LaunchAgents/app.sinan.agent-remote.plist`)} >/dev/null 2>&1 || true; rm -f ${q(`${home}/Library/LaunchAgents/app.sinan.agent-remote.plist`)}`,
+      20000,
+    );
+    await markInstalled(deviceId, 0, true);
+    return { remotePort: 0, mode: 'stdio', nodePath };
+  }
+
+  const remotePort = 0;
+  const wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
+  const execLine = `${q(nodePath)} ${q(agentPath)} --hub ${q(wsUrl)} --code ${q(code)}`;
 
   if (uname === 'Darwin') {
     const plistPath = `${home}/Library/LaunchAgents/app.sinan.agent-remote.plist`;
@@ -145,7 +149,7 @@ async function installPosix(
     await sftpWriteFile(deviceId, plistPath, Buffer.from(plist, 'utf8'));
     const load = await runLogin(deviceId, `launchctl unload ${q(plistPath)} 2>/dev/null; launchctl load -w ${q(plistPath)}`, 20000);
     if (load.exitCode === 0) {
-      await markInstalled(deviceId, remotePort);
+      await markInstalled(deviceId, remotePort, false);
       return { remotePort, mode: 'launchd', nodePath };
     }
   } else {
@@ -168,7 +172,7 @@ WantedBy=default.target
       30000,
     );
     if (enable.exitCode === 0) {
-      await markInstalled(deviceId, remotePort);
+      await markInstalled(deviceId, remotePort, false);
       return { remotePort, mode: 'systemd', nodePath };
     }
   }
@@ -177,7 +181,7 @@ WantedBy=default.target
   const launch = `mkdir -p ${q(dir)}; setsid nohup ${execLine} > ${q(`${dir}/agent-remote.log`)} 2>&1 < /dev/null &`;
   const bg = await runLogin(deviceId, launch, 15000);
   if (bg.exitCode !== 0) throw new Error(bg.output || '远程启动 agent 失败');
-  await markInstalled(deviceId, remotePort);
+  await markInstalled(deviceId, remotePort, false);
   return { remotePort, mode: 'background', nodePath };
 }
 
@@ -210,21 +214,21 @@ async function installWindows(
       // try next
     }
   }
-  let remotePort = 0;
-  let wsUrl = '';
-  if (directHost) {
-    wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
-  } else {
-    remotePort = await ensureRemoteTunnel(deviceId, 0, hubPort);
-    wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
-  }
-
   const dir = `${home}\\.sinan-agent`;
   const dirSftp = dir.replace(/\\/g, '/');
   const agentPath = `${dir}\\agent.mjs`;
 
   await ps(`New-Item -ItemType Directory -Force -Path ${psQuote(dir)} | Out-Null`);
   await sftpWriteFile(deviceId, `${dirSftp}/agent.mjs`, Buffer.from(agentSource, 'utf8'));
+
+  if (!directHost) {
+    await ps(`schtasks /Delete /TN SinanAgentRemote /F 2>$null | Out-Null`, 15000);
+    await markInstalled(deviceId, 0, true);
+    return { remotePort: 0, mode: 'stdio', nodePath };
+  }
+
+  const remotePort = 0;
+  const wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
 
   const cmdPath = `${dir}\\agent-remote.cmd`;
   const cmd = `@echo off\r\n"${nodePath}" "${agentPath}" --hub "${wsUrl}" --code "${code}"\r\n`;
@@ -234,12 +238,15 @@ async function installWindows(
     `schtasks /Create /TN SinanAgentRemote /TR ${psQuote(cmdPath)} /SC ONLOGON /F | Out-Null; schtasks /Run /TN SinanAgentRemote | Out-Null`,
     30000,
   );
-  await markInstalled(deviceId, remotePort);
+  await markInstalled(deviceId, remotePort, false);
   return { remotePort, mode: 'scheduled', nodePath };
 }
 
-async function markInstalled(deviceId: string, remotePort: number): Promise<void> {
+async function markInstalled(deviceId: string, remotePort: number, stdio: boolean): Promise<void> {
   const device = getDevicePublic(deviceId);
   if (!device) return;
-  upsertDevice({ ...device, tunnelPort: remotePort || undefined, agentRemote: true }, { isReal: true });
+  upsertDevice(
+    { ...device, tunnelPort: remotePort || undefined, agentRemote: true, stdioAgent: stdio || undefined },
+    { isReal: true },
+  );
 }

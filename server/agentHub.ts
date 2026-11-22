@@ -329,6 +329,7 @@ export function attachAgentSocket(
         remoteHostname: hostname,
         tunnelPort: sshHost?.tunnelPort,
         agentRemote: sshHost?.agentRemote,
+        stdioAgent: sshHost?.stdioAgent,
         manual: sshHost?.manual,
         authType: sshHost?.authType,
         workdirs,
@@ -736,6 +737,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
+import readline from 'node:readline';
 
 const args = process.argv.slice(2);
 function getArg(name) {
@@ -747,6 +749,12 @@ const HUB_URLS = args.reduce((acc, a, i) => (a === '--hub' && args[i + 1] ? acc.
 if (!HUB_URLS.length && process.env.SINAN_HUB) HUB_URLS.push(process.env.SINAN_HUB);
 const HUB_URL = HUB_URLS[0] || '';
 const PAIR_CODE = getArg('code') || process.env.SINAN_CODE || '';
+const STDIO = args.includes('--stdio');
+if (STDIO) {
+  const toErr = (...a) => process.stderr.write(a.map((x) => String(x)).join(' ') + '\\n');
+  console.log = toErr;
+  console.info = toErr;
+}
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
 
@@ -1085,6 +1093,49 @@ function scheduleRetry(hubUrl, delayMs) {
   }, delayMs);
 }
 
+function connectStdio(outbox) {
+  const listeners = { message: [], close: [] };
+  let sessionKey = null;
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', (line) => {
+    const raw = line.trim();
+    if (!raw) return;
+    for (const fn of listeners.message) {
+      try { fn(raw); } catch {}
+    }
+  });
+  rl.on('close', () => {
+    for (const fn of listeners.close) {
+      try { fn(); } catch {}
+    }
+  });
+  const api = {
+    setSessionKey: (k) => { sessionKey = k; },
+    flushOutbox: () => { for (const ev of outbox.events) api.sendJson(ev); },
+    sendJson: (obj) => {
+      try {
+        let payload = obj;
+        if (obj && obj.type === 'sinan:event' && !obj.id) {
+          obj.id = 'ev-' + Date.now().toString(36) + '-' + (++outbox.seq);
+          outbox.events.push(obj);
+          if (outbox.events.length > 500) outbox.events.shift();
+        }
+        if (sessionKey) {
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', sessionKey, iv);
+          const ct = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+          payload = { type: 'enc', iv: iv.toString('base64'), ct: ct.toString('base64'), tag: cipher.getAuthTag().toString('base64') };
+        }
+        process.stdout.write(JSON.stringify(payload) + '\\n');
+      } catch {}
+    },
+    close: () => { try { process.stdin.pause(); } catch {} process.exit(0); },
+    onMessage: (fn) => listeners.message.push(fn),
+    onClose: (fn) => listeners.close.push(fn),
+  };
+  return Promise.resolve(api);
+}
+
 async function startLink(hub) {
   const cfg = loadCfg();
   const entry = (cfg.hubs || []).find((h) => h.hub === hub) || {};
@@ -1093,7 +1144,7 @@ async function startLink(hub) {
 
   console.log('[sinan-agent] Connecting to', hub);
   const outbox = { events: [], seq: 0 };
-  const ws = await connectWs(hub, outbox);
+  const ws = STDIO ? await connectStdio(outbox) : await connectWs(hub, outbox);
   let hbTimer = null;
   let livenessTimer = null;
   let lastMsgAt = Date.now();
@@ -1960,6 +2011,7 @@ async function startLink(hub) {
   ws.onClose(() => {
     if (hbTimer) clearInterval(hbTimer);
     if (livenessTimer) clearInterval(livenessTimer);
+    if (STDIO) process.exit(0);
     if (noCreds || authFailed) {
       if (authFailed) console.error('[sinan-agent] Stopped retrying', hub, '— token/code problem, re-pair or revoke check');
       return;
@@ -1971,15 +2023,23 @@ async function startLink(hub) {
 
 const BOOT_CFG = loadCfg();
 const TARGET_HUBS = HUB_URLS.length ? HUB_URLS : (BOOT_CFG.hubs || []).map((h) => h.hub);
-if (!TARGET_HUBS.length) {
-  console.error('Missing --hub wss://<host>/ws/agent');
-  process.exit(1);
-}
-for (const hub of TARGET_HUBS) {
+if (STDIO) {
+  const hub = TARGET_HUBS[0] || 'stdio://local';
   void startLink(hub).catch((err) => {
-    console.error('[sinan-agent] Fatal for', hub, ':', err.message);
-    scheduleRetry(hub, 5000);
+    console.error('[sinan-agent] Fatal (stdio):', err.message);
+    process.exit(1);
   });
+} else {
+  if (!TARGET_HUBS.length) {
+    console.error('Missing --hub wss://<host>/ws/agent');
+    process.exit(1);
+  }
+  for (const hub of TARGET_HUBS) {
+    void startLink(hub).catch((err) => {
+      console.error('[sinan-agent] Fatal for', hub, ':', err.message);
+      scheduleRetry(hub, 5000);
+    });
+  }
 }
 `;
 }
