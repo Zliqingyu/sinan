@@ -2201,18 +2201,31 @@ export async function testProviderConnection(
     if (provider.protocol === 'openai-chat' || provider.protocol === 'openai-responses') {
       url = `${baseUrl}/models`;
       headers.Authorization = `Bearer ${apiKey}`;
+      Object.assign(headers, gatewaySessionHeaders(url));
     } else if (provider.protocol === 'anthropic-messages') {
-      url = `${baseUrl}/messages`;
+      url = baseUrl.endsWith('/messages')
+        ? baseUrl
+        : baseUrl.endsWith('/v1')
+          ? `${baseUrl}/messages`
+          : `${baseUrl}/v1/messages`;
       method = 'POST';
       headers['Content-Type'] = 'application/json';
       Object.assign(headers, anthropicAuthHeaders(apiKey));
+      Object.assign(headers, gatewaySessionHeaders(url));
       body = JSON.stringify({
         model: provider.models[0]?.id || 'claude-sonnet-4-5',
         max_tokens: 4,
         messages: [{ role: 'user', content: 'ping' }],
       });
     } else {
-      url = `${baseUrl}/models?key=${encodeURIComponent(apiKey)}`;
+      // Gemini 没有稳定的 models 列表接口（自建网关常见 404），用一次 1 token 的生成请求探活
+      const model = provider.models[0]?.id || 'gemini-2.5-flash';
+      url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      method = 'POST';
+      headers['Content-Type'] = 'application/json';
+      Object.assign(headers, gatewayBearer(url, apiKey));
+      Object.assign(headers, gatewaySessionHeaders(url));
+      body = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }], generationConfig: { maxOutputTokens: 1 } });
     }
 
     await assertSafeExternalUrl(url);
