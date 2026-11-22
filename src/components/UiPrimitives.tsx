@@ -13,9 +13,9 @@ export const CH_LABEL: Record<string, string> = {
   离线: '离线',
 };
 
-export function channelBadgeStyle(ch: DeviceChannel): { bg: string; fg: string } {
-  if (ch === 'LAN' || ch === 'Tunnel' || ch === 'Tailscale') return { bg: 'var(--ok-weak)', fg: 'var(--ok)' };
-  if (ch === '公网' || ch === 'Relay') return { bg: 'var(--warn-weak)', fg: 'var(--warn)' };
+export function channelBadgeStyle(ch: DeviceChannel | string): { bg: string; fg: string } {
+  if (ch === 'LAN' || ch === 'Tunnel' || ch === 'Tailscale' || ch === 'direct' || ch === 'mesh') return { bg: 'var(--ok-weak)', fg: 'var(--ok)' };
+  if (ch === '公网' || ch === 'Relay' || ch === 'reverse') return { bg: 'var(--warn-weak)', fg: 'var(--warn)' };
   if (ch === 'SSH') return { bg: 'var(--accent-weak)', fg: 'var(--accent)' };
   return { bg: 'var(--offline-weak)', fg: 'var(--offline)' };
 }

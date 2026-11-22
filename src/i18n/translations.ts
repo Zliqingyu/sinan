@@ -91,6 +91,9 @@ export function chLabel(lang: Lang, ch: DeviceChannel | string): string {
   if (lang === 'zh') {
     const map: Record<string, string> = {
       LAN: '局域网',
+      direct: '直连',
+      mesh: '组网',
+      reverse: '反向隧道',
       Tunnel: '隧道 / 内网穿透',
       公网: '公网',
       Relay: '中继',
@@ -101,6 +104,9 @@ export function chLabel(lang: Lang, ch: DeviceChannel | string): string {
   }
   const map: Record<string, string> = {
     LAN: 'LAN',
+    direct: 'Direct',
+    mesh: 'Mesh',
+    reverse: 'Reverse tunnel',
     Tunnel: '隧道 / 内网穿透',
     公网: 'Public',
     Relay: 'Relay',

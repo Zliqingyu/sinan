@@ -38,6 +38,7 @@ import {
   getSinanSession,
   issuePairingCode,
   listDevices,
+  listNetworkChannels,
   listPresets,
   listProvidersMasked,
   setKv,
@@ -956,7 +957,7 @@ app.put('/api/channels', requireAuth, (req, res) => {
 });
 
 app.post('/api/channels/:id/probe', requireAuth, async (req, res) => {
-  const channels = getKv<NetworkChannelConfig[]>('channels') || [];
+  const channels = listNetworkChannels();
   const ch = channels.find((c) => c.id === req.params.id);
   if (!ch) {
     res.status(404).json({ error: 'Channel not found' });
@@ -979,7 +980,7 @@ app.post('/api/channels/:id/probe', requireAuth, async (req, res) => {
   }
 
   if (latencyMs === undefined) {
-    latencyMs = ch.kind === 'LAN' ? 3 : 28;
+    latencyMs = ch.kind === 'direct' ? 3 : ch.kind === 'mesh' ? 30 : 70;
   }
 
   const next = channels.map((c) =>

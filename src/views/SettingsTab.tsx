@@ -46,6 +46,7 @@ import type {
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
 import { apiFetch, getHubBase } from '../utils/apiClient';
+import { matchesKind } from '../utils/channels';
 
 export interface ManualHostInput {
   name: string;
@@ -306,7 +307,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // Layer-1 Network Channel modal state
   const [netAddOpen, setNetAddOpen] = useState(false);
-  const [netKind, setNetKind] = useState<NetworkChannelKind>('Tunnel');
+  const [netKind, setNetKind] = useState<NetworkChannelKind>('direct');
   const [netName, setNetName] = useState('');
   const [netEndpoint, setNetEndpoint] = useState('');
   const [netAuthToken, setNetAuthToken] = useState('');
@@ -316,7 +317,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // Layer-2 Device Endpoint modal state
   const [epAddOpen, setEpAddOpen] = useState(false);
   const [epDevId, setEpDevId] = useState('');
-  const [epChannel, setEpChannel] = useState<DeviceChannel>('Relay');
+  const [epChannel, setEpChannel] = useState<DeviceChannel>('direct');
   const [epLabel, setEpLabel] = useState('');
   const [epUrl, setEpUrl] = useState('');
   const [epMakeActive, setEpMakeActive] = useState(true);
@@ -394,7 +395,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   /* ---------------- 1.5 Channels & Device Endpoints ---------------- */
   if (route.view === 'channels') {
     const openAddNet = () => {
-      setNetKind('Tunnel');
+      setNetKind('direct');
       setNetName('');
       setNetEndpoint('');
       setNetAuthToken('');
@@ -405,7 +406,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
     const openAddEp = (presetDevId?: string) => {
       setEpDevId(presetDevId || devices[0]?.id || '');
-      setEpChannel('Relay');
+      setEpChannel('direct');
       setEpLabel('');
       setEpUrl('');
       setEpMakeActive(true);
@@ -413,48 +414,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       setEpAddOpen(true);
     };
 
-    const netEndpointLabel: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
-      Tunnel: '隧道服务地址',
-      Tailscale: 'Tailscale 控制台 / MagicDNS',
-      Relay: en ? 'WSS URL' : 'WSS 地址',
-      公网: en ? 'Gateway URL' : '入口地址',
-      SSH: en ? 'Bastion Host' : '跳板机地址',
+    const netEndpointLabel: Record<NetworkChannelKind, string> = {
+      direct: en ? 'Address' : '地址',
+      mesh: en ? 'Address (MagicDNS)' : '地址（MagicDNS）',
+      reverse: en ? 'Public entry' : '公网入口',
     };
 
-    const netEndpointPlaceholder: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
-      Tunnel: en ? 'https://your-tunnel-host (frp / ssh -R / cloudflared)' : 'https://你的隧道地址（frp / ssh -R / cloudflared）',
-      Tailscale: en ? 'https://controlplane.tailscale.com (optional)' : 'https://controlplane.tailscale.com（留空用官方）',
-      Relay: 'wss://relay.example.com:8444',
-      公网: 'https://gw.example.com:8444',
-      SSH: 'user@bastion.example.com:22',
-    };
-
-    const netAuthPlaceholder: Record<Exclude<NetworkChannelKind, 'LAN'>, string> = {
-      Tunnel: en ? 'Token (optional)' : 'Token（可选）',
-      Tailscale: en ? 'AuthKey (tskey-auth-..., optional)' : 'AuthKey（tskey-auth-...，可选）',
-      Relay: en ? 'Token (optional)' : 'Token（可选）',
-      公网: en ? 'Token (optional)' : 'Token（可选）',
-      SSH: en ? 'Keychain item (optional)' : 'Keychain 凭据名（可选）',
+    const netEndpointPlaceholder: Record<NetworkChannelKind, string> = {
+      direct: 'http://192.168.1.10:3000',
+      mesh: 'http://my-pc.tailnet-name.ts.net:3000',
+      reverse: en
+        ? 'https://hub.example.com (frp / cloudflared / ngrok / ssh -R)'
+        : 'https://hub.example.com（frp / cloudflared / ngrok / ssh -R）',
     };
 
     const statusText = (ch: NetworkChannelConfig, peerCount: number) => {
       if (!ch.enabled) return en ? 'Off' : '已关闭';
-      if (ch.kind === 'LAN') {
+      if (ch.kind === 'direct') {
         return peerCount
-          ? en ? `Auto-discover · ${peerCount} devices` : `自动发现 · ${peerCount} 设备`
-          : en ? 'Auto-discover' : '自动发现';
+          ? en ? `Direct · ${peerCount} devices` : `直连 · ${peerCount} 台`
+          : en ? 'Direct' : '直连';
       }
-      if (ch.kind === 'Tunnel') {
+      if (ch.kind === 'mesh') {
         return peerCount
-          ? en ? `Peer Map · ${peerCount} nodes` : `Peer Map · ${peerCount} 节点`
-          : en ? 'Signed in' : '已登录';
+          ? en ? `Mesh · ${peerCount} nodes` : `组网 · ${peerCount} 个节点`
+          : en ? 'On the mesh' : '已组网';
       }
-      if (ch.kind === 'Relay') {
-        return peerCount
-          ? en ? `Online · ${peerCount} devices` : `在线 · ${peerCount} 设备`
-          : en ? 'Connected' : '已连接';
-      }
-      return en ? 'Connected' : '已连接';
+      return peerCount
+        ? en ? `Tunnel · ${peerCount} devices` : `隧道 · ${peerCount} 台`
+        : en ? 'Tunnel up' : '隧道在线';
     };
 
     return (
@@ -492,9 +480,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 ? devices.filter(
                     (d) =>
                       d.status === 'online' &&
-                      (d.channel === ch.kind ||
+                      (matchesKind(d.channel, ch.kind) ||
                         d.endpoints.some(
-                          (ep) => ep.channel === ch.kind && (ep.active || ep.latencyMs !== undefined),
+                          (ep) => matchesKind(ep.channel, ch.kind) && (ep.active || ep.latencyMs !== undefined),
                         )),
                   ).length
                 : 0;
@@ -579,8 +567,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
                 <div className="text-[11.5px] leading-4 max-w-sm mx-auto" style={{ color: 'var(--fg-3)' }}>
                   {en
-                    ? 'LAN, relay, Tailscale or a self-hosted tunnel (frp / ssh -R / cloudflared) are added here.'
-                    : '局域网、中继、Tailscale、自建隧道都在这里配置。'}
+                    ? 'Three ways to reach this computer: direct (LAN or public address), mesh (Tailscale), or a reverse tunnel (frp / cloudflared / ngrok).'
+                    : '手机找到这台电脑只有三种方式：直连（局域网或公网地址）、组网（Tailscale）、反向隧道（frp / cloudflared / ngrok）。'}
                 </div>
                 <button
                   type="button"
@@ -720,8 +708,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
                 {en ? 'Type' : '类型'}
               </label>
-              <div className="grid grid-cols-5 gap-1.5">
-                {(['Tunnel', 'Tailscale', 'Relay', '公网', 'SSH'] as const).map((k) => {
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['direct', 'mesh', 'reverse'] as const).map((k) => {
                   const active = netKind === k;
                   return (
                     <button
@@ -738,7 +726,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         color: active ? 'var(--accent)' : 'var(--fg-2)',
                       }}
                     >
-                      {k === 'SSH' ? (en ? 'SSH Bastion' : 'SSH 跳板') : chLabel(lang, k)}
+                      {chLabel(lang, k)}
                     </button>
                   );
                 })}
@@ -756,13 +744,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   setNetErr('');
                 }}
                 placeholder={
-                  netKind === 'Tunnel'
-                    ? (en ? 'e.g. Self-hosted Headscale' : '如 Headscale 自建')
-                    : netKind === 'Relay'
-                      ? (en ? 'e.g. HK Relay' : '如 HK 中继')
-                      : netKind === 'SSH'
-                        ? (en ? 'e.g. Prod Bastion' : '如 生产跳板机')
-                        : (en ? 'e.g. Public Gateway' : '如 公网网关')
+                  netKind === 'direct'
+                    ? (en ? 'e.g. Home LAN' : '如 家里局域网')
+                    : netKind === 'mesh'
+                      ? (en ? 'e.g. Tailscale' : '如 Tailscale')
+                      : (en ? 'e.g. frp tunnel' : '如 frp 隧道')
                 }
                 className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px] outline-none"
                 style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
@@ -771,7 +757,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
             <div>
               <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                {netEndpointLabel[netKind === 'LAN' ? 'Tunnel' : netKind]}
+                {netEndpointLabel[netKind]}
               </label>
               <input
                 value={netEndpoint}
@@ -779,27 +765,36 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   setNetEndpoint(e.target.value);
                   setNetErr('');
                 }}
-                placeholder={netEndpointPlaceholder[netKind === 'LAN' ? 'Tunnel' : netKind]}
+                placeholder={netEndpointPlaceholder[netKind]}
                 className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
                 style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               />
             </div>
 
-            <div>
-              <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                {netKind === 'Tunnel' ? 'AuthKey' : netKind === 'SSH' ? (en ? 'Credential' : '凭据') : 'Token'}
-              </label>
-              <input
-                value={netAuthToken}
-                onChange={(e) => {
-                  setNetAuthToken(e.target.value);
-                  setNetErr('');
-                }}
-                placeholder={netAuthPlaceholder[netKind === 'LAN' ? 'Tunnel' : netKind]}
-                className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-              />
-            </div>
+            {netKind === 'reverse' && (
+              <div>
+                <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Token (optional)' : 'Token（可选）'}
+                </label>
+                <input
+                  value={netAuthToken}
+                  onChange={(e) => {
+                    setNetAuthToken(e.target.value);
+                    setNetErr('');
+                  }}
+                  placeholder={en ? 'relay token, if any' : '中继要求的 token，没有就留空'}
+                  className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                />
+              </div>
+            )}
+            {netKind === 'mesh' && (
+              <p className="text-[11px] leading-4 px-1" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Tailscale is installed and signed in on the computer itself; here you only record its address.'
+                  : 'Tailscale 是装在那台电脑上的，这里只记录它的地址。'}
+              </p>
+            )}
 
             <div className="flex items-center justify-between gap-2 py-1">
               <span className="text-[13.5px]" style={{ color: 'var(--fg)' }}>
@@ -817,31 +812,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <button
               type="button"
               onClick={() => {
-                const resolvedEndpoint =
-                  netKind === 'Tunnel'
-                    ? netEndpoint.trim() || 'controlplane.tailscale.com'
-                    : netEndpoint.trim();
-
-                if (!resolvedEndpoint) {
-                  setNetErr(en ? 'Endpoint URL is required' : '请填写地址');
-                  return;
-                }
-                if (netKind === 'Tunnel' && !netEndpoint.trim() && !netAuthToken.trim()) {
-                  setNetErr(en ? 'Enter Login Server or AuthKey' : '请填写 Login Server 或 AuthKey');
+                const endpoint = netEndpoint.trim();
+                if (!endpoint) {
+                  setNetErr(en ? 'Address is required' : '请填写地址');
                   return;
                 }
                 onAddNetworkChannel({
-                  name:
-                    netName.trim() ||
-                    (netKind === 'Tunnel'
-                      ? netEndpoint.trim()
-                        ? 'Headscale'
-                        : 'Tunnel'
-                      : netKind === 'SSH'
-                        ? (en ? 'SSH Bastion' : 'SSH 跳板')
-                        : `${chLabel(lang, netKind)} ${en ? 'Channel' : '通道'}`),
+                  name: netName.trim() || chLabel(lang, netKind),
                   kind: netKind,
-                  endpoint: resolvedEndpoint.replace(/^https?:\/\//, ''),
+                  endpoint,
                   authToken: netAuthToken.trim() || undefined,
                   enabled: netEnabled,
                 });
@@ -880,8 +859,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
                 {en ? 'Network Type' : '所属网络类型'}
               </label>
-              <div className="grid grid-cols-5 gap-1.5">
-                {(['LAN', 'Tunnel', '公网', 'Relay', 'SSH'] as const).map((ch) => {
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['direct', 'mesh', 'reverse'] as const).map((ch) => {
                   const active = epChannel === ch;
                   return (
                     <button
@@ -2160,7 +2139,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const totalModelCount = providers.filter((p) => p.enabled).reduce((n, p) => n + p.models.length, 0);
   const activeRunCount = sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length;
   const enabledNetCount = networkChannels.filter((c) => c.enabled).length;
-  const tailscaleNetOn = networkChannels.some((c) => c.kind === 'Tunnel' && c.enabled);
+  const meshNetOn = networkChannels.some((c) => c.kind === 'mesh' && c.enabled);
 
   const themeText =
     prefs.theme === 'dark' ? (en ? 'Dark' : '深色') : prefs.theme === 'light' ? (en ? 'Light' : '浅色') : (en ? 'System' : '跟随');
@@ -2313,7 +2292,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               {en ? 'Channel Management' : '通道管理'}
             </div>
             <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {enabledNetCount}/{networkChannels.length} · {tailscaleNetOn ? (en ? 'Tunnel on' : '隧道已连') : (en ? 'Tunnel off' : '隧道已关')}
+              {enabledNetCount}/{networkChannels.length} · {meshNetOn ? (en ? 'mesh on' : '组网在线') : (en ? 'direct only' : '仅直连')}
             </span>
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>

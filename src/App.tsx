@@ -32,6 +32,7 @@ import type {
   TabId,
   ToastItem,
 } from './types/sinan';
+import { matchesKind } from './utils/channels';
 import {
   apiFetch,
   apiUrl,
@@ -1868,7 +1869,7 @@ export default function App() {
             networkChannels={networkChannels}
             onAddNetworkChannel={(ch) => {
               const id = `net-${Date.now().toString(36)}`;
-              const defaultLatency = ch.kind === 'LAN' ? 3 : ch.kind === 'Tunnel' || ch.kind === 'Tailscale' ? 34 : 76;
+              const defaultLatency = ch.kind === 'direct' ? 3 : ch.kind === 'mesh' ? 34 : 76;
               const nextList: NetworkChannelConfig[] = [
                 ...networkChannels,
                 {
@@ -1911,7 +1912,7 @@ export default function App() {
                     if (d.sec.revoked || d.id === 'node-linux-02') return d;
                     const activeEp = d.endpoints.find((ep) => ep.active);
                     if (enabled) {
-                      const matchEp = d.endpoints.find((ep) => ep.channel === target.kind);
+                      const matchEp = d.endpoints.find((ep) => matchesKind(ep.channel, target.kind));
                       if (d.status === 'offline' && matchEp) {
                         const upd: Device = {
                           ...d,

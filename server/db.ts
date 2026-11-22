@@ -308,6 +308,26 @@ export function checkPasscode(passcode: string): boolean {
 }
 
 /* ---------------- Devices ---------------- */
+/**
+ * 通道按「手机怎么找到电脑」只分三类：direct / mesh / reverse。
+ * 老数据里是 LAN / Tunnel / Tailscale / 公网 / Relay / SSH，读的时候做一次归并。
+ */
+export function listNetworkChannels(): NetworkChannelConfig[] {
+  const rows = getKv<NetworkChannelConfig[]>('channels') || [];
+  return rows.map((c) => {
+    const kind = c.kind as string;
+    if (kind === 'direct' || kind === 'mesh' || kind === 'reverse') return c;
+    let next: NetworkChannelConfig['kind'] = 'direct';
+    if (kind === 'Tailscale') next = 'mesh';
+    else if (kind === 'Relay') next = 'reverse';
+    else if (kind === 'Tunnel') {
+      const ep = (c.endpoint || '').toLowerCase();
+      next = /tailscale|headscale|ts\.net/.test(ep) ? 'mesh' : 'reverse';
+    }
+    return { ...c, kind: next };
+  });
+}
+
 export function listDevices(): Device[] {
   const rows = db
     .prepare('SELECT data, password_enc, is_real FROM devices ORDER BY is_real DESC, sort_order ASC')
@@ -804,7 +824,7 @@ export function getBootstrapState(origin: string) {
     snippets: getKv<SnippetItem[]>('snippets') || [],
     knownHosts: getKv<KnownHost[]>('knownHosts') || [],
     connLogs: getKv<ConnLog[]>('connLogs') || [],
-    channels: getKv<NetworkChannelConfig[]>('channels') || [],
+    channels: listNetworkChannels(),
     pairing: dynamicPairing,
   };
 }

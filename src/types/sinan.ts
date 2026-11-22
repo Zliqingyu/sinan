@@ -1,7 +1,23 @@
 export type TabId = 'devices' | 'sinan' | 'chat' | 'settings';
 
-export type DeviceChannel = 'LAN' | 'Tunnel' | 'Tailscale' | '公网' | 'Relay' | 'SSH' | '离线';
-export type NetworkChannelKind = 'LAN' | 'Tunnel' | 'Tailscale' | '公网' | 'Relay' | 'SSH';
+export type DeviceChannel =
+  | 'LAN'
+  | 'Tunnel'
+  | 'Tailscale'
+  | '公网'
+  | 'Relay'
+  | 'SSH'
+  | 'direct'
+  | 'mesh'
+  | 'reverse'
+  | '离线';
+/**
+ * 通道只按「手机怎么找到这台电脑」分类：
+ * direct  直连——局域网 IP 或公网地址 + 端口
+ * mesh    组网——Tailscale / Headscale / ZeroTier 这类覆盖网络
+ * reverse 反向隧道——frp / cloudflared / ngrok / ssh -R，电脑主动连出去
+ */
+export type NetworkChannelKind = 'direct' | 'mesh' | 'reverse';
 export type DeviceStatus = 'online' | 'offline';
 export type HostProtocol = 'SSH' | 'Mosh' | 'Telnet' | 'Serial';
 export type HostAuthType = 'key' | 'password' | 'identity';
