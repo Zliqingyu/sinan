@@ -1096,7 +1096,7 @@ async function startLink(hub) {
         ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'agent:req') {
-      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp' };
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp', opencode: 'opencode', grok: 'grok', copilot: 'copilot', agy: 'agy', mcode: 'mcode' };
       const bin = binMap[msg.agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (!binPath) {
@@ -1174,6 +1174,23 @@ async function startLink(hub) {
         } else if (bin === 'omp') {
           cliArgs = ['-p', clean];
           if (msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
+        } else if (bin === 'opencode') {
+          cliArgs = ['run'];
+          if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
+          cliArgs.push(clean);
+        } else if (bin === 'grok') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('-r', String(msg.resumeId));
+        } else if (bin === 'copilot') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('-r', String(msg.resumeId));
+        } else if (bin === 'agy') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('--conversation', String(msg.resumeId));
+        } else if (bin === 'mcode') {
+          cliArgs = ['exec'];
+          if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
+          cliArgs.push(clean);
         } else {
           cliArgs = [clean];
         }
