@@ -277,7 +277,13 @@ app.get('/api/system/addresses', requireAuth, (_req, res) => {
 });
 
 // 一键自检：给人、给 agent、给 CI 看的健康检查。不需要登录，只返回布尔和计数。
-const SINAN_VERSION = '0.3.2';
+const SINAN_VERSION = (() => {
+  try {
+    return String(JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '0.0.0');
+  } catch {
+    return '0.0.0';
+  }
+})();
 app.get('/api/system/doctor', (_req, res) => {
   type Check = { id: string; ok: boolean; detail: string; hint?: string };
   const checks: Check[] = [];
@@ -341,7 +347,7 @@ app.get('/api/system/doctor', (_req, res) => {
 });
 
 app.get('/api/bootstrap', requireAuth, (req, res) => {
-  res.json(getBootstrapState(getRequestOrigin(req)));
+  res.json({ ...getBootstrapState(getRequestOrigin(req)), version: SINAN_VERSION });
 });
 
 app.put('/api/prefs', requireAuth, (req, res) => {

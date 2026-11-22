@@ -69,6 +69,7 @@ export interface ManualHostInput {
 }
 
 interface SettingsTabProps {
+  appVersion?: string;
   lang: Lang;
   route: Extract<RouteState, { tab: 'settings' }>;
   devices: Device[];
@@ -178,6 +179,7 @@ const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = (
 };
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
+  appVersion = '0.0.0',
   lang,
   route,
   devices,
@@ -2391,7 +2393,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               {en ? 'Version' : '版本'}
             </span>
             <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              v0.3.2
+              v{appVersion}
             </span>
           </div>
 

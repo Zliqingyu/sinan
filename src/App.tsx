@@ -62,6 +62,7 @@ const DEFAULT_PREFS: AppPrefs = {
 };
 
 interface BootstrapPayload {
+  version?: string;
   prefs: AppPrefs;
   chatTabEnabled: boolean;
   devices: Device[];
@@ -100,6 +101,7 @@ export default function App() {
 
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
+  const [appVersion, setAppVersion] = useState('0.0.0');
   const [devices, setDevices] = useState<Device[]>([]);
   const [sessions, setSessions] = useState<SinanSession[]>([]);
   const [audits, setAudits] = useState<AuditEntry[]>([]);
@@ -235,6 +237,7 @@ export default function App() {
         if (!alive) return;
         setPrefs({ ...DEFAULT_PREFS, ...(data.prefs || {}) });
         setChatTabEnabled(data.chatTabEnabled);
+        if (data.version) setAppVersion(data.version);
         setDevices(data.devices || []);
         setProviders(data.providers || []);
         setPresets(data.presets || []);
@@ -1685,6 +1688,7 @@ export default function App() {
 
         {authPhase === 'ready' && route.tab === 'settings' && (
           <SettingsTab
+            appVersion={appVersion}
             lang={prefs.lang}
             route={route}
             devices={devices}
