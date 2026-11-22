@@ -61,6 +61,7 @@ export interface ManualHostInput {
   tags?: string[];
   authType: HostAuthType;
   password?: string;
+  totpSecret?: string;
   jumpHost?: string;
   agentForwarding?: boolean;
   keepAliveSec?: number;
@@ -289,6 +290,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [joinStatus, setJoinStatus] = useState<{ joined: boolean; hub: string }>({ joined: false, hub: '' });
   const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
   const [hostPassword, setHostPassword] = useState('');
+  const [hostTotp, setHostTotp] = useState('');
   const [hostJump, setHostJump] = useState('');
   const [hostAgentFwd, setHostAgentFwd] = useState(false);
   const [hostKeepAlive, setHostKeepAlive] = useState('30');
@@ -358,6 +360,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostKeyId(d.keyId || keychain[0]?.name || '');
     setHostKeyPath(d.keyPath || '');
     setHostPassword(d.password || '');
+    setHostTotp('');
     setHostJump(d.jumpHost || '');
     setHostAgentFwd(Boolean(d.agentForwarding));
     setHostKeepAlive(String(d.keepAliveSec ?? 30));
@@ -409,6 +412,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostKeyId(keychain[0]?.name || 'sinan-ed25519');
     setHostKeyPath('');
     setHostPassword('');
+    setHostTotp('');
     setHostJump('');
     setHostAgentFwd(false);
     setHostKeepAlive('30');
@@ -1837,6 +1841,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     ))}
                 </select>
               )}
+              <input
+                type="password"
+                value={hostTotp}
+                onChange={(e) => setHostTotp(e.target.value)}
+                placeholder={
+                  editingHostObj?.hasTotp
+                    ? en
+                      ? 'TOTP secret saved (leave blank to keep)'
+                      : '已保存 TOTP 密钥（留空则保留）'
+                    : en
+                      ? 'TOTP secret for 2FA (Base32, optional)'
+                      : '2FA TOTP 密钥（Base32，可选）'
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
             </div>
 
             {hostSheetMode === 'add' && hostKeyPath && (
@@ -2013,6 +2033,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       tags: parsedTags,
                       authType: hostAuthType,
                       password: hostPassword,
+                      totpSecret: hostTotp.trim() || undefined,
                       jumpHost: hostJump || undefined,
                       agentForwarding: hostAgentFwd,
                       keepAliveSec: keepAlive,
@@ -2038,6 +2059,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       keyId: hostKeyId,
                       keyPath: hostKeyPath || undefined,
                       ...(hostPassword.trim() ? { password: hostPassword.trim() } : {}),
+                      ...(hostTotp.trim() ? { totpSecret: hostTotp.trim() } : {}),
                       jumpHost: hostJump || undefined,
                       agentForwarding: hostAgentFwd,
                       keepAliveSec: keepAlive,

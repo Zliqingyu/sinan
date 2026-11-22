@@ -1826,6 +1826,8 @@ export default function App() {
                 authType: host.authType,
                 password: host.password,
                 hasPassword: Boolean(host.password?.trim()),
+                totpSecret: host.totpSecret,
+                hasTotp: Boolean(host.totpSecret?.trim()),
                 jumpHost: host.jumpHost,
                 agentForwarding: host.agentForwarding,
                 keepAliveSec: host.keepAliveSec,

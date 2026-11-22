@@ -105,6 +105,8 @@ export interface Device {
   authType?: HostAuthType;
   password?: string;
   hasPassword?: boolean;
+  totpSecret?: string;
+  hasTotp?: boolean;
   jumpHost?: string;
   agentForwarding?: boolean;
   keepAliveSec?: number;

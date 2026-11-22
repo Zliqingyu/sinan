@@ -70,6 +70,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     password_enc TEXT NOT NULL DEFAULT '',
+    totp_enc TEXT NOT NULL DEFAULT '',
     agent_token_hash TEXT NOT NULL DEFAULT '',
     is_real INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0
@@ -135,6 +136,13 @@ for (const col of ['uses INTEGER NOT NULL DEFAULT 0', 'max_uses INTEGER NOT NULL
   } catch {
     // 已存在
   }
+}
+
+// 老库补列：TOTP 密钥（加密存储）
+try {
+  db.exec("ALTER TABLE devices ADD COLUMN totp_enc TEXT NOT NULL DEFAULT ''");
+} catch {
+  // 已存在
 }
 
 // 老库补列：密钥的公钥（用于复制到服务器）
@@ -324,8 +332,8 @@ export function listDevices(): Device[] {
 
 export function getDevicePublic(id: string): Device | null {
   const row = db
-    .prepare('SELECT data, password_enc, is_real FROM devices WHERE id = ?')
-    .get(id) as { data: string; password_enc: string; is_real: number } | undefined;
+    .prepare('SELECT data, password_enc, totp_enc, is_real FROM devices WHERE id = ?')
+    .get(id) as { data: string; password_enc: string; totp_enc: string; is_real: number } | undefined;
   if (!row) return null;
   const parsed = JSON.parse(row.data) as Device;
   const { password: _drop, ...safe } = parsed;
@@ -333,39 +341,46 @@ export function getDevicePublic(id: string): Device | null {
     ...safe,
     password: '',
     hasPassword: Boolean(row.password_enc),
+    hasTotp: Boolean(row.totp_enc),
     isReal: row.is_real === 1 || Boolean(parsed.isReal),
   };
 }
 
-export function getDeviceInternal(id: string): { device: Device; password: string; isReal: boolean } | null {
+export function getDeviceInternal(id: string): { device: Device; password: string; totpSecret: string; isReal: boolean } | null {
   const row = db
-    .prepare('SELECT data, password_enc, is_real FROM devices WHERE id = ?')
-    .get(id) as { data: string; password_enc: string; is_real: number } | undefined;
+    .prepare('SELECT data, password_enc, totp_enc, is_real FROM devices WHERE id = ?')
+    .get(id) as { data: string; password_enc: string; totp_enc: string; is_real: number } | undefined;
   if (!row) return null;
   const parsed = JSON.parse(row.data) as Device;
   return {
     device: parsed,
     password: row.password_enc ? decryptSecret(row.password_enc) : '',
+    totpSecret: row.totp_enc ? decryptSecret(row.totp_enc) : '',
     isReal: row.is_real === 1 || Boolean(parsed.isReal),
   };
 }
 
 export function upsertDevice(
   device: Device,
-  opts?: { password?: string; agentTokenHash?: string; isReal?: boolean },
+  opts?: { password?: string; totpSecret?: string; agentTokenHash?: string; isReal?: boolean },
 ): Device {
   const existing = db
-    .prepare('SELECT password_enc, agent_token_hash, is_real, sort_order FROM devices WHERE id = ?')
+    .prepare('SELECT password_enc, totp_enc, agent_token_hash, is_real, sort_order FROM devices WHERE id = ?')
     .get(device.id) as
-    | { password_enc: string; agent_token_hash: string; is_real: number; sort_order: number }
+    | { password_enc: string; totp_enc: string; agent_token_hash: string; is_real: number; sort_order: number }
     | undefined;
 
-  const { password: inlinePass, ...cleanDev } = device;
+  const { password: inlinePass, totpSecret: inlineTotp, ...cleanDev } = device;
   const rawPass = opts?.password !== undefined ? opts.password : inlinePass;
   const passwordEnc =
     rawPass && rawPass.trim()
       ? encryptSecret(rawPass.trim())
       : existing?.password_enc || '';
+  const rawTotp = opts?.totpSecret !== undefined ? opts.totpSecret : inlineTotp;
+  const totpEnc =
+    rawTotp && String(rawTotp).trim()
+      ? encryptSecret(String(rawTotp).trim())
+      : existing?.totp_enc || '';
   const tokenHash =
     opts?.agentTokenHash !== undefined
       ? opts.agentTokenHash
@@ -387,10 +402,10 @@ export function upsertDevice(
 
   const stored: Device = { ...cleanDev, password: '', isReal: isRealVal === 1 };
   db.prepare(
-    'INSERT OR REPLACE INTO devices (id, data, password_enc, agent_token_hash, is_real, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(device.id, JSON.stringify(stored), passwordEnc, tokenHash, isRealVal, sortOrder);
+    'INSERT OR REPLACE INTO devices (id, data, password_enc, totp_enc, agent_token_hash, is_real, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(device.id, JSON.stringify(stored), passwordEnc, totpEnc, tokenHash, isRealVal, sortOrder);
 
-  return { ...stored, hasPassword: Boolean(passwordEnc) };
+  return { ...stored, hasPassword: Boolean(passwordEnc), hasTotp: Boolean(totpEnc) };
 }
 
 export function deleteDevice(id: string): void {

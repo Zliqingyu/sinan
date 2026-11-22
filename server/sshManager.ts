@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { totpCode } from './totp.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -46,6 +47,7 @@ export function probeTcpHost(host: string, port: number, timeoutMs = 4500): Prom
 function buildConnectConfig(deviceId: string): {
   config: ConnectConfig;
   device: Device;
+  totpSecret: string;
 } {
   const rec = getDeviceInternal(deviceId);
   if (!rec) {
@@ -103,7 +105,7 @@ function buildConnectConfig(deviceId: string): {
     config.password = password;
   }
 
-  return { config, device };
+  return { config, device, totpSecret: rec.totpSecret || '' };
 }
 
 export function connectSshClient(
@@ -111,7 +113,7 @@ export function connectSshClient(
   depth = 0,
 ): Promise<{ client: SshClient; device: Device }> {
   return new Promise((resolve, reject) => {
-    let built: { config: ConnectConfig; device: Device };
+    let built: { config: ConnectConfig; device: Device; totpSecret: string };
     try {
       built = buildConnectConfig(deviceId);
     } catch (err) {
@@ -135,11 +137,23 @@ export function connectSshClient(
 
       client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
         const secret = String(built.config.password || built.config.passphrase || '');
-        const wantsOtp = prompts.some((p) => /code|otp|verification|token/i.test(p.prompt || ''));
-        if (wantsOtp) {
-          appendConnLog({ t: nowLogTime(), line: `ssh    需要一次性验证码 · ${built.device.ip}` });
+        let otp = '';
+        if (built.totpSecret) {
+          try {
+            otp = totpCode(built.totpSecret);
+          } catch {
+            otp = '';
+          }
         }
-        finish(prompts.map((p) => (/code|otp|verification|token/i.test(p.prompt || '') ? '' : secret)));
+        finish(
+          prompts.map((p) => {
+            const wantsOtp = /code|otp|verification|token/i.test(p.prompt || '');
+            if (!wantsOtp) return secret;
+            if (otp) return otp;
+            appendConnLog({ t: nowLogTime(), line: `ssh    需要一次性验证码（未配置 TOTP）· ${built.device.ip}` });
+            return '';
+          }),
+        );
       });
 
       client.on('error', (err) => {

@@ -252,6 +252,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [chmodValue, setChmodValue] = useState('644');
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; parent: string; isDir: boolean } | null>(null);
   const [fileOpBusy, setFileOpBusy] = useState(false);
+  const [termTabs, setTermTabs] = useState<string[]>([]);
+  const [activeTermId, setActiveTermId] = useState('');
+  const [termPickerOpen, setTermPickerOpen] = useState(false);
   const [joiningAgent, setJoiningAgent] = useState(false);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
@@ -419,6 +422,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     setAgentSessModal({ devId: dev.id });
   };
 
+  useEffect(() => {
+    if (route.view === 'term' && route.id) {
+      setTermTabs((prev) => (prev.includes(route.id as string) ? prev : [...prev, route.id as string]));
+      setActiveTermId(route.id);
+    }
+  }, [route.view, route.view === 'term' ? route.id : '']);
+
   /* ---------------- 1. Add Device View ---------------- */
   if (route.view === 'add') {
     return (
@@ -578,19 +588,108 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     );
   }
 
-  /* ---------------- 2. Real SSH2 Xterm Terminal View ---------------- */
+  /* ---------------- 2. Terminal workspace (tabs) ---------------- */
   if (route.view === 'term' && currentDevice) {
+    const ids = termTabs.includes(currentDevice.id) ? termTabs : [currentDevice.id];
+    const openTabs = ids
+      .map((id) => devices.find((d) => d.id === id))
+      .filter((d): d is Device => Boolean(d));
+    const closeTab = (id: string) => {
+      const next = ids.filter((x) => x !== id);
+      setTermTabs(next);
+      if (activeTermId === id) {
+        const last = next[next.length - 1];
+        if (last) setActiveTermId(last);
+        else onBack();
+      }
+    };
     return (
-      <XtermTerminal
-        lang={lang}
-        device={currentDevice}
-        snippets={snippets}
-        onBack={onBack}
-        onExit={() => {
-          onToast(en ? 'Terminal session closed' : '终端会话已结束');
-          onBack();
-        }}
-      />
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--term-bg)' }}>
+        <div
+          className="flex items-center gap-1 px-2 overflow-x-auto no-scrollbar shrink-0 border-b"
+          style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+        >
+          {openTabs.map((d) => {
+            const active = d.id === activeTermId;
+            return (
+              <div
+                key={d.id}
+                className="flex items-center shrink-0 rounded-t-lg mt-1"
+                style={{ background: active ? 'var(--term-bg)' : 'transparent' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveTermId(d.id)}
+                  className="min-h-[34px] pl-2.5 pr-1.5 text-[12px] font-mono-tabular cursor-pointer"
+                  style={{ color: active ? 'var(--fg)' : 'var(--fg-3)' }}
+                >
+                  {d.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={en ? `Close ${d.name}` : `关闭 ${d.name}`}
+                  onClick={() => closeTab(d.id)}
+                  className="w-6 h-6 mr-1 inline-flex items-center justify-center rounded cursor-pointer"
+                  style={{ color: 'var(--fg-3)' }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setTermPickerOpen(true)}
+            className="min-h-[30px] px-2 rounded-lg text-[14px] shrink-0 cursor-pointer"
+            style={{ color: 'var(--accent)' }}
+          >
+            +
+          </button>
+        </div>
+        {openTabs.map((d) => (
+          <div key={d.id} className={d.id === activeTermId ? 'flex-1 min-h-0 flex' : 'hidden'}>
+            <XtermTerminal
+              lang={lang}
+              device={d}
+              snippets={snippets}
+              onBack={onBack}
+              onExit={() => {
+                onToast(en ? 'Terminal session closed' : '终端会话已结束');
+                closeTab(d.id);
+              }}
+            />
+          </div>
+        ))}
+
+        <BottomSheet
+          open={termPickerOpen}
+          title={en ? 'Open terminal' : '打开终端'}
+          lang={lang}
+          onClose={() => setTermPickerOpen(false)}
+        >
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            {devices.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => {
+                  setTermTabs((prev) => (prev.includes(d.id) ? prev : [...prev, d.id]));
+                  setActiveTermId(d.id);
+                  setTermPickerOpen(false);
+                }}
+                className="w-full min-h-[46px] px-1 flex items-center gap-2 text-left cursor-pointer"
+                style={{ color: 'var(--fg)' }}
+              >
+                <Terminal className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                <span className="flex-1 min-w-0 truncate text-[13.5px]">{d.name}</span>
+                <span className="text-[11px] font-mono-tabular shrink-0" style={{ color: 'var(--fg-3)' }}>
+                  {d.status}
+                </span>
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+      </div>
     );
   }
 
