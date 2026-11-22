@@ -19,7 +19,12 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager --install "platforms;android-36"
+      - name: Accept SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - name: Install SDK platform and build tools
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Toolchain versions
+        run: node --version && java -version && sdkmanager --version
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: npx cap sync android
