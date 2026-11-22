@@ -25,6 +25,7 @@ import {
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
 import { discoverNetwork } from './server/discovery.ts';
+import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImport.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -289,6 +290,16 @@ const SINAN_VERSION = process.env.SINAN_VERSION || (() => {
     return '0.0.0';
   }
 })();
+app.post('/api/system/auto-import', requireAuth, async (req, res) => {
+  try {
+    const report = await autoImportDiscoveredHosts({ includeLan: Boolean(req.body?.lan) });
+    broadcast({ type: 'devices:updated', payload: listDevices() });
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'auto import failed' });
+  }
+});
+
 app.get('/api/system/discover-hosts', requireAuth, async (req, res) => {
   const sweep = req.query.lan === '1' || req.query.lan === 'true';
   try {
@@ -421,6 +432,7 @@ app.put('/api/devices/:id', requireAuth, (req, res) => {
 });
 
 app.delete('/api/devices/:id', requireAuth, (req, res) => {
+  if (req.params.id.startsWith('auto-')) dismissAutoDevice(req.params.id);
   disconnectAgent(req.params.id);
   deleteDevice(req.params.id);
   res.json({ ok: true });
@@ -1187,6 +1199,21 @@ async function startServer() {
   const port = listeningPort;
   server.listen(port, '0.0.0.0', () => {
     console.log(`Sinan full-stack server running on http://0.0.0.0:${listeningPort}`);
+    // 启动后把「现有 SSH 配置 / Tailscale 里能直接登录的机器」补进设备列表
+    const runAutoImport = () => {
+      void autoImportDiscoveredHosts()
+        .then((report) => {
+          if (report.imported.length) {
+            console.log(`[auto-import] added: ${report.imported.join(', ')}`);
+            broadcast({ type: 'devices:updated', payload: listDevices() });
+          }
+        })
+        .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));
+    };
+    setTimeout(runAutoImport, 1500);
+    // 新加到 ~/.ssh/config 或 Tailscale 的机器，不用重启 hub 也会出现
+    const autoImportTimer = setInterval(runAutoImport, 10 * 60 * 1000);
+    autoImportTimer.unref();
   });
 }
 

@@ -301,6 +301,8 @@ export default function App() {
         setHist((prev) => prev.filter((r) => !(r.tab === 'devices' && r.view === 'add')));
         setRoute({ tab: 'devices', view: 'detail', id: dev.id, section: 'over' });
         toast(`${dev.name} connected`);
+      } else if (evt.type === 'devices:updated') {
+        setDevices(evt.payload as Device[]);
       } else if (evt.type === 'device:updated') {
         const dev = evt.payload as Device;
         const before = devicesRef.current.find((d) => d.id === dev.id);

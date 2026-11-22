@@ -866,7 +866,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
           )}
 
-          {section === 'sessions' && (
+          {section === 'sessions' && !dev.agentConnected && (
+            <div
+              className="mt-3 rounded-2xl border p-3.5 text-[12.5px]"
+              style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+            >
+              {en
+                ? 'This computer is reachable over SSH. Install sinan-agent there to browse or resume its CLI sessions.'
+                : '这台电脑目前只有 SSH 连接。装上 sinan-agent 后，才能在这里浏览/续接它上面的 CLI 会话。'}
+            </div>
+          )}
+
+          {section === 'sessions' && dev.agentConnected && (
             <div className="mt-3 rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
