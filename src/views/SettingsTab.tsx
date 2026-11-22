@@ -427,6 +427,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   }
 
+  async function rescanAllHosts() {
+    setNetScanError('');
+    try {
+      await apiFetch('/api/system/auto-import', { method: 'POST', body: JSON.stringify({}) });
+    } catch {
+      // 自动导入失败不影响下面的列表刷新
+    }
+    await Promise.all([loadSshDiscovery(), loadNetwork(false)]);
+  }
+
   const applyNetworkHost = (name: string, ip: string) => {
     setHostLabel(name);
     setHostIp(ip);
@@ -1460,15 +1470,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      void loadSshDiscovery();
-                      void loadNetwork(false);
-                    }}
+                    onClick={() => void rescanAllHosts()}
                     disabled={sshHostsBusy || netScanBusy}
                     className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] shrink-0 cursor-pointer disabled:opacity-50"
                     style={{ background: 'var(--input)', color: 'var(--accent)' }}
                   >
-                    {sshHostsBusy || netScanBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Rescan' : '重新扫描')}
+                    {sshHostsBusy || netScanBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Scan' : '扫描')}
                   </button>
                 </div>
 

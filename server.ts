@@ -1211,9 +1211,6 @@ async function startServer() {
         .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));
     };
     setTimeout(runAutoImport, 1500);
-    // 新加到 ~/.ssh/config 或 Tailscale 的机器，不用重启 hub 也会出现
-    const autoImportTimer = setInterval(runAutoImport, 10 * 60 * 1000);
-    autoImportTimer.unref();
   });
 }
 

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import net from 'node:net';
 import os from 'node:os';
+import path from 'node:path';
 
 export interface TailscalePeer {
   name: string;
@@ -134,13 +135,60 @@ export function parseZeroTierNetworks(raw: string): ZeroTierNetwork[] {
   return out;
 }
 
-function run(cmd: string, args: string[], timeoutMs = 4000): Promise<string> {
+function binCandidates(kind: 'tailscale' | 'zerotier'): string[] {
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pd = process.env.ProgramData || 'C:\\ProgramData';
+  if (kind === 'tailscale') {
+    if (process.platform === 'win32') {
+      return ['tailscale', path.join(pf, 'Tailscale', 'tailscale.exe')];
+    }
+    if (process.platform === 'darwin') {
+      return [
+        'tailscale',
+        '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+        '/opt/homebrew/bin/tailscale',
+        '/usr/local/bin/tailscale',
+        '/usr/bin/tailscale',
+      ];
+    }
+    return ['tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
+  }
+  if (process.platform === 'win32') {
+    return ['zerotier-cli', path.join(pd, 'ZeroTier', 'One', 'zerotier-cli.bat')];
+  }
+  if (process.platform === 'darwin') {
+    return [
+      'zerotier-cli',
+      '/usr/local/bin/zerotier-cli',
+      '/Applications/ZeroTier One.app/Contents/MacOS/zerotier-cli',
+    ];
+  }
+  return ['zerotier-cli', '/usr/sbin/zerotier-cli', '/usr/local/sbin/zerotier-cli'];
+}
+
+function execOne(cmd: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+    const useShell = process.platform === 'win32' && /\.(bat|cmd)$/i.test(cmd);
+    const bin = useShell ? process.env.ComSpec || 'cmd.exe' : cmd;
+    const finalArgs = useShell ? ['/c', cmd, ...args] : args;
+    execFile(bin, finalArgs, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       if (err) reject(err);
       else resolve(String(stdout));
     });
   });
+}
+
+/** 按平台常见安装位置依次尝试，Windows 的 .bat 也能跑。 */
+async function runFirst(kind: 'tailscale' | 'zerotier', args: string[], timeoutMs = 3000): Promise<string> {
+  let lastErr: unknown = null;
+  for (const bin of binCandidates(kind)) {
+    try {
+      return await execOne(bin, args, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(`${kind} not installed`);
 }
 
 export function probePort(host: string, port: number, timeoutMs = 400): Promise<boolean> {
@@ -178,8 +226,17 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 async function neighborIps(): Promise<string[]> {
   const platform = os.platform();
   try {
-    if (platform === 'linux') return parseNeighbors(await run('ip', ['neigh', 'show']), platform);
-    return parseNeighbors(await run('arp', ['-a']), platform);
+    if (platform === 'linux') {
+      for (const bin of ['ip', '/sbin/ip', '/usr/sbin/ip']) {
+        try {
+          return parseNeighbors(await execOne(bin, ['neigh', 'show'], 3000), platform);
+        } catch {
+          // try next path
+        }
+      }
+      return [];
+    }
+    return parseNeighbors(await execOne('arp', ['-a'], 3000), platform);
   } catch {
     return [];
   }
@@ -203,7 +260,7 @@ export async function discoverNetwork(opts: { sweep?: boolean } = {}): Promise<N
 
   let tailscale: NetworkDiscoveryResult['tailscale'] = { available: false, peers: [] };
   try {
-    tailscale = { available: true, peers: parseTailscaleStatus(await run('tailscale', ['status', '--json'], 3000)) };
+    tailscale = { available: true, peers: parseTailscaleStatus(await runFirst('tailscale', ['status', '--json'], 3000)) };
   } catch (err) {
     tailscale = { available: false, error: err instanceof Error ? err.message.split('\n')[0] : 'unavailable', peers: [] };
   }
@@ -212,7 +269,7 @@ export async function discoverNetwork(opts: { sweep?: boolean } = {}): Promise<N
   try {
     zerotier = {
       available: true,
-      networks: parseZeroTierNetworks(await run('zerotier-cli', ['-j', 'listnetworks'], 3000)).filter(
+      networks: parseZeroTierNetworks(await runFirst('zerotier', ['-j', 'listnetworks'], 3000)).filter(
         (n) => n.subnets.length > 0,
       ),
     };
