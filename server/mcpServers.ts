@@ -37,7 +37,7 @@ function mergeMasked(
   incoming: Record<string, string> | undefined,
   base: Record<string, string> | undefined,
 ): Record<string, string> {
-  if (!incoming || typeof incoming !== 'object') return base || {};
+  if (!incoming || typeof incoming !== 'object' || Object.keys(incoming).length === 0) return base || {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(incoming)) {
     out[k] = v === '***' ? base?.[k] ?? '' : String(v);

@@ -462,10 +462,21 @@ export function importBackup(raw: unknown): { devices: number; keys: number; pro
   let providers = 0;
   for (const d of Array.isArray(data.devices) ? data.devices : []) {
     if (!d?.id || !d?.name) continue;
+    // 不覆盖 hub 自己创建的 agent 设备，避免把在线设备写坏
+    const existing = getDevicePublic(d.id);
+    if (existing && (!existing.manual || existing.agentConnected || existing.stdioAgent)) continue;
     const password = typeof d.password === 'string' ? d.password : undefined;
     const totpSecret = typeof d.totpSecret === 'string' ? d.totpSecret : undefined;
+    const {
+      agentConnected: _agentConnected,
+      agentRemote: _agentRemote,
+      stdioAgent: _stdioAgent,
+      tunnelPort: _tunnelPort,
+      nodePath: _nodePath,
+      ...clean
+    } = d;
     upsertDevice(
-      { ...d, agentConnected: false, isReal: true },
+      { ...clean, agentConnected: false, isReal: true, manual: true },
       { password, totpSecret, isReal: true },
     );
     devices += 1;

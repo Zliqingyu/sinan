@@ -533,14 +533,25 @@ let updateCache: { at: number; data: Record<string, unknown> } | null = null;
 
 app.get('/api/backup/export', requireAuth, (req, res) => {
   const secrets = req.query.secrets === '1' || req.query.secrets === 'true';
-  res.json(exportBackup(secrets));
+  const bundle = exportBackup(secrets);
+  const mcpServers = listMcpServers().map((s) =>
+    secrets ? s : { ...s, env: {}, headers: {} },
+  );
+  res.json({ ...bundle, mcpServers });
 });
 
 app.post('/api/backup/import', requireAuth, (req, res) => {
   try {
     const summary = importBackup(req.body);
+    const servers = Array.isArray(req.body?.mcpServers) ? req.body.mcpServers : [];
+    let mcp = 0;
+    for (const s of servers) {
+      if (!s?.id) continue;
+      upsertMcpServer(s);
+      mcp += 1;
+    }
     broadcast({ type: 'devices:updated', payload: listDevices() });
-    res.json({ ok: true, ...summary });
+    res.json({ ok: true, ...summary, mcp });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'import failed' });
   }

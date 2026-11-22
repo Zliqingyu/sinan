@@ -123,13 +123,24 @@ interface SseEvent {
   data: string;
 }
 
-async function pumpSse(body: ReadableStream<Uint8Array>, onEvent: (evt: SseEvent) => void): Promise<void> {
+async function pumpSse(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (evt: SseEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
   const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {
+      // already closed
+    });
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
   const decoder = new TextDecoder();
   let buffer = '';
   let event = 'message';
   let data: string[] = [];
   for (;;) {
+    if (signal?.aborted) break;
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
@@ -148,6 +159,7 @@ async function pumpSse(body: ReadableStream<Uint8Array>, onEvent: (evt: SseEvent
       }
     }
   }
+  signal?.removeEventListener('abort', cancel);
 }
 
 async function readHttpRpcResponse(res: Response, id: number, timeoutMs: number): Promise<unknown> {
@@ -158,20 +170,31 @@ async function readHttpRpcResponse(res: Response, id: number, timeoutMs: number)
     return json.result;
   }
   return new Promise<unknown>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('MCP HTTP response timed out')), timeoutMs);
-    void pumpSse(res.body!, (evt) => {
-      try {
-        const json = JSON.parse(evt.data) as RpcResponse;
-        if (json.id === id) {
-          clearTimeout(timer);
-          if (json.error) reject(new Error(json.error.message || 'MCP error'));
-          else resolve(json.result);
+    const ac = new AbortController();
+    const finish = (fn: () => void) => {
+      ac.abort();
+      fn();
+    };
+    const timer = setTimeout(() => finish(() => reject(new Error('MCP HTTP response timed out'))), timeoutMs);
+    void pumpSse(
+      res.body!,
+      (evt) => {
+        try {
+          const json = JSON.parse(evt.data) as RpcResponse;
+          if (json.id === id) {
+            clearTimeout(timer);
+            const errMsg = json.error ? json.error.message || 'MCP error' : '';
+            if (errMsg) finish(() => reject(new Error(errMsg)));
+            else finish(() => resolve(json.result));
+          }
+        } catch {
+          // ignore non-JSON data
         }
-      } catch {
-        // ignore non-JSON data
-      }
-    }).catch((err) => {
+      },
+      ac.signal,
+    ).catch((err) => {
       clearTimeout(timer);
+      ac.abort();
       reject(err instanceof Error ? err : new Error(String(err)));
     });
   });
@@ -182,6 +205,8 @@ async function withHttp<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, t
   if (!cfg.url) throw new Error('MCP URL is missing');
   let sessionId = '';
   let nextId = 1;
+  let protocolVersion = '';
+  let initialized = false;
 
   const post = async (payload: Record<string, unknown>): Promise<unknown> => {
     const headers = baseHeaders(cfg, {
@@ -189,6 +214,7 @@ async function withHttp<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, t
       Accept: 'application/json, text/event-stream',
     });
     if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+    if (initialized && protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
     const res = await fetch(cfg.url!, {
       method: 'POST',
       headers,
@@ -213,7 +239,8 @@ async function withHttp<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, t
     capabilities: {},
     clientInfo: { name: 'sinan', version: '0.1' },
   })) as { protocolVersion?: string } | null;
-  void init;
+  protocolVersion = init?.protocolVersion || '2024-11-05';
+  initialized = true;
   await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
   return fn(rpc);
 }
@@ -262,44 +289,47 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
     pending.clear();
   });
 
-  await Promise.race([
-    endpointReady,
-    new Promise<void>((_, reject) => setTimeout(() => reject(new Error('MCP SSE endpoint timeout')), timeoutMs)),
-  ]);
-
-  const post = (payload: Record<string, unknown>) =>
-    fetch(endpoint, {
-      method: 'POST',
-      headers: baseHeaders(cfg, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-  const rpc: Rpc = (method, params) =>
-    new Promise((resolve, reject) => {
-      const id = nextId++;
-      const timer = setTimeout(() => {
-        if (pending.delete(id)) reject(new Error(`MCP ${method} timed out`));
-      }, timeoutMs);
-      pending.set(id, {
-        resolve: (v) => {
-          clearTimeout(timer);
-          resolve(v);
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          reject(e);
-        },
-      });
-      void post({ jsonrpc: '2.0', id, method, params }).catch((err) => {
-        if (pending.delete(id)) {
-          clearTimeout(timer);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-    });
-
   try {
+    await Promise.race([
+      endpointReady,
+      new Promise<void>((_, reject) => setTimeout(() => reject(new Error('MCP SSE endpoint timeout')), timeoutMs)),
+    ]);
+
+    const post = async (payload: Record<string, unknown>) => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: baseHeaders(cfg, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) throw new Error(`MCP SSE POST ${response.status}`);
+      return response;
+    };
+
+    const rpc: Rpc = (method, params) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          if (pending.delete(id)) reject(new Error(`MCP ${method} timed out`));
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        });
+        void post({ jsonrpc: '2.0', id, method, params }).catch((err) => {
+          if (pending.delete(id)) {
+            clearTimeout(timer);
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+      });
+
     await rpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
