@@ -39,6 +39,7 @@ import type {
   SessionMessage,
   SinanSession,
   SnippetItem,
+  StandaloneMessage,
   StandaloneSession,
   TabId,
   ToastItem,
@@ -1143,6 +1144,42 @@ export default function App() {
     [en, persistStandaloneSession, toast],
   );
 
+  const handleImportStandaloneSession = useCallback(
+    (raw: unknown) => {
+      const data = raw as Partial<StandaloneSession> & { messages?: StandaloneMessage[] };
+      const prov =
+        providersRef.current.find((p) => p.id === data.providerId) ||
+        providersRef.current.find((p) => p.enabled && p.models.length > 0) ||
+        providersRef.current[0];
+      const id = `s-${Date.now().toString(36)}`;
+      const messages = Array.isArray(data.messages)
+        ? data.messages
+            .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+            .map((m, i) => ({ ...m, id: `imp-${id}-${i}` }))
+        : [];
+      const ses: StandaloneSession = {
+        id,
+        title: (data.title || '导入的会话').slice(0, 60),
+        providerId: prov?.id || '',
+        modelId: data.modelId || prov?.models[0]?.id || '',
+        presetId: data.presetId || '',
+        deepThinking: Boolean(data.deepThinking),
+        webSearch: Boolean(data.webSearch),
+        companionMode: data.companionMode !== false,
+        targetDeviceId: data.targetDeviceId,
+        temperature: data.temperature,
+        updatedAt: '刚刚',
+        messages,
+      };
+      setStandaloneSessions((prev) => [ses, ...prev]);
+      setActiveStandaloneId(id);
+      persistStandaloneSession(ses);
+      setRoute({ tab: 'chat', view: 'chat', id });
+      toast(en ? 'Session imported' : '会话已导入');
+    },
+    [en, persistStandaloneSession],
+  );
+
   const handleResolveDeviceAction = useCallback(
     (sessionId: string, messageId: string, actionId: string, approve: boolean) => {
       if (approve) {
@@ -1593,6 +1630,7 @@ export default function App() {
                   : prefs.chatControlMode || (prefs.allowChatDeviceControl === false ? 'off' : 'bypassPermissions')
             }
             onChangeChatControlMode={(next) => updatePrefs({ chatControlMode: next })}
+            onImportSession={handleImportStandaloneSession}
             onResolveDeviceAction={handleResolveDeviceAction}
             onCopy={copyText}
             onToast={toast}

@@ -13,6 +13,7 @@ import {
   Clock,
   Copy,
   Download,
+  Upload,
   Eraser,
   ExternalLink,
   FileText,
@@ -85,6 +86,7 @@ interface StandaloneTabProps {
   onSyncProposalStatus: (proposalId: string, status: 'applied' | 'rejected') => void;
   chatControlMode: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions';
   onChangeChatControlMode: (next: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions') => void;
+  onImportSession: (data: unknown) => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -145,6 +147,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onResolveMemoryProposal,
   onSyncProposalStatus,
   onResolveDeviceAction,
+  onImportSession,
   chatControlMode,
   onChangeChatControlMode,
   onBack,
@@ -352,6 +355,29 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
     ];
     setEditingMsgId(null);
     onSendMessage(activeSession.id, trimmed, targetMsg.attachments, updatedSlice);
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      title: activeSession.title,
+      providerId: activeSession.providerId,
+      modelId: activeSession.modelId,
+      presetId: activeSession.presetId,
+      deepThinking: activeSession.deepThinking,
+      webSearch: activeSession.webSearch,
+      companionMode: activeSession.companionMode,
+      targetDeviceId: activeSession.targetDeviceId,
+      temperature: activeSession.temperature,
+      messages: activeSession.messages,
+      exportedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sinan-chat-${(activeSession.title || 'session').replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleExportMarkdown = () => {
@@ -1818,6 +1844,42 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               <span>{en ? 'Export Markdown' : '导出 Markdown'}</span>
               <Download className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleExportJson();
+                setSessionConfigOpen(false);
+              }}
+              className="w-full min-h-[44px] px-3 flex items-center justify-between text-[13.5px] cursor-pointer"
+              style={{ color: 'var(--fg)' }}
+            >
+              <span>{en ? 'Export JSON (re-importable)' : '导出 JSON（可再导入）'}</span>
+              <Download className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
+            </button>
+            <label
+              className="w-full min-h-[44px] px-3 flex items-center justify-between text-[13.5px] cursor-pointer"
+              style={{ color: 'var(--fg)' }}
+            >
+              <span>{en ? 'Import session JSON' : '导入会话 JSON'}</span>
+              <Upload className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
+              <input
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const data = JSON.parse(await file.text());
+                    onImportSession(data);
+                    setSessionConfigOpen(false);
+                  } catch {
+                    onToast(en ? 'Invalid JSON file' : 'JSON 文件无效', 'err');
+                  }
+                }}
+              />
+            </label>
             <button
               type="button"
               onClick={() => {

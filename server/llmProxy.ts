@@ -378,30 +378,92 @@ function buildToolSpecs(opts: {
   return specs;
 }
 
-async function summarizeForContext(
+const SUMMARY_PROMPT = `你在为一段对话做上下文压缩，输出结构化摘要，供另一个模型继续工作。只输出摘要本身。
+## 目标
+## 约束与偏好
+## 已完成
+## 关键决定（含理由）
+## 重要事实（路径、命令、错误信息、数据）
+## 待办
+每节保持简短；保留精确的文件路径、命令和报错原文。`;
+
+const SUMMARY_UPDATE_PROMPT = `${SUMMARY_PROMPT}
+
+你会收到 <previous-summary> 和新的对话消息。把新信息合并进已有摘要：
+- 保留旧摘要里的全部关键信息
+- 已完成的事项移到「已完成」；新决定补进「关键决定」
+- 不要丢掉仍未完成的待办`;
+
+async function providerText(
   provider: ApiProviderConfig,
   modelId: string,
-  messages: StandaloneMessage[],
+  system: string,
+  user: string,
 ): Promise<string> {
   const base = (await assertSafeExternalUrl(provider.baseUrl)).toString().replace(/\/+$/, '');
+  if (provider.protocol === 'anthropic-messages') {
+    const root = base.replace(/\/v1$/, '');
+    const resp = await fetchUpstream(`${root}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': provider.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: modelId || 'claude-haiku-5-5',
+        max_tokens: 2000,
+        system,
+        messages: [{ role: 'user', content: user }],
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!resp.ok) return '';
+    const data = (await resp.json()) as { content?: { type?: string; text?: string }[] };
+    return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text || '').join('').trim();
+  }
+  if (provider.protocol === 'gemini-native') {
+    const root = base.replace(/\/(v1beta|v1)$/, '');
+    const model = modelId || 'gemini-2.5-flash';
+    const resp = await fetchUpstream(
+      `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { temperature: 0.2 },
+        }),
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (!resp.ok) return '';
+    const data = (await resp.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+  }
+  if (provider.protocol === 'openai-responses') {
+    const root = /\/(v1|v4)$/.test(base) ? base : `${base}/v1`;
+    const resp = await fetchUpstream(`${root}/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify({ model: modelId, instructions: system, input: user }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!resp.ok) return '';
+    const data = (await resp.json()) as { output_text?: string };
+    return (data.output_text || '').trim();
+  }
   const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const transcript = messages
-    .map((m) => `${m.role}: ${m.content}`)
-    .join('\n')
-    .slice(-24000);
   const resp = await fetchUpstream(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
     body: JSON.stringify({
-      model: modelId,
+      model: modelId || 'deepseek-chat',
       temperature: 0.2,
       messages: [
-        {
-          role: 'system',
-          content:
-            '把下面的对话压缩成一段简洁的中文摘要，保留：用户偏好、已定决定、未完成事项、重要事实。只输出摘要，不要客套。',
-        },
-        { role: 'user', content: transcript },
+        { role: 'system', content: system },
+        { role: 'user', content: user },
       ],
     }),
     signal: AbortSignal.timeout(30000),
@@ -409,6 +471,37 @@ async function summarizeForContext(
   if (!resp.ok) return '';
   const data = (await resp.json()) as { choices?: { message?: { content?: string } }[] };
   return (data.choices?.[0]?.message?.content || '').trim();
+}
+
+async function summarizeForContext(
+  provider: ApiProviderConfig,
+  modelId: string,
+  messages: StandaloneMessage[],
+  previousSummary?: string,
+): Promise<string> {
+  const transcript = messages.map((m) => `${m.role}: ${m.content}`).join('\n').slice(-32000);
+  const user = previousSummary
+    ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n新消息：\n${transcript}`
+    : transcript;
+  return providerText(provider, modelId, previousSummary ? SUMMARY_UPDATE_PROMPT : SUMMARY_PROMPT, user);
+}
+
+function historyTokens(messages: StandaloneMessage[]): number {
+  let lastUsage = -1;
+  let total = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].usage?.totalTokens) {
+      lastUsage = i;
+      total = messages[i].usage!.totalTokens;
+      break;
+    }
+  }
+  if (lastUsage < 0) {
+    for (const m of messages) total += estimateTokens(m.content) + 8;
+    return total;
+  }
+  for (let i = lastUsage + 1; i < messages.length; i++) total += estimateTokens(messages[i].content) + 8;
+  return total;
 }
 
 function buildMessagesPayload(
@@ -933,38 +1026,51 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         contextSummaryBlock = summary.text;
       }
     }
-    const budget = Math.max(8000, Math.floor(modelContextTokens(modelId, contextOverride) * 0.5));
-    const used = historyForModel.reduce((n, m) => n + estimateTokens(m.content), 0);
-    if (used > budget && provider.protocol === 'openai-chat' && historyForModel.length > 8) {
-      const keep = 6;
-      const older = historyForModel.slice(0, -keep);
-      const newer = historyForModel.slice(-keep);
-      try {
-        const summaryText = await summarizeForContext(provider, modelId, older);
-        if (summaryText) {
-          contextSummaryBlock = summaryText;
-          historyForModel = newer;
-          const target: StandaloneSession = existing || {
-            id: sessionId,
-            title: (history.find((m) => m.role === 'user')?.content || '新会话').slice(0, 40),
-            providerId,
+    const windowTokens = modelContextTokens(modelId, contextOverride);
+    const reserve = Math.min(16384, Math.floor(windowTokens / 4));
+    const keepRecent = Math.min(20000, Math.floor(windowTokens / 4));
+    if (historyTokens(historyForModel) > windowTokens - reserve && historyForModel.length > 2) {
+      let cut = historyForModel.length;
+      let kept = 0;
+      for (let i = historyForModel.length - 1; i >= 0; i--) {
+        kept += estimateTokens(historyForModel[i].content) + 8;
+        cut = i;
+        if (kept >= keepRecent) break;
+      }
+      const older = historyForModel.slice(0, cut);
+      if (older.length) {
+        try {
+          const summaryText = await summarizeForContext(
+            provider,
             modelId,
-            presetId: '',
-            deepThinking: Boolean(deepThinking),
-            webSearch: Boolean(webSearch),
-            companionMode: Boolean(companionMode),
-            targetDeviceId,
-            temperature,
-            updatedAt: '刚刚',
-            messages: [],
-          };
-          upsertStandaloneSession({
-            ...target,
-            contextSummary: { text: summaryText, uptoMessageId: older[older.length - 1].id },
-          });
+            older,
+            existing?.contextSummary?.text,
+          );
+          if (summaryText) {
+            contextSummaryBlock = summaryText;
+            historyForModel = historyForModel.slice(cut);
+            const target: StandaloneSession = existing || {
+              id: sessionId,
+              title: (history.find((m) => m.role === 'user')?.content || '新会话').slice(0, 40),
+              providerId,
+              modelId,
+              presetId: '',
+              deepThinking: Boolean(deepThinking),
+              webSearch: Boolean(webSearch),
+              companionMode: Boolean(companionMode),
+              targetDeviceId,
+              temperature,
+              updatedAt: '刚刚',
+              messages: [],
+            };
+            upsertStandaloneSession({
+              ...target,
+              contextSummary: { text: summaryText, uptoMessageId: older[older.length - 1].id },
+            });
+          }
+        } catch {
+          // best-effort; buildMessagesPayload still trims if the provider fails
         }
-      } catch {
-        // compaction is best-effort; trimming below still applies
       }
     }
   }
