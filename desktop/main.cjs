@@ -79,6 +79,7 @@ async function startHub() {
     NODE_ENV: 'production',
     PORT: String(port),
     SINAN_DATA_DIR: path.join(app.getPath('userData'), 'data'),
+    SINAN_VERSION: app.getVersion(),
     SINAN_DIST_DIR: distDir,
   };
   hub = fork(serverEntry, [], { env, stdio: 'inherit', windowsHide: true });

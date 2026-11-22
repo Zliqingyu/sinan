@@ -280,7 +280,7 @@ app.get('/api/system/addresses', requireAuth, (_req, res) => {
 });
 
 // 一键自检：给人、给 agent、给 CI 看的健康检查。不需要登录，只返回布尔和计数。
-const SINAN_VERSION = (() => {
+const SINAN_VERSION = process.env.SINAN_VERSION || (() => {
   try {
     return String(JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '0.0.0');
   } catch {
