@@ -229,6 +229,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentSessCwd, setAgentSessCwd] = useState('');
   const [agentSessResumeId, setAgentSessResumeId] = useState('');
   const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number; preview?: string }>>([]);
+  const [cliSessions, setCliSessions] = useState<Array<{ id: string; agent: string; project: string; mtime: number; preview?: string; resumeCommand?: string | null }>>([]);
+  const [cliBusy, setCliBusy] = useState(false);
+  const [cliLoaded, setCliLoaded] = useState(false);
+  const [cliQuery, setCliQuery] = useState('');
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -850,6 +854,90 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     {en ? 'Start first session' : '发起第一条会话'}
                   </button>
                 </div>
+              )}
+            </div>
+          )}
+
+          {section === 'sessions' && (
+            <div className="mt-3 rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'CLI sessions on this computer' : '这台电脑上的 CLI 会话'}
+                </span>
+                <button
+                  type="button"
+                  disabled={off || cliBusy}
+                  onClick={() => {
+                    setCliBusy(true);
+                    void apiFetch<{ sessions: typeof cliSessions }>(
+                      `/api/devices/${encodeURIComponent(dev.id)}/agent-sessions?agent=all`,
+                    )
+                      .then((r) => {
+                        setCliSessions(r.sessions || []);
+                        setCliLoaded(true);
+                      })
+                      .catch((err) => onToast(err instanceof Error ? err.message : 'load failed', 'err'))
+                      .finally(() => setCliBusy(false));
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--input)', color: 'var(--accent)' }}
+                >
+                  {cliBusy ? (en ? 'Loading…' : '读取中…') : cliLoaded ? (en ? 'Refresh' : '刷新') : en ? 'Load' : '加载'}
+                </button>
+              </div>
+              {cliLoaded && (
+                <>
+                  <div className="px-3.5 pb-2">
+                    <input
+                      value={cliQuery}
+                      onChange={(e) => setCliQuery(e.target.value)}
+                      placeholder={en ? 'Search content or project' : '搜索内容或项目'}
+                      className="w-full min-h-[34px] px-3 rounded-lg border text-[12.5px] outline-none"
+                      style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    />
+                  </div>
+                  <div className="max-h-[320px] overflow-auto sn-scroll divide-y" style={{ borderColor: 'var(--divider)' }}>
+                    {cliSessions
+                      .filter((cs) => {
+                        const q = cliQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return `${cs.preview || ''} ${cs.project} ${cs.agent} ${cs.id}`.toLowerCase().includes(q);
+                      })
+                      .map((cs) => (
+                        <div key={`${cs.agent}-${cs.id}`} className="px-3.5 py-2.5 flex items-start gap-2">
+                          <span
+                            className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded shrink-0 mt-0.5"
+                            style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
+                          >
+                            {cs.agent}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] truncate" style={{ color: 'var(--fg)' }}>
+                              {cs.preview || cs.id}
+                            </div>
+                            <div className="text-[10.5px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+                              {cs.project} · {new Date(cs.mtime).toLocaleString()}
+                            </div>
+                          </div>
+                          {cs.resumeCommand && (
+                            <button
+                              type="button"
+                              onClick={() => onCopy(cs.resumeCommand as string, en ? 'Resume command copied' : '续接命令已复制')}
+                              className="text-[11px] shrink-0 cursor-pointer"
+                              style={{ color: 'var(--accent)' }}
+                            >
+                              {en ? 'Copy resume' : '复制续接命令'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    {!cliSessions.length && (
+                      <div className="py-6 text-center text-[12.5px]" style={{ color: 'var(--fg-3)' }}>
+                        {en ? 'No CLI sessions found' : '没有找到 CLI 会话'}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           )}

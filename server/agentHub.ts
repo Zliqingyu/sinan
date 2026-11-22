@@ -1269,7 +1269,7 @@ async function startLink(hub) {
       }
     } else if (msg.type === 'agent:sessions') {
       try {
-        const wanted = String(msg.agent || 'claude');
+        let wanted = String(msg.agent || 'claude');
         const out = [];
         const textOf = (c) => {
           if (typeof c === 'string') return c;
@@ -1300,6 +1300,17 @@ async function startLink(hub) {
                   const t = textOf(d.message.content);
                   if (t.trim()) return t.replace(/\\s+/g, ' ').trim().slice(0, 200);
                 }
+              } else if (agent === 'grok' || agent === 'kimi' || agent === 'copilot' || agent === 'dsh') {
+                const cand =
+                  (d.message && d.message.content) ||
+                  (d.payload && (d.payload.message || d.payload.text)) ||
+                  d.text ||
+                  d.content;
+                const role = (d.message && d.message.role) || (d.payload && d.payload.role) || d.role;
+                if (role === 'user' && cand) {
+                  const t = textOf(cand);
+                  if (t.trim()) return t.replace(/\s+/g, ' ').trim().slice(0, 200);
+                }
               } else if (agent === 'codex') {
                 if (d.type === 'event_msg' && d.payload && d.payload.type === 'user_message') {
                   return String(d.payload.message || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
@@ -1316,67 +1327,178 @@ async function startLink(hub) {
         const listDir = (dir) => {
           try { return fs.readdirSync(dir); } catch { return []; }
         };
+        const resumeFor = (agent, id) => {
+          if (agent === 'claude') return 'claude --resume ' + id;
+          if (agent === 'pi') return 'pi --session ' + id;
+          if (agent === 'codex') return 'codex resume ' + id;
+          if (agent === 'opencode') return 'opencode -s ' + id;
+          if (agent === 'grok') return 'grok --resume ' + id;
+          if (agent === 'copilot') return 'copilot --resume=' + id;
+          return null;
+        };
         const add = (file, project, id) => {
           let st = null;
           try { st = fs.statSync(file); } catch { st = null; }
           if (!st) return;
-          out.push({ id, agent: wanted, project, mtime: st.mtimeMs, size: st.size, preview: previewOf(file, wanted) });
+          out.push({
+            id,
+            agent: wanted,
+            project,
+            mtime: st.mtimeMs,
+            size: st.size,
+            preview: previewOf(file, wanted),
+            resumeCommand: resumeFor(wanted, id),
+          });
         };
-        if (wanted === 'claude') {
+        const scanClaude = () => {
           const base = path.join(os.homedir(), '.claude', 'projects');
           for (const proj of listDir(base)) {
             const dir = path.join(base, proj);
-            const names = listDir(dir);
-            for (const n of names) {
+            for (const n of listDir(dir)) {
               if (n.endsWith('.jsonl')) add(path.join(dir, n), proj, n.slice(0, -6));
             }
           }
-        } else if (wanted === 'pi') {
+        };
+        const scanPi = () => {
           const base = path.join(os.homedir(), '.pi', 'agent', 'sessions');
           for (const proj of listDir(base)) {
             const dir = path.join(base, proj);
-            const names = listDir(dir);
-            for (const n of names) {
+            for (const n of listDir(dir)) {
               if (!n.endsWith('.jsonl') || n.endsWith('.acp.json')) continue;
               const full = path.join(dir, n);
               let id = n.replace(/\.jsonl$/, '');
               try {
-                const first = fs.readFileSync(full, 'utf8').split('\\n')[0];
-                const d = JSON.parse(first);
+                const d = JSON.parse(fs.readFileSync(full, 'utf8').split('\\n')[0]);
                 if (d && d.id) id = String(d.id);
               } catch {}
               add(full, proj, id);
             }
           }
-        } else if (wanted === 'codex') {
-          const base = path.join(os.homedir(), '.codex', 'sessions');
+        };
+        const scanCodex = () => {
           const walk = (dir, depth) => {
             if (depth > 4) return;
-            let names = [];
-            try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-            for (const e of names) {
+            let entries = [];
+            try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const e of entries) {
               const full = path.join(dir, e.name);
               if (e.isDirectory()) walk(full, depth + 1);
               else if (e.name.endsWith('.jsonl')) {
                 const m = e.name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-                add(full, path.basename(base), m ? m[1] : e.name.replace(/\.jsonl$/, ''));
+                add(full, 'codex', m ? m[1] : e.name.replace(/\.jsonl$/, ''));
               }
             }
           };
-          walk(base, 0);
+          walk(path.join(os.homedir(), '.codex', 'sessions'), 0);
           walk(path.join(os.homedir(), '.codex', 'archived_sessions'), 0);
-        } else if (wanted === 'gemini') {
+        };
+        const scanGemini = () => {
           const base = path.join(os.homedir(), '.gemini', 'tmp');
           for (const proj of listDir(base)) {
             const dir = path.join(base, proj, 'chats');
-            const names = listDir(dir);
-            for (const n of names) {
+            for (const n of listDir(dir)) {
               if (n.endsWith('.json') || n.endsWith('.jsonl')) {
                 add(path.join(dir, n), proj, n.replace(/\.jsonl?$/, ''));
               }
             }
           }
+        };
+        const scanGrok = () => {
+          for (const sub of ['sessions', 'archived_sessions']) {
+            const base = path.join(os.homedir(), '.grok', sub);
+            for (const proj of listDir(base)) {
+              const pdir = path.join(base, proj);
+              for (const sid of listDir(pdir)) {
+                const f = path.join(pdir, sid, 'updates.jsonl');
+                if (fs.existsSync(f)) add(f, proj, sid);
+              }
+            }
+          }
+        };
+        const scanKimi = () => {
+          const base = path.join(os.homedir(), '.kimi-code', 'sessions');
+          for (const ws of listDir(base)) {
+            const wdir = path.join(base, ws);
+            for (const sid of listDir(wdir)) {
+              const agentsDir = path.join(wdir, sid, 'agents');
+              for (const ag of listDir(agentsDir)) {
+                const f = path.join(agentsDir, ag, 'wire.jsonl');
+                if (fs.existsSync(f)) { add(f, ws, sid); break; }
+              }
+            }
+          }
+        };
+        const scanCopilot = () => {
+          const base = path.join(os.homedir(), '.copilot', 'session-state');
+          for (const sid of listDir(base)) {
+            const f = path.join(base, sid, 'events.jsonl');
+            if (fs.existsSync(f)) add(f, 'copilot', sid);
+          }
+        };
+        const scanDsh = () => {
+          const base = path.join(os.homedir(), '.dsh', 'sessions');
+          for (const proj of listDir(base)) {
+            const pdir = path.join(base, proj);
+            for (const sid of listDir(pdir)) {
+              const dir = path.join(pdir, sid);
+              const plain = path.join(dir, 'session.v4.jsonl');
+              const packed = path.join(dir, 'session.v4.jsonl.zstd');
+              if (fs.existsSync(plain)) add(plain, proj, sid);
+              else if (fs.existsSync(packed)) add(packed, proj, sid);
+            }
+          }
+        };
+        const scanOpenCode = async () => {
+          try {
+            const dbPath = path.join(os.homedir(), '.local', 'share', 'opencode', 'opencode.db');
+            if (!fs.existsSync(dbPath)) return;
+            const { DatabaseSync } = await import('node:sqlite');
+            const db = new DatabaseSync(dbPath, { readOnly: true });
+            const hasV2 = Boolean(
+              db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='session_v2'").get(),
+            );
+            const sql = hasV2
+              ? "SELECT id, COALESCE(title,'') AS title, directory, time_created, time_updated FROM session_v2 ORDER BY time_updated DESC"
+              : "SELECT id, COALESCE(title,'') AS title, directory, time_created, time_updated FROM session ORDER BY time_updated DESC";
+            for (const r of db.prepare(sql).all()) {
+              out.push({
+                id: String(r.id),
+                agent: 'opencode',
+                project: String(r.directory || 'opencode'),
+                mtime: Number(r.time_updated) || Date.now(),
+                size: 0,
+                preview: String(r.title || '').slice(0, 200),
+                resumeCommand: resumeFor('opencode', String(r.id)),
+              });
+            }
+            db.close();
+          } catch {}
+        };
+        const scanners = {
+          claude: scanClaude,
+          pi: scanPi,
+          codex: scanCodex,
+          gemini: scanGemini,
+          grok: scanGrok,
+          kimi: scanKimi,
+          copilot: scanCopilot,
+          dsh: scanDsh,
+          opencode: scanOpenCode,
+        };
+        const wantedList = wanted === 'all' ? Object.keys(scanners) : [wanted];
+        for (const one of wantedList) {
+          const fn = scanners[one];
+          if (!fn) continue;
+          if (one === 'opencode') {
+            const before = out.length;
+            await fn();
+            for (let i = before; i < out.length; i++) out[i].agent = 'opencode';
+          } else {
+            wanted = one;
+            await fn();
+          }
         }
+        wanted = String(msg.agent || 'claude');
         out.sort((a, b) => b.mtime - a.mtime);
         ws.sendJson({ type: 'agent:sessions:res', reqId: msg.reqId, data: out.slice(0, 500) });
       } catch (err) {
