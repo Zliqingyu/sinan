@@ -73,7 +73,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 
 ## 让 AI 操作司南
 
-hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直接说"在办公机上跑 df -h""经它把 5432 转出来"。也提供 CLI 和 HTTP。详见 [docs/AGENT.md](docs/AGENT.md)。
+hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直接说"在办公机上跑 df -h""经它把 5432 转出来"。详见 [docs/AGENT.md](docs/AGENT.md)。
 
 ## 能干什么
 

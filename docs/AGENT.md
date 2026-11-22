@@ -37,37 +37,6 @@ claude mcp add sinan \
 
 Codex 在 `~/.codex/config.toml` 里加同样的 stdio server 即可。
 
-## 方式二：命令行
-
-```bash
-export SINAN_HUB=http://127.0.0.1:3000
-export SINAN_TOKEN=<令牌>
-
-node scripts/sinan.mjs devices
-node scripts/sinan.mjs run "办公机" -- df -h
-node scripts/sinan.mjs pf start "办公机" 5432 db.internal 5432
-node scripts/sinan.mjs pf list
-node scripts/sinan.mjs doctor
-```
-
-退出码：命令本身失败会透传；找不到设备/连不上会返回 1。
-
-## 方式三：HTTP
-
-```bash
-# 列设备
-curl -s -H "Authorization: Bearer $T" $HUB/api/bootstrap | jq '.devices[] | {name,status,agentConnected}'
-
-# 在设备上执行
-curl -s -X POST -H "Authorization: Bearer $T" -H 'content-type: application/json' \
-  -d '{"command":"uptime"}' $HUB/api/devices/<id>/run
-
-# 端口转发
-curl -s -X POST -H "Authorization: Bearer $T" -H 'content-type: application/json' \
-  -d '{"deviceId":"<id>","rule":{"kind":"Local","bindHost":"127.0.0.1","bindPort":"5432","destHost":"db.internal","destPort":"5432"}}' \
-  $HUB/api/pf/start
-```
-
 ## 边界
 
 - 令牌走的是**管理员通道**，不受聊天里的"操作模式"限制（那是给聊天模型用的）。拿到令牌就等于拿到 hub。
