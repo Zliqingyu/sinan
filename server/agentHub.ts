@@ -1268,7 +1268,32 @@ async function startLink(hub) {
             let st = null;
             try { st = fs.statSync(full); } catch { st = null; }
             if (!st) continue;
-            sessions.push({ id: n.slice(0, -6), project: proj, mtime: st.mtimeMs, size: st.size });
+            let preview = '';
+            try {
+              const fd = fs.openSync(full, 'r');
+              const buf = Buffer.alloc(8192);
+              const read = fs.readSync(fd, buf, 0, buf.length, 0);
+              fs.closeSync(fd);
+              for (const line of buf.subarray(0, read).toString('utf8').split('\\n')) {
+                if (!line.trim()) continue;
+                try {
+                  const d = JSON.parse(line);
+                  if (d.type === 'queue-operation' && d.content) { preview = String(d.content); break; }
+                  if (d.type === 'user' && d.message) {
+                    const c = d.message.content;
+                    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && x.text) || '').join(' ') : '';
+                    if (text.trim()) { preview = text; break; }
+                  }
+                } catch {}
+              }
+            } catch {}
+            sessions.push({
+              id: n.slice(0, -6),
+              project: proj,
+              mtime: st.mtimeMs,
+              size: st.size,
+              preview: preview.replace(/\\s+/g, ' ').trim().slice(0, 80),
+            });
           }
         }
         sessions.sort((a, b) => b.mtime - a.mtime);

@@ -228,7 +228,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentSessModal, setAgentSessModal] = useState<{ devId: string } | null>(null);
   const [agentSessCwd, setAgentSessCwd] = useState('');
   const [agentSessResumeId, setAgentSessResumeId] = useState('');
-  const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number }>>([]);
+  const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number; preview?: string }>>([]);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -332,7 +332,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     setAgentSessAgentId(defaultAgentId);
     setAgentSessResumeId('');
     setClaudeSessList([]);
-    void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number }> }>(
+    void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number; preview?: string }> }>(
       `/api/devices/${encodeURIComponent(dev.id)}/claude-sessions`,
     )
       .then((r) => setClaudeSessList(r.sessions || []))
@@ -1428,7 +1428,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   <option value="">{en ? 'New session' : '新会话'}</option>
                   {claudeSessList.map((cs) => (
                     <option key={cs.id} value={cs.id}>
-                      {cs.id.slice(0, 8)} · {cs.project.replace(/^-/, '')} · {new Date(cs.mtime).toLocaleString()}
+                      {(cs.preview || cs.id.slice(0, 8)).slice(0, 40)} · {cs.project.replace(/^-/, '')} · {new Date(cs.mtime).toLocaleString()}
                     </option>
                   ))}
                 </select>
