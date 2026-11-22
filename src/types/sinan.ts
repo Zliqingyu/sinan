@@ -377,6 +377,8 @@ export interface AppPrefs {
   allowChatDeviceControl?: boolean;
   chatControlMode?: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'readonly' | 'full';
   autoRotateChat?: boolean;
+  /** 界面上展示/可选用的 CLI，默认 claude/pi/codex/gemini */
+  enabledAgents?: string[];
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';

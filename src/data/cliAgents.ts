@@ -1,0 +1,25 @@
+export interface CliAgentOption {
+  id: string;
+  name: string;
+  /** 能安全地非交互跑（有 -p 之类的参数）；其余只支持浏览会话 */
+  runnable?: boolean;
+}
+
+/** 有会话适配器的 CLI；设置里可以只保留常用的几个 */
+export const CLI_AGENTS: CliAgentOption[] = [
+  { id: 'claude', name: 'Claude Code', runnable: true },
+  { id: 'pi', name: 'pi', runnable: true },
+  { id: 'codex', name: 'Codex', runnable: true },
+  { id: 'gemini', name: 'Gemini CLI', runnable: true },
+  { id: 'opencode', name: 'OpenCode' },
+  { id: 'grok', name: 'Grok Build' },
+  { id: 'kimi', name: 'Kimi Code', runnable: true },
+  { id: 'copilot', name: 'Copilot CLI' },
+  { id: 'dsh', name: 'DSH' },
+  { id: 'omp', name: 'Oh My Pi', runnable: true },
+  { id: 'agy', name: 'Antigravity CLI' },
+  { id: 'mcode', name: 'MiniMax Code' },
+  { id: 'hermes', name: 'Hermes' },
+];
+
+export const DEFAULT_ENABLED_AGENTS = ['claude', 'pi', 'codex', 'gemini'];

@@ -1519,6 +1519,7 @@ export default function App() {
             onToast={toast}
             onCopy={copyText}
             onRefreshPairingCode={refreshPairingCode}
+            enabledAgents={prefs.enabledAgents}
             onProbeDevice={handleProbeDevice}
             onUpdateDevice={(id, updater) =>
               setDevices((prev) =>

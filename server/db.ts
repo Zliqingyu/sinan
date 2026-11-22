@@ -142,6 +142,7 @@ export const DEFAULT_PREFS: AppPrefs = {
   density: 'cozy',
   memFilters: true,
   lang: 'zh',
+  enabledAgents: ['claude', 'pi', 'codex', 'gemini'],
 };
 
 function generatePairingCode(): string {

@@ -478,7 +478,7 @@ app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
 
 app.get('/api/devices/:id/agent-sessions', requireAuth, async (req, res) => {
   const agent = typeof req.query.agent === 'string' ? req.query.agent : 'claude';
-  if (!['claude', 'pi', 'codex', 'gemini', 'grok', 'kimi', 'copilot', 'dsh', 'opencode', 'all'].includes(agent)) {
+  if (!['claude', 'pi', 'codex', 'gemini', 'grok', 'kimi', 'copilot', 'dsh', 'opencode', 'omp', 'agy', 'mcode', 'hermes', 'all'].includes(agent)) {
     res.status(400).json({ error: 'Unknown agent' });
     return;
   }

@@ -1096,7 +1096,7 @@ async function startLink(hub) {
         ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'agent:req') {
-      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi' };
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp' };
       const bin = binMap[msg.agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (!binPath) {
@@ -1168,6 +1168,12 @@ async function startLink(hub) {
             : ['exec', clean];
         } else if (bin === 'gemini') {
           cliArgs = ['-p', clean];
+        } else if (bin === 'kimi') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
+        } else if (bin === 'omp') {
+          cliArgs = ['-p', clean];
+          if (msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
         } else {
           cliArgs = [clean];
         }
@@ -1300,7 +1306,14 @@ async function startLink(hub) {
                   const t = textOf(d.message.content);
                   if (t.trim()) return t.replace(/\\s+/g, ' ').trim().slice(0, 200);
                 }
-              } else if (agent === 'grok' || agent === 'kimi' || agent === 'copilot' || agent === 'dsh') {
+              } else if (agent === 'grok') {
+                try {
+                  const sum = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'summary.json'), 'utf8'));
+                  const t = String(sum.title || sum.summary || '');
+                  if (t.trim()) return t.replace(/\s+/g, ' ').trim().slice(0, 200);
+                } catch {}
+              }
+              if (agent === 'grok' || agent === 'kimi' || agent === 'copilot' || agent === 'dsh' || agent === 'omp') {
                 const cand =
                   (d.message && d.message.content) ||
                   (d.payload && (d.payload.message || d.payload.text)) ||
@@ -1334,6 +1347,10 @@ async function startLink(hub) {
           if (agent === 'opencode') return 'opencode -s ' + id;
           if (agent === 'grok') return 'grok --resume ' + id;
           if (agent === 'copilot') return 'copilot --resume=' + id;
+          if (agent === 'kimi') return 'kimi --session ' + id;
+          if (agent === 'mcode') return 'mcode --session ' + id;
+          if (agent === 'omp') return 'omp --resume ' + id;
+          if (agent === 'agy') return 'agy --conversation ' + id;
           return null;
         };
         const add = (file, project, id) => {
@@ -1474,6 +1491,77 @@ async function startLink(hub) {
             db.close();
           } catch {}
         };
+        const scanOmp = () => {
+          const base = path.join(os.homedir(), '.omp', 'sessions');
+          for (const proj of listDir(base)) {
+            const dir = path.join(base, proj);
+            for (const n of listDir(dir)) {
+              if (n.endsWith('.jsonl')) add(path.join(dir, n), proj, n.replace(/\.jsonl$/, ''));
+            }
+          }
+        };
+        const scanAgy = () => {
+          const base = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations');
+          for (const n of listDir(base)) {
+            if (n.endsWith('.db')) add(path.join(base, n), 'antigravity', n.replace(/\.db$/, ''));
+          }
+        };
+        const scanMcode = async () => {
+          try {
+            const dbPath = path.join(os.homedir(), '.minimax-code', 'v2', 'sqlite', 'runtime-state.sqlite');
+            if (!fs.existsSync(dbPath)) return;
+            const { DatabaseSync } = await import('node:sqlite');
+            const db = new DatabaseSync(dbPath, { readOnly: true });
+            const rows = db
+              .prepare(
+                "SELECT session_id,title,workspace_dir,updated_at_ms FROM local_runtime_sessions WHERE visibility <> 'hidden' AND archived = 0 ORDER BY updated_at_ms DESC",
+              )
+              .all();
+            for (const r of rows) {
+              out.push({
+                id: String(r.session_id),
+                agent: 'mcode',
+                project: String(r.workspace_dir || 'mcode'),
+                mtime: Number(r.updated_at_ms) || Date.now(),
+                size: 0,
+                preview: String(r.title || '').slice(0, 200),
+                resumeCommand: resumeFor('mcode', String(r.session_id)),
+              });
+            }
+            db.close();
+          } catch {}
+        };
+        const scanHermes = async () => {
+          try {
+            const dbPath = path.join(os.homedir(), '.hermes', 'state.db');
+            if (!fs.existsSync(dbPath)) return;
+            const { DatabaseSync } = await import('node:sqlite');
+            const db = new DatabaseSync(dbPath, { readOnly: true });
+            const cols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => String(c.name));
+            const pick = (re) => cols.find((n) => re.test(n));
+            const idCol = pick(/^id$|session_id/i);
+            if (!idCol) {
+              db.close();
+              return;
+            }
+            const titleCol = pick(/title|summary|name/i);
+            const timeCol = pick(/updated|last_active|time|created/i);
+            for (const r of db.prepare('SELECT * FROM sessions ORDER BY rowid DESC LIMIT 500').all()) {
+              const raw = timeCol ? r[timeCol] : null;
+              const ms = typeof raw === 'number' ? (raw > 1e12 ? raw : raw * 1000) : raw ? Date.parse(String(raw)) : NaN;
+              out.push({
+                id: String(r[idCol]),
+                agent: 'hermes',
+                project: 'hermes',
+                mtime: Number.isFinite(ms) ? ms : Date.now(),
+                size: 0,
+                preview: titleCol ? String(r[titleCol] || '').slice(0, 200) : '',
+                resumeCommand: null,
+              });
+            }
+            db.close();
+          } catch {}
+        };
         const scanners = {
           claude: scanClaude,
           pi: scanPi,
@@ -1484,15 +1572,17 @@ async function startLink(hub) {
           copilot: scanCopilot,
           dsh: scanDsh,
           opencode: scanOpenCode,
+          omp: scanOmp,
+          agy: scanAgy,
+          mcode: scanMcode,
+          hermes: scanHermes,
         };
         const wantedList = wanted === 'all' ? Object.keys(scanners) : [wanted];
         for (const one of wantedList) {
           const fn = scanners[one];
           if (!fn) continue;
-          if (one === 'opencode') {
-            const before = out.length;
+          if (one === 'opencode' || one === 'mcode' || one === 'hermes') {
             await fn();
-            for (let i = before; i < out.length; i++) out[i].agent = 'opencode';
           } else {
             wanted = one;
             await fn();

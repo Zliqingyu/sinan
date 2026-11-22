@@ -47,6 +47,7 @@ import type {
 import { ProvidersManager } from './ProvidersManager';
 import { apiFetch, getHubBase } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
+import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS } from '../data/cliAgents';
 
 export interface ManualHostInput {
   name: string;
@@ -2205,6 +2206,41 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
+        </div>
+
+        {/* Agents */}
+        <div className="text-[12px] font-semibold mt-4 mb-1.5 px-1" style={{ color: 'var(--fg-2)' }}>
+          Agents
+        </div>
+        <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+          {CLI_AGENTS.map((a) => {
+            const enabled = (prefs.enabledAgents || DEFAULT_ENABLED_AGENTS).includes(a.id);
+            return (
+              <div key={a.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] truncate" style={{ color: 'var(--fg)' }}>
+                    {a.name}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+                    {a.id}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={enabled}
+                  label={a.name}
+                  onChange={(next) => {
+                    const cur = prefs.enabledAgents || DEFAULT_ENABLED_AGENTS;
+                    const set = next ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id);
+                    if (!set.length) {
+                      onToast(en ? 'Keep at least one agent' : '至少保留一个 Agent');
+                      return;
+                    }
+                    onUpdatePrefs({ enabledAgents: set });
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
 
         {/* Termius-style Vault */}

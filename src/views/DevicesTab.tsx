@@ -33,6 +33,7 @@ import { XtermTerminal } from '../components/XtermTerminal';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
 import type { AuditEntry, Device, DirNode, PairingInfo, RouteState, SinanSession, SnippetItem } from '../types/sinan';
 import { apiFetch, getAuthToken } from '../utils/apiClient';
+import { CLI_AGENTS } from '../data/cliAgents';
 
 interface DevicesTabProps {
   lang: Lang;
@@ -50,6 +51,7 @@ interface DevicesTabProps {
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
   onCopy: (text: string, msg?: string) => void;
   onRefreshPairingCode: (opts?: { ttlDays?: number; reusable?: boolean }) => void;
+  enabledAgents?: string[];
   onProbeDevice?: (id: string) => Promise<{ ok: boolean; latencyMs: number; error?: string; mode?: string }>;
   onUpdateDevice: (id: string, updater: (d: Device) => Device) => void;
   onRemoveDevice: (id: string) => void;
@@ -177,6 +179,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onToast,
   onCopy,
   onRefreshPairingCode,
+  enabledAgents = ['claude', 'pi', 'codex', 'gemini'],
   onProbeDevice,
   onUpdateDevice,
   onRemoveDevice,
@@ -898,6 +901,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   </div>
                   <div className="max-h-[320px] overflow-auto sn-scroll divide-y" style={{ borderColor: 'var(--divider)' }}>
                     {cliSessions
+                      .filter((cs) => enabledAgents.includes(cs.agent))
                       .filter((cs) => {
                         const q = cliQuery.trim().toLowerCase();
                         if (!q) return true;
@@ -1505,14 +1509,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
                 style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               >
-                {(
-                  [
-                    { id: 'claude', name: 'Claude Code' },
-                    { id: 'pi', name: 'pi' },
-                    { id: 'codex', name: 'Codex' },
-                    { id: 'gemini', name: 'Gemini CLI' },
-                  ] as const
-                ).map((a) => (
+                {CLI_AGENTS.filter((a) => a.runnable && enabledAgents.includes(a.id)).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
