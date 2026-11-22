@@ -1616,6 +1616,7 @@ export default function App() {
             onCreateSession={(providerId, modelId) => {
               const prov =
                 providers.find((p) => p.id === providerId && p.enabled) ||
+                providers.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
                 providers.find((p) => p.enabled && p.models.length > 0) ||
                 providers[0];
               const mId = modelId || prov?.models[0]?.id || 'deepseek-chat';

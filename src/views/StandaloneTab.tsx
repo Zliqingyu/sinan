@@ -1902,7 +1902,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               className="w-full min-h-[44px] px-3 flex items-center justify-between text-[13.5px] cursor-pointer"
               style={{ color: 'var(--fg)' }}
             >
-              <span>{en ? 'Export Markdown' : '导出 Markdown'}</span>
+              <span>{en ? 'Copy Markdown' : '复制 Markdown'}</span>
               <Download className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
             </button>
             <button
