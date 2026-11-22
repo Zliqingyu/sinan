@@ -651,16 +651,18 @@ export function getKeychainInternal(nameOrId: string): {
 
 export function addKeychainItem(item: KeychainItem): KeychainItem {
   const id = item.id || `key-${Date.now().toString(36)}`;
+  const fp = (item.fp || '').trim();
+  const added = item.added || new Date().toISOString().slice(0, 10);
   const pkEnc = item.privateKey ? encryptSecret(item.privateKey) : '';
   const ppEnc = item.passphrase ? encryptSecret(item.passphrase) : '';
   db.prepare(
     'INSERT INTO keychain (id, name, type, fp, added, kind, username, private_key_enc, passphrase_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id,
-    item.name,
-    item.type,
-    item.fp,
-    item.added,
+    (item.name || '').trim(),
+    item.type || 'Ed25519',
+    fp,
+    added,
     item.kind || 'key',
     item.username || '',
     pkEnc,
@@ -668,10 +670,10 @@ export function addKeychainItem(item: KeychainItem): KeychainItem {
   );
   return {
     id,
-    name: item.name,
-    type: item.type,
-    fp: item.fp,
-    added: item.added,
+    name: (item.name || '').trim(),
+    type: item.type || 'Ed25519',
+    fp,
+    added,
     kind: item.kind || 'key',
     username: item.username,
     hasSecret: Boolean(pkEnc || ppEnc),

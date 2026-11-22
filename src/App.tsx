@@ -2172,21 +2172,7 @@ export default function App() {
               toast(en ? 'Cleared' : '已清空');
             }}
             onStopSession={handleStopSinanStream}
-            passcodeConfigured={authStatus.configured}
-            onSetPasscode={async (passcode) => {
-              const res = await apiFetch<{ token: string }>('/api/auth/claim', {
-                method: 'POST',
-                body: JSON.stringify({ passcode }),
-              });
-              setAuthToken(res.token);
-              setAuthStatus({ configured: true, envManaged: false });
-              toast(en ? 'Console passcode enabled' : '已启用控制台密码锁');
-            }}
-            onLockConsole={() => {
-              setAuthToken('');
-              setAuthPhase('locked');
-              toast(en ? 'Console locked' : '控制台已锁定');
-            }}
+            
           />
         )}
 

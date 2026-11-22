@@ -119,9 +119,6 @@ interface SettingsTabProps {
   onDeleteKnown: (idx: number) => void;
   onClearLogs: () => void;
   onStopSession: (sesId: string) => void;
-  passcodeConfigured?: boolean;
-  onSetPasscode?: (passcode: string) => Promise<void>;
-  onLockConsole?: () => void;
 }
 
 const PROTOCOLS: HostProtocol[] = ['SSH', 'Mosh', 'Telnet', 'Serial'];
@@ -231,9 +228,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onDeleteKnown,
   onClearLogs,
   onStopSession,
-  passcodeConfigured = true,
-  onSetPasscode,
-  onLockConsole,
 }) => {
   const en = lang === 'en';
   const vaultTitle = (kind: VaultKind): string => {
@@ -250,11 +244,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const [prefsSheetOpen, setPrefsSheetOpen] = useState(false);
   const [activeSessSheetOpen, setActiveSessSheetOpen] = useState(false);
-  const [passSheetOpen, setPassSheetOpen] = useState(false);
-  const [passDraft, setPassDraft] = useState('');
-  const [passConfirm, setPassConfirm] = useState('');
-  const [passErr, setPassErr] = useState('');
-  const [passSaving, setPassSaving] = useState(false);
   const [presetsSheetOpen, setPresetsSheetOpen] = useState(false);
   const [mcpSheetOpen, setMcpSheetOpen] = useState(false);
   const [presetEditOpen, setPresetEditOpen] = useState(false);
@@ -2406,46 +2395,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
           </div>
 
-          {passcodeConfigured && onLockConsole ? (
-            <button
-              type="button"
-              onClick={onLockConsole}
-              className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
-              style={{ color: 'var(--warn)' }}
-            >
-              <div className="flex items-center gap-2.5">
-                <Lock className="w-[17px] h-[17px]" />
-                <span className="text-[14.5px] font-medium">
-                  {en ? 'Lock Console' : '锁定控制台'}
-                </span>
-              </div>
-              <ChevronRight className="w-4 h-4 shrink-0" />
-            </button>
-          ) : (
-            onSetPasscode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPassDraft('');
-                  setPassConfirm('');
-                  setPassErr('');
-                  setPassSheetOpen(true);
-                }}
-                className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Lock className="w-[17px] h-[17px] shrink-0" style={{ color: 'var(--fg-2)' }} />
-                  <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                    {en ? 'Console Passcode' : '控制台密码锁'}
-                  </span>
-                </div>
-                <span className="text-[12px] shrink-0" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'Off (Test Mode)' : '未启用（测试中）'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-              </button>
-            )
-          )}
         </div>
         </div>
       </div>
@@ -2704,97 +2653,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       </BottomSheet>
 
-      {/* Optional Passcode Setup Sheet */}
-      <BottomSheet
-        open={passSheetOpen}
-        title={en ? 'Set Console Passcode' : '设置控制台密码'}
-        lang={lang}
-        onClose={() => setPassSheetOpen(false)}
-      >
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!onSetPasscode || passSaving) return;
-            const p = passDraft.trim();
-            if (p.length < 4) {
-              setPassErr(en ? 'At least 4 characters required' : '密码至少需要 4 位');
-              return;
-            }
-            if (p !== passConfirm.trim()) {
-              setPassErr(en ? 'Passcodes do not match' : '两次输入的密码不一致');
-              return;
-            }
-            setPassSaving(true);
-            setPassErr('');
-            void onSetPasscode(p)
-              .then(() => {
-                setPassSheetOpen(false);
-              })
-              .catch((err) => {
-                setPassErr(err instanceof Error ? err.message : en ? 'Failed to set passcode' : '设置失败');
-              })
-              .finally(() => {
-                setPassSaving(false);
-              });
-          }}
-        >
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'Once enabled, accessing this console and encrypted credentials requires entering this passcode.'
-              : '启用后，每次打开控制台或访问本地加密凭据都需要输入此密码。'}
-          </p>
-          <div>
-            <label className="block text-[12px] mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Passcode (min 4 chars)' : '访问密码（至少 4 位）'}
-            </label>
-            <input
-              type="password"
-              value={passDraft}
-              onChange={(e) => setPassDraft(e.target.value)}
-              placeholder="••••••"
-              className="w-full min-h-[42px] px-3 rounded-xl border text-[14px] outline-none"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Confirm Passcode' : '确认密码'}
-            </label>
-            <input
-              type="password"
-              value={passConfirm}
-              onChange={(e) => setPassConfirm(e.target.value)}
-              placeholder="••••••"
-              className="w-full min-h-[42px] px-3 rounded-xl border text-[14px] outline-none"
-              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            />
-          </div>
-          {passErr && (
-            <div className="text-[12px]" style={{ color: 'var(--err)' }}>
-              {passErr}
-            </div>
-          )}
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setPassSheetOpen(false)}
-              className="min-h-[40px] px-4 rounded-xl border text-[13px] cursor-pointer"
-              style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
-            >
-              {en ? 'Cancel' : '取消'}
-            </button>
-            <button
-              type="submit"
-              disabled={passSaving}
-              className="min-h-[40px] px-4 rounded-xl text-[13px] font-semibold cursor-pointer disabled:opacity-60"
-              style={{ background: 'var(--accent)', color: '#fff' }}
-            >
-              {passSaving ? (en ? 'Saving...' : '保存中...') : (en ? 'Enable Lock' : '启用密码锁')}
-            </button>
-          </div>
-        </form>
-      </BottomSheet>
     </div>
   );
 };
