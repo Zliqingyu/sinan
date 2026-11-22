@@ -90,7 +90,7 @@ async function installPosix(
 ): Promise<InstallResult> {
   const nodePath = (await runLogin(deviceId, 'command -v node', 10000)).output.trim();
   if (!nodePath) {
-    throw new Error('这台电脑没装 Node.js（需要 18+），先装 Node 再接入');
+    throw new Error('这台电脑没装 Node.js（需要 18+）。如果它装了司南，去那边设置里点「接入远程智能体」即可，不需要 Node。');
   }
   const home = (await runLogin(deviceId, 'echo $HOME', 10000)).output.trim();
   if (!home) throw new Error('读不到远程用户目录');
@@ -196,7 +196,7 @@ async function installWindows(
     run(deviceId, `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`, timeoutMs);
 
   const nodePath = (await ps('(Get-Command node -ErrorAction SilentlyContinue).Source')).output.trim();
-  if (!nodePath) throw new Error('这台电脑没装 Node.js（需要 18+），先装 Node 再接入');
+  if (!nodePath) throw new Error('这台电脑没装 Node.js（需要 18+）。如果它装了司南，去那边设置里点「接入远程智能体」即可，不需要 Node。');
   const home = (await ps('$env:USERPROFILE')).output.trim();
   if (!home) throw new Error('读不到远程用户目录');
 
