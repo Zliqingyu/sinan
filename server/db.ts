@@ -716,15 +716,18 @@ export function issuePairingCode(
   db.prepare(
     'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
   ).run(code, now, now + ttlDays * 24 * 60 * 60 * 1000, maxUses);
-  const existing = getKv<PairingInfo>('pairing') || INITIAL_PAIRING;
   const cleanOrigin = baseUrl.replace(/\/$/, '');
   const next: PairingInfo = {
-    ...existing,
     code,
     ttl: opts.reusable ? `${ttlDays} 天内有效，可多次使用` : ttlDays > 1 ? `${ttlDays} 天内有效，仅一次` : '配对成功后失效',
     expiresAt: now + ttlDays * 24 * 60 * 60 * 1000,
+    newDevice: '',
     commands: {
-      windows: `irm ${cleanOrigin}/api/agent/install.ps1?code=${code} | iex`,
+      windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,
+      linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
+    },
+    scriptPreview: {
+      windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,
       linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
     },
   };
