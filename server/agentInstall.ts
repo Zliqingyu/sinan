@@ -36,6 +36,63 @@ function hubHostCandidates(origin?: string): string[] {
   return [...new Set(out)];
 }
 
+const NODE_VERSION = '22.23.0';
+
+function nodeArch(uname: string): 'x64' | 'arm64' | null {
+  if (/aarch64|arm64/i.test(uname)) return 'arm64';
+  if (/x86_64|amd64/i.test(uname)) return 'x64';
+  return null;
+}
+
+/** B 上没有 Node 时，装一个便携版到 ~/.sinan-agent/node，不碰系统环境。 */
+async function ensurePortableNodePosix(deviceId: string, home: string): Promise<string> {
+  const dir = `${home}/.sinan-agent/node`;
+  const installed = `${dir}/bin/node`;
+  const exists = await runLogin(deviceId, `test -x ${shQuote(installed)} && ${shQuote(installed)} -v`, 15000).catch(() => null);
+  if (exists && exists.exitCode === 0) return installed;
+
+  const uname = (await run(deviceId, 'uname -s -m', 8000)).output.trim();
+  const platform = /darwin/i.test(uname) ? 'darwin' : 'linux';
+  const arch = nodeArch(uname);
+  if (!arch) throw new Error('识别不了 B 的 CPU 架构，没法自动装 Node');
+  const name = `node-v${NODE_VERSION}-${platform}-${arch}`;
+  const url = `https://nodejs.org/dist/v${NODE_VERSION}/${name}.tar.gz`;
+  const script = `set -e; mkdir -p ${shQuote(dir)}; tmp=$(mktemp -d); curl -fL --max-time 240 ${shQuote(url)} -o "$tmp/node.tar.gz"; tar -xzf "$tmp/node.tar.gz" -C ${shQuote(dir)} --strip-components=1; rm -rf "$tmp"; ${shQuote(installed)} -v`;
+  const res = await runLogin(deviceId, script, 300000);
+  if (res.exitCode !== 0) {
+    throw new Error('B 上没 Node，自动下载便携版失败（可能连不上 nodejs.org 或缺 curl/tar）');
+  }
+  return installed;
+}
+
+async function ensurePortableNodeWindows(
+  deviceId: string,
+  home: string,
+  ps: (script: string, timeoutMs?: number) => Promise<{ output: string; exitCode: number | null }>,
+): Promise<string> {
+  const dir = `${home}\\.sinan-agent\\node`;
+  const installed = `${dir}\\node.exe`;
+  const exists = await ps(`if (Test-Path ${JSON.stringify(installed)}) { & ${JSON.stringify(installed)} -v }`, 15000).catch(() => null);
+  if (exists && exists.exitCode === 0) return installed;
+
+  const q = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  const script = `$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'arm64'} else {'x64'}
+$name = "node-v${NODE_VERSION}-win-$arch"
+$url = "https://nodejs.org/dist/v${NODE_VERSION}/$name.zip"
+$tmp = Join-Path $env:TEMP "sinan-node.zip"
+New-Item -ItemType Directory -Force -Path ${q(dir)} | Out-Null
+Invoke-WebRequest -Uri $url -OutFile $tmp
+Expand-Archive -Path $tmp -DestinationPath ${q(dir)} -Force
+Move-Item -Path (Join-Path ${q(dir)} "$name\node.exe") -Destination ${q(installed)} -Force
+Remove-Item $tmp -Force
+& ${q(installed)} -v`;
+  const res = await ps(script, 300000).catch(() => null);
+  if (!res || res.exitCode !== 0) {
+    throw new Error('B 上没 Node，自动下载便携版失败（可能连不上 nodejs.org）');
+  }
+  return installed;
+}
+
 export interface InstallResult {
   already?: boolean;
   remotePort: number;
@@ -88,12 +145,10 @@ async function installPosix(
   uname: string,
   origin?: string,
 ): Promise<InstallResult> {
-  const nodePath = (await runLogin(deviceId, 'command -v node', 10000)).output.trim();
-  if (!nodePath) {
-    throw new Error('这台电脑没装 Node.js（需要 18+）。如果它装了司南，去那边设置里点「接入远程智能体」即可，不需要 Node。');
-  }
   const home = (await runLogin(deviceId, 'echo $HOME', 10000)).output.trim();
   if (!home) throw new Error('读不到远程用户目录');
+  const systemNode = (await runLogin(deviceId, 'command -v node', 10000)).output.trim();
+  const nodePath = systemNode || (await ensurePortableNodePosix(deviceId, home));
 
   // 先看 B 能不能直接访问 A；能直连就不在 B 上开任何端口
   let directHost = '';
@@ -123,7 +178,7 @@ async function installPosix(
       `export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; systemctl --user disable --now sinan-agent-remote >/dev/null 2>&1 || true; rm -f ${q(`${home}/.config/systemd/user/sinan-agent-remote.service`)}; systemctl --user daemon-reload >/dev/null 2>&1 || true; launchctl unload ${q(`${home}/Library/LaunchAgents/app.sinan.agent-remote.plist`)} >/dev/null 2>&1 || true; rm -f ${q(`${home}/Library/LaunchAgents/app.sinan.agent-remote.plist`)}`,
       20000,
     );
-    await markInstalled(deviceId, 0, true);
+    await markInstalled(deviceId, 0, true, nodePath);
     return { remotePort: 0, mode: 'stdio', nodePath };
   }
 
@@ -149,7 +204,7 @@ async function installPosix(
     await sftpWriteFile(deviceId, plistPath, Buffer.from(plist, 'utf8'));
     const load = await runLogin(deviceId, `launchctl unload ${q(plistPath)} 2>/dev/null; launchctl load -w ${q(plistPath)}`, 20000);
     if (load.exitCode === 0) {
-      await markInstalled(deviceId, remotePort, false);
+      await markInstalled(deviceId, remotePort, false, nodePath);
       return { remotePort, mode: 'launchd', nodePath };
     }
   } else {
@@ -172,7 +227,7 @@ WantedBy=default.target
       30000,
     );
     if (enable.exitCode === 0) {
-      await markInstalled(deviceId, remotePort, false);
+      await markInstalled(deviceId, remotePort, false, nodePath);
       return { remotePort, mode: 'systemd', nodePath };
     }
   }
@@ -181,7 +236,7 @@ WantedBy=default.target
   const launch = `mkdir -p ${q(dir)}; setsid nohup ${execLine} > ${q(`${dir}/agent-remote.log`)} 2>&1 < /dev/null &`;
   const bg = await runLogin(deviceId, launch, 15000);
   if (bg.exitCode !== 0) throw new Error(bg.output || '远程启动 agent 失败');
-  await markInstalled(deviceId, remotePort, false);
+  await markInstalled(deviceId, remotePort, false, nodePath);
   return { remotePort, mode: 'background', nodePath };
 }
 
@@ -195,10 +250,10 @@ async function installWindows(
   const ps = (script: string, timeoutMs = 30000) =>
     run(deviceId, `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`, timeoutMs);
 
-  const nodePath = (await ps('(Get-Command node -ErrorAction SilentlyContinue).Source')).output.trim();
-  if (!nodePath) throw new Error('这台电脑没装 Node.js（需要 18+）。如果它装了司南，去那边设置里点「接入远程智能体」即可，不需要 Node。');
   const home = (await ps('$env:USERPROFILE')).output.trim();
   if (!home) throw new Error('读不到远程用户目录');
+  const systemNode = (await ps('(Get-Command node -ErrorAction SilentlyContinue).Source')).output.trim();
+  const nodePath = systemNode || (await ensurePortableNodeWindows(deviceId, home, ps));
 
   const psQuote = (v: string) => `'${v.replace(/'/g, "''")}'`;
   let directHost = '';
@@ -223,7 +278,7 @@ async function installWindows(
 
   if (!directHost) {
     await ps(`schtasks /Delete /TN SinanAgentRemote /F 2>$null | Out-Null`, 15000);
-    await markInstalled(deviceId, 0, true);
+    await markInstalled(deviceId, 0, true, nodePath);
     return { remotePort: 0, mode: 'stdio', nodePath };
   }
 
@@ -238,15 +293,15 @@ async function installWindows(
     `schtasks /Create /TN SinanAgentRemote /TR ${psQuote(cmdPath)} /SC ONLOGON /F | Out-Null; schtasks /Run /TN SinanAgentRemote | Out-Null`,
     30000,
   );
-  await markInstalled(deviceId, remotePort, false);
+  await markInstalled(deviceId, remotePort, false, nodePath);
   return { remotePort, mode: 'scheduled', nodePath };
 }
 
-async function markInstalled(deviceId: string, remotePort: number, stdio: boolean): Promise<void> {
+async function markInstalled(deviceId: string, remotePort: number, stdio: boolean, nodePath: string): Promise<void> {
   const device = getDevicePublic(deviceId);
   if (!device) return;
   upsertDevice(
-    { ...device, tunnelPort: remotePort || undefined, agentRemote: true, stdioAgent: stdio || undefined },
+    { ...device, tunnelPort: remotePort || undefined, agentRemote: true, stdioAgent: stdio || undefined, nodePath },
     { isReal: true },
   );
 }

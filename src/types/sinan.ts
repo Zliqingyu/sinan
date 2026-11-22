@@ -86,6 +86,7 @@ export interface Device {
   tunnelPort?: number;
   agentRemote?: boolean;
   stdioAgent?: boolean;
+  nodePath?: string;
   workdirs: string[];
   manual?: boolean;
   isReal?: boolean;
@@ -385,6 +386,7 @@ export interface AppPrefs {
   memFilters: boolean;
   lang: 'zh' | 'en';
   allowChatDeviceControl?: boolean;
+  notifyHidden?: boolean;
   chatControlMode?: 'off' | 'plan' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'readonly' | 'full';
   autoRotateChat?: boolean;
   /** 界面上展示/可选用的 CLI，默认 claude/pi/codex/gemini */

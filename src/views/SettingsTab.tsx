@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Bell,
   ArrowLeftRight,
   Check,
   ChevronRight,
@@ -289,6 +290,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [joinErr, setJoinErr] = useState('');
   const [joinStatus, setJoinStatus] = useState<{ joined: boolean; hub: string }>({ joined: false, hub: '' });
   const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; url?: string; error?: string } | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
   const [hostPassword, setHostPassword] = useState('');
   const [hostTotp, setHostTotp] = useState('');
   const [hostJump, setHostJump] = useState('');
@@ -369,6 +372,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostCharset(d.charset || 'UTF-8');
     setHostChan(d.channel);
     setHostErr('');
+  };
+
+  const checkUpdate = async () => {
+    setUpdateBusy(true);
+    try {
+      const info = await apiFetch<{ current: string; latest: string | null; url?: string; error?: string }>(
+        '/api/system/update-check',
+      );
+      setUpdateInfo(info);
+    } catch (err) {
+      setUpdateInfo({ current: appVersion || '', latest: null, error: err instanceof Error ? err.message : 'failed' });
+    } finally {
+      setUpdateBusy(false);
+    }
   };
 
   const loadJoinStatus = async () => {
@@ -2770,6 +2787,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {en ? 'System' : '系统'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+          <div className="min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bell className="w-[18px] h-[18px] shrink-0" style={{ color: 'var(--fg-2)' }} />
+              <div className="min-w-0">
+                <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Notifications' : '通知'}
+                </div>
+                <div className="text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+                  {typeof Notification !== 'undefined' && Notification.permission === 'granted'
+                    ? (en ? 'Allowed' : '已授权')
+                    : (en ? 'Ask on enable' : '开启时请求授权')}
+                </div>
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={prefs.notifyHidden !== false}
+              label={en ? 'Notifications' : '通知'}
+              onChange={(next) => {
+                if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                  void Notification.requestPermission().then((permission) => {
+                    if (permission !== 'granted') onToast(en ? 'Notifications blocked in the browser' : '浏览器里通知被拒绝', 'warn');
+                    onUpdatePrefs({ notifyHidden: next });
+                  });
+                  return;
+                }
+                onUpdatePrefs({ notifyHidden: next });
+              }}
+            />
+          </div>
           <div className="min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <Languages className="w-[18px] h-[18px] shrink-0" style={{ color: 'var(--fg-2)' }} />
@@ -2861,6 +2907,44 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
 
+          <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {en ? 'Check for updates' : '检查更新'}
+              </div>
+              <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+                {updateInfo
+                  ? updateInfo.error
+                    ? updateInfo.error
+                    : updateInfo.latest
+                      ? updateInfo.latest !== updateInfo.current
+                        ? (en ? `New: v${updateInfo.latest}` : `有新版：v${updateInfo.latest}`)
+                        : (en ? 'Up to date' : '已是最新')
+                      : (en ? 'No release published yet' : '还没有发布版本')
+                  : (en ? 'Not checked' : '未检查')}
+              </div>
+            </div>
+            {updateInfo?.latest && updateInfo.latest !== updateInfo.current ? (
+              <button
+                type="button"
+                onClick={() => window.open(updateInfo.url || 'https://github.com/Zliqingyu/sinan/releases', '_blank', 'noopener')}
+                className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
+                style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+              >
+                {en ? 'Download' : '下载'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={updateBusy}
+                onClick={() => void checkUpdate()}
+                className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] shrink-0 cursor-pointer disabled:opacity-50"
+                style={{ background: 'var(--input)', color: 'var(--accent)' }}
+              >
+                {updateBusy ? (en ? 'Checking…' : '检查中…') : (en ? 'Check' : '检查')}
+              </button>
+            )}
+          </div>
           <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between">
             <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'Version' : '版本'}

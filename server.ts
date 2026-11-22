@@ -527,6 +527,43 @@ app.get('/api/system/discover-hosts', requireAuth, async (req, res) => {
   }
 });
 
+let updateCache: { at: number; data: Record<string, unknown> } | null = null;
+
+app.get('/api/system/update-check', requireAuth, async (_req, res) => {
+  if (updateCache && Date.now() - updateCache.at < 10 * 60 * 1000) {
+    res.json(updateCache.data);
+    return;
+  }
+  const fallback = { current: SINAN_VERSION, latest: null, url: 'https://github.com/Zliqingyu/sinan/releases', error: '' };
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 6000);
+    const resp = await fetch('https://api.github.com/repos/Zliqingyu/sinan/releases/latest', {
+      headers: { 'User-Agent': 'sinan-hub', Accept: 'application/vnd.github+json' },
+      signal: ac.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      const data = { ...fallback, error: resp.status === 404 ? 'no-release' : `HTTP ${resp.status}` };
+      updateCache = { at: Date.now(), data };
+      res.json(data);
+      return;
+    }
+    const json = (await resp.json()) as { tag_name?: string; html_url?: string };
+    const data = {
+      current: SINAN_VERSION,
+      latest: String(json.tag_name || '').replace(/^v/, '') || null,
+      url: json.html_url || fallback.url,
+      error: '',
+    };
+    updateCache = { at: Date.now(), data };
+    res.json(data);
+  } catch (err) {
+    const data = { ...fallback, error: err instanceof Error ? err.message : 'check failed' };
+    res.json(data);
+  }
+});
+
 app.get('/api/system/ssh-config', requireAuth, (_req, res) => {
   res.json(discoverSshConfig());
 });

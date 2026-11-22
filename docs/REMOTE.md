@@ -4,7 +4,7 @@
 
 ## 1. A 上点「接入」（A 用 SSH 主动装）
 
-前提：A 能 SSH 到 B（`~/.ssh/config`、Tailscale 或手动加过主机），B 上有 Node.js 18+。如果 B 只装了司南桌面版、没有系统 Node，用 B 自己的「接入远程智能体」即可（它用桌面版自带的运行时），不需要再装 Node。
+前提：A 能 SSH 到 B（`~/.ssh/config`、Tailscale 或手动加过主机）。B 上没有 Node 也可以：A 会自动下载官方便携版到 B 的 `~/.sinan-agent/node`，不装系统包、不改 PATH、不需要 root；已有的系统 Node 会优先复用。B 连不上 nodejs.org 时，改用 B 自己的「接入远程智能体」（用桌面版自带运行时）。
 
 在 A 的设备页打开 B → 点「接入」。A 会先用 B 试连 A 的地址（你打开 A 用的地址、局域网 IP、Tailscale IP）：
 

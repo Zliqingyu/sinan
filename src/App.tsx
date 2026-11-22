@@ -80,7 +80,10 @@ interface BootstrapPayload {
   pairing: PairingInfo;
 }
 
+let notifyAllowed = true;
+
 function notifyHidden(title: string, body: string) {
+  if (!notifyAllowed) return;
   if (typeof Notification === 'undefined') return;
   if (!document.hidden || Notification.permission !== 'granted') return;
   try {
@@ -168,6 +171,10 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2400);
   }, []);
+
+  useEffect(() => {
+    notifyAllowed = prefs.notifyHidden !== false;
+  }, [prefs.notifyHidden]);
 
   /* ---------------- Auth Check on Boot ---------------- */
   useEffect(() => {

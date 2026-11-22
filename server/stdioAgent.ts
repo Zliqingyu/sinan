@@ -77,13 +77,15 @@ interface Session {
 
 const sessions = new Map<string, Session>();
 
-function stdioCommand(deviceId: string, code: string, os: string): string {
+function stdioCommand(deviceId: string, code: string, os: string, nodePath?: string): string {
   const hub = `stdio://${deviceId}`;
   if (os === 'Windows') {
-    const script = `$p = Join-Path $env:USERPROFILE '.sinan-agent\\agent.mjs'; node $p --stdio --hub '${hub}' --code '${code}'`;
+    const node = nodePath ? `'${nodePath.replace(/'/g, "''")}'` : 'node';
+    const script = `$p = Join-Path $env:USERPROFILE '.sinan-agent\\agent.mjs'; & ${node} $p --stdio --hub '${hub}' --code '${code}'`;
     return `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
   }
-  const script = `exec "$(command -v node)" "$HOME/.sinan-agent/agent.mjs" --stdio --hub '${hub}' --code '${code}'`;
+  const node = nodePath ? `'${nodePath.replace(/'/g, `'\\''`)}'` : '"$(command -v node)"';
+  const script = `exec ${node} "$HOME/.sinan-agent/agent.mjs" --stdio --hub '${hub}' --code '${code}'`;
   return `bash -lc ${JSON.stringify(script)}`;
 }
 
@@ -98,7 +100,7 @@ export async function startStdioAgent(deviceId: string, broadcast: Broadcast): P
 
   const { client } = await connectSshClient(deviceId);
   const stream = await new Promise<NodeJS.ReadWriteStream>((resolve, reject) => {
-    client.exec(stdioCommand(deviceId, code, device.os), (err, s) => {
+    client.exec(stdioCommand(deviceId, code, device.os, device.nodePath), (err, s) => {
       if (err) reject(err);
       else resolve(s as unknown as NodeJS.ReadWriteStream);
     });
