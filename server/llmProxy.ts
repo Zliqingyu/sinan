@@ -940,6 +940,16 @@ async function executeChatTool(
   }
 }
 
+// 第三方网关（opencode）额外的头：Bearer + 会话 id；官方端点不需要
+function gatewaySessionHeaders(url: string, sessionId?: string): Record<string, string> {
+  if (!url.includes('opencode.ai')) return {};
+  return { 'x-opencode-session': sessionId || crypto.randomUUID() };
+}
+
+function gatewayBearer(url: string, apiKey: string): Record<string, string> {
+  return url.includes('opencode.ai') ? { authorization: `Bearer ${apiKey}` } : {};
+}
+
 // 第三方 Anthropic 兼容网关（如 opencode）认 Authorization: Bearer；官方 Anthropic 只认 x-api-key
 function anthropicAuthHeaders(apiKey: string): Record<string, string> {
   const headers: Record<string, string> = {
@@ -1231,6 +1241,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   try {
     if (provider.protocol === 'openai-chat') {
       const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+      const extraHeaders = gatewaySessionHeaders(url, sessionId);
       await assertSafeExternalUrl(url);
       const loopMessages: Array<Record<string, unknown>> = [
         ...(sysNotes ? [{ role: 'system', content: sysNotes }] : []),
@@ -1271,6 +1282,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${provider.apiKey}`,
+            ...extraHeaders,
           },
           body: JSON.stringify(bodyObj),
           signal: ac.signal,
@@ -1621,6 +1633,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
 
     if (provider.protocol === 'openai-responses') {
       const url = base.endsWith('/responses') ? base : `${base}/responses`;
+      const extraHeaders = gatewaySessionHeaders(url, sessionId);
       await assertSafeExternalUrl(url);
       const inputItems: Array<Record<string, unknown>> = msgs.map((m) => ({
         role: m.role,
@@ -1661,6 +1674,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${provider.apiKey}`,
+            ...extraHeaders,
           },
           body: JSON.stringify(bodyObj),
           signal: ac.signal,
@@ -1775,6 +1789,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     // Gemini Native
     const encodedModel = encodeURIComponent(modelId);
     const url = `${base}/models/${encodedModel}:streamGenerateContent?alt=sse&key=${encodeURIComponent(provider.apiKey)}`;
+    const extraHeaders = { ...gatewayBearer(url, provider.apiKey), ...gatewaySessionHeaders(url, sessionId) };
     await assertSafeExternalUrl(url);
     const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = msgs.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
@@ -1815,7 +1830,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
 
       const upstream = await fetchUpstream(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...extraHeaders },
         body: JSON.stringify(bodyObj),
         signal: ac.signal,
       });
