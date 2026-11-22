@@ -7,7 +7,7 @@ import type { PortForwardRule } from '../src/types/sinan.ts';
  * 端口转发：本地监听 → 经 SSH 主机 → 目标地址。
  * Local:   127.0.0.1:8080 → 10.8.0.34:5000（经那台电脑）
  * SOCKS5:  127.0.0.1:1080 本地 SOCKS5 代理，走那台电脑出去
- * Remote 暂不支持（需要 ssh 服务端开监听端口），会明确报错。
+ * Remote:  在那台电脑上监听 127.0.0.1:9000 → 经 SSH 回到目标地址
  */
 
 interface ActiveForward {
@@ -15,7 +15,7 @@ interface ActiveForward {
   name: string;
   kind: PortForwardRule['kind'];
   listening: string;
-  server: net.Server;
+  server: net.Server | null;
   client: Client;
 }
 
@@ -140,7 +140,6 @@ function openTunnel(
 }
 
 export async function startForward(deviceId: string, rule: PortForwardRule): Promise<ForwardStatus> {
-  if (rule.kind === 'Remote') throw new Error('远端转发暂不支持，请用本地或 SOCKS5');
   const key = forwardKey(deviceId, rule);
   const existing = active.get(key);
   if (existing) return statusOf(existing);
@@ -158,6 +157,61 @@ export async function startForward(deviceId: string, rule: PortForwardRule): Pro
   }
 
   const { client } = await connectSshClient(deviceId);
+
+  if (rule.kind === 'Remote') {
+    // 在那台电脑上开监听，连进来后经 SSH 转到目标
+    const remoteHost = (rule.bindHost || '127.0.0.1').trim();
+    const targetHost = (rule.destHost || '127.0.0.1').trim();
+    const targetPort = Number(rule.destPort);
+    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      client.end();
+      throw new Error('目标端口无效');
+    }
+    client.on('tcp connection', (info, accept, reject) => {
+      if (info.destPort !== bindPort) {
+        reject();
+        return;
+      }
+      const channel = accept();
+      const sock = net.connect(targetPort, targetHost);
+      sock.on('error', () => {
+        try {
+          channel.close();
+        } catch {
+          // ignore
+        }
+      });
+      sock.pipe(channel).pipe(sock);
+      channel.on('close', () => sock.destroy());
+      sock.on('close', () => {
+        try {
+          channel.close();
+        } catch {
+          // ignore
+        }
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      client.forwardIn(remoteHost, bindPort, (err) => (err ? reject(err) : resolve()));
+    }).catch((err) => {
+      client.end();
+      throw err;
+    });
+    const forward: ActiveForward = {
+      key,
+      name: rule.name || `${remoteHost}:${bindPort}`,
+      kind: 'Remote',
+      listening: `${remoteHost}:${bindPort} (remote)`,
+      server: null,
+      client,
+    };
+    active.set(key, forward);
+    client.on('close', () => {
+      if (active.get(key) === forward) active.delete(key);
+    });
+    return statusOf(forward);
+  }
+
   const forward: ActiveForward = {
     key,
     name: rule.name || `${bindHost}:${bindPort}`,
@@ -188,7 +242,7 @@ export async function startForward(deviceId: string, rule: PortForwardRule): Pro
     if (active.get(key) === forward) {
       active.delete(key);
       try {
-        forward.server.close();
+        forward.server?.close();
       } catch {
         // already closed
       }
@@ -203,7 +257,7 @@ export function stopForward(deviceId: string, rule: PortForwardRule): boolean {
   if (!forward) return false;
   active.delete(key);
   try {
-    forward.server.close();
+    forward.server?.close();
   } catch {
     // already closed
   }

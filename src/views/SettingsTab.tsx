@@ -2291,6 +2291,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   {(
                     [
                       ['Local', en ? 'Local' : '本地'],
+                      ['Remote', en ? 'Remote' : '远端'],
                       ['Dynamic', 'SOCKS5'],
                     ] as const
                   ).map(([k, label]) => (

@@ -12,6 +12,7 @@ import {
   getDeviceInternal,
   getKeychainInternal,
   getKnownHost,
+  listDevices,
 } from './db.ts';
 
 function nowLogTime(): string {
@@ -93,7 +94,10 @@ function buildConnectConfig(deviceId: string): {
   return { config, device };
 }
 
-export function connectSshClient(deviceId: string): Promise<{ client: SshClient; device: Device }> {
+export function connectSshClient(
+  deviceId: string,
+  depth = 0,
+): Promise<{ client: SshClient; device: Device }> {
   return new Promise((resolve, reject) => {
     let built: { config: ConnectConfig; device: Device };
     try {
@@ -103,30 +107,79 @@ export function connectSshClient(deviceId: string): Promise<{ client: SshClient;
       return;
     }
 
-    const client = new SshClient();
-    let settled = false;
+    const start = (jumpClient: SshClient | null, sock?: NodeJS.ReadWriteStream) => {
+      const client = new SshClient();
+      let settled = false;
 
-    client.on('ready', () => {
-      if (settled) return;
-      settled = true;
-      appendConnLog({
-        t: nowLogTime(),
-        line: `ssh    connected · ${built.device.user}@${built.device.ip}:${built.device.port || '22'}`,
+      client.on('ready', () => {
+        if (settled) return;
+        settled = true;
+        appendConnLog({
+          t: nowLogTime(),
+          line: `ssh    connected · ${built.device.user}@${built.device.ip}:${built.device.port || '22'}${built.device.jumpHost ? ` via ${built.device.jumpHost}` : ''}`,
+        });
+        resolve({ client, device: built.device });
       });
-      resolve({ client, device: built.device });
-    });
 
-    client.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      appendConnLog({
-        t: nowLogTime(),
-        line: `ssh    error · ${built.device.ip} · ${err.message}`,
+      client.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        appendConnLog({
+          t: nowLogTime(),
+          line: `ssh    error · ${built.device.ip} · ${err.message}`,
+        });
+        try {
+          jumpClient?.end();
+        } catch {
+          // ignore
+        }
+        reject(err);
       });
-      reject(err);
-    });
 
-    client.connect(built.config);
+      if (jumpClient) client.on('close', () => {
+        try {
+          jumpClient.end();
+        } catch {
+          // ignore
+        }
+      });
+
+      const cfg: ConnectConfig = sock ? { ...built.config, sock: sock as unknown as ConnectConfig['sock'] } : built.config;
+      client.connect(cfg);
+    };
+
+    const jumpName = String(built.device.jumpHost || '').trim();
+    if (!jumpName) {
+      start(null);
+      return;
+    }
+    if (depth >= 3) {
+      reject(new Error('跳板机层级过深'));
+      return;
+    }
+    const jump = listDevices().find((d) => d.name === jumpName);
+    if (!jump) {
+      reject(new Error(`找不到跳板机 ${jumpName}`));
+      return;
+    }
+    connectSshClient(jump.id, depth + 1)
+      .then(({ client: jumpClient }) => {
+        jumpClient.forwardOut(
+          '127.0.0.1',
+          0,
+          built.device.ip,
+          Math.max(1, Math.min(65535, Number(built.device.port) || 22)),
+          (err, stream) => {
+            if (err) {
+              jumpClient.end();
+              reject(err);
+              return;
+            }
+            start(jumpClient, stream);
+          },
+        );
+      })
+      .catch(reject);
   });
 }
 
