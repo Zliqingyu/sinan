@@ -37,10 +37,9 @@ export async function listProviderModels(input: ModelListInput): Promise<string[
 
   if (input.protocol === 'anthropic-messages') {
     const root = base.replace(/\/v1$/, '');
-    const resp = await fetch(`${root}/v1/models`, {
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      signal,
-    });
+    const auth: Record<string, string> = { 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+    if (!key.startsWith('sk-ant-')) auth.authorization = `Bearer ${key}`;
+    const resp = await fetch(`${root}/v1/models`, { headers: auth, signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = (await resp.json()) as { data?: { id?: string }[] };
     return (data.data || []).map((m) => clean(m.id)).filter(Boolean);

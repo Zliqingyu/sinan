@@ -407,8 +407,7 @@ async function providerText(
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-api-key': provider.apiKey,
-        'anthropic-version': '2023-06-01',
+        ...anthropicAuthHeaders(provider.apiKey),
       },
       body: JSON.stringify({
         model: modelId || 'claude-haiku-5-5',
@@ -941,6 +940,16 @@ async function executeChatTool(
   }
 }
 
+// 第三方 Anthropic 兼容网关（如 opencode）认 Authorization: Bearer；官方 Anthropic 只认 x-api-key
+function anthropicAuthHeaders(apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+  };
+  if (!apiKey.startsWith('sk-ant-')) headers.authorization = `Bearer ${apiKey}`;
+  return headers;
+}
+
 export async function handleChatStreamRoute(req: Request, res: Response) {
   const {
     providerId,
@@ -1417,7 +1426,11 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     }
 
     if (provider.protocol === 'anthropic-messages') {
-      const url = base.endsWith('/messages') ? base : `${base}/messages`;
+      const url = base.endsWith('/messages')
+        ? base
+        : base.endsWith('/v1')
+          ? `${base}/messages`
+          : `${base}/v1/messages`;
       await assertSafeExternalUrl(url);
       const loopMessages: Array<{ role: string; content: unknown }> = msgs.map((m) => ({
         role: m.role,
@@ -1462,8 +1475,11 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-api-key': provider.apiKey,
-            'anthropic-version': '2023-06-01',
+            ...anthropicAuthHeaders(provider.apiKey),
+            // opencode 网关要求带一个会话 id，否则 400 MissingSessionID
+            ...(new URL(url).hostname.includes('opencode.ai')
+              ? { 'x-opencode-session': sessionId || crypto.randomUUID() }
+              : {}),
           },
           body: JSON.stringify(bodyObj),
           signal: ac.signal,
@@ -2174,8 +2190,7 @@ export async function testProviderConnection(
       url = `${baseUrl}/messages`;
       method = 'POST';
       headers['Content-Type'] = 'application/json';
-      headers['x-api-key'] = apiKey;
-      headers['anthropic-version'] = '2023-06-01';
+      Object.assign(headers, anthropicAuthHeaders(apiKey));
       body = JSON.stringify({
         model: provider.models[0]?.id || 'claude-sonnet-4-5',
         max_tokens: 4,
