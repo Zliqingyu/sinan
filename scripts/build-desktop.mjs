@@ -17,7 +17,7 @@ await build({
   outfile: path.join(out, 'server.cjs'),
   // ssh2 里有原生 .node 探测，保持外部依赖由 desktop/node_modules 提供；
   // vite 只在 dev 里动态 import，永远不会走到。
-  external: ['cpu-features', 'vite', 'electron'],
+  external: ['cpu-features', 'vite', 'electron', '*.node'],
   logLevel: 'info',
 });
 
