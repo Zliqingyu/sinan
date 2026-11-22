@@ -80,7 +80,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 - **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。
 - **MCP**：图形界面管理 stdio MCP 服务器，聊天里直接调工具。
 - **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
-- **BYOK**：OpenAI / Anthropic / Gemini 兼容协议，支持本地 Ollama 之类端点。
+- **BYOK**：填 Base URL + API Key，点「获取模型」选一个就能用；要用本地 Ollama 这类内网端点，启动时加 `SINAN_ALLOW_PRIVATE_PROVIDERS=1`。
 
 架构：
 

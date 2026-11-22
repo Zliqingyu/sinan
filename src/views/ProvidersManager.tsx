@@ -94,7 +94,9 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   const [draftKey, setDraftKey] = useState('');
   const [draftModels, setDraftModels] = useState('deepseek-chat, deepseek-reasoner');
   const [draftErr, setDraftErr] = useState('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<string[] | null>(null);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ApiProviderConfig | null>(null);
 
   const editingProvider = providers.find((p) => p.id === editingId) ?? null;
@@ -139,7 +141,7 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
     if (presetId === 'custom') {
       setDraftName(en ? 'Custom API' : '自定义 API');
       setDraftProtocol('openai-chat');
-      setDraftUrl('https://api.example.com/v1');
+      setDraftUrl('');
       setDraftKey('');
       setDraftModels('gpt-4o');
       return;
@@ -153,8 +155,51 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
     setDraftModels(spec.models.map((m) => m.id).join(', '));
   };
 
+  const detectProtocol = (url: string): ApiProtocol => {
+    const u = url.toLowerCase();
+    if (u.includes('anthropic')) return 'anthropic-messages';
+    if (u.includes('googleapis') || u.includes('generativelanguage')) return 'gemini-native';
+    return 'openai-chat';
+  };
+
+  const deriveName = (url: string, presetId: string): string => {
+    const spec = PROVIDER_CATALOG.find((c) => c.id === presetId);
+    if (spec) return spec.name[lang];
+    try {
+      const host = new URL(url.startsWith('http') ? url : `https://${url}`).hostname;
+      return host.replace(/^api\./, '').replace(/^www\./, '');
+    } catch {
+      return en ? 'Custom API' : '自定义 API';
+    }
+  };
+
+  const fetchModels = async () => {
+    const url = draftUrl.trim();
+    if (!url) {
+      setDraftErr(en ? 'Enter Base URL first' : '先填 Base URL');
+      return;
+    }
+    setDiscovering(true);
+    setDraftErr('');
+    try {
+      const data = await apiFetch<{ models: string[] }>('/api/providers/models', {
+        method: 'POST',
+        body: JSON.stringify({ protocol: detectProtocol(url), baseUrl: url, apiKey: draftKey.trim() }),
+      });
+      const list = Array.isArray(data.models) ? data.models : [];
+      setDiscoveredModels(list);
+      setSelectedModels(list.slice(0, 1));
+      if (!list.length) setDraftErr(en ? 'No models returned' : '这个地址没有返回模型，检查 URL 和 Key');
+    } catch (err) {
+      setDraftErr(err instanceof Error ? err.message : 'failed');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
   const openAddDialog = (presetId = 'custom') => {
-    setShowAdvanced(false);
+    setDiscoveredModels(null);
+    setSelectedModels([]);
     applyPresetToDraft(presetId);
     setAddOpen(true);
   };
@@ -746,26 +791,28 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
         lang={lang}
         onCancel={() => setAddOpen(false)}
         onConfirm={() => {
-          const name = draftName.trim();
           const url = draftUrl.trim();
-          if (!name || !url) {
-            setDraftErr(en ? 'Name and Base URL are required' : '名称和 Base URL 必填');
+          if (!url) {
+            setDraftErr(en ? 'Base URL is required' : 'Base URL 必填');
             return;
           }
-          const parsedModels: ApiModelConfig[] = draftModels
-            .split(/[,，\n]+/)
-            .map((s) => s.trim())
-            .filter(Boolean)
-            .map((id) => ({ id, supportsReasoning: /r1|reason|o3|o1|opus|sonnet|pro|think|grok-3|m3|max/i.test(id) }));
-
+          if (!selectedModels.length) {
+            setDraftErr(en ? 'Fetch models, then pick one' : '先获取模型，再选一个');
+            return;
+          }
+          const name = deriveName(url, selectedPresetId);
+          const models: ApiModelConfig[] = selectedModels.map((id) => ({
+            id,
+            supportsReasoning: /r1|reason|o3|o1|opus|sonnet|pro|think|grok-3|m3|max/i.test(id),
+          }));
           onAddProvider({
             id: `prov-${Date.now().toString(36)}`,
             name,
-            protocol: draftProtocol,
+            protocol: detectProtocol(url),
             baseUrl: url,
             apiKey: draftKey.trim(),
             enabled: true,
-            models: parsedModels.length ? parsedModels : [{ id: 'gpt-4o', supportsReasoning: false }],
+            models,
           });
           setAddOpen(false);
           onToast(en ? `Added ${name}` : `已添加 ${name}`);
@@ -774,21 +821,20 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
         <div className="space-y-2.5">
           <div>
             <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'Provider' : '供应商'}
+              Base URL
             </label>
-            <select
-              value={selectedPresetId}
-              onChange={(e) => applyPresetToDraft(e.target.value)}
-              className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
+            <input
+              value={draftUrl}
+              onChange={(e) => {
+                setDraftUrl(e.target.value);
+                setDraftErr('');
+                setDiscoveredModels(null);
+                setSelectedModels([]);
+              }}
+              placeholder="https://api.deepseek.com/v1"
+              className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-            >
-              <option value="custom">{en ? 'Custom endpoint' : '自定义接口'}</option>
-              {PROVIDER_CATALOG.map((spec) => (
-                <option key={spec.id} value={spec.id}>
-                  {spec.name[lang]}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div>
@@ -801,91 +847,55 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
               onChange={(e) => {
                 setDraftKey(e.target.value);
                 setDraftErr('');
+                setDiscoveredModels(null);
+                setSelectedModels([]);
               }}
               placeholder="sk-…"
               className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
             />
-            <p className="text-[10.5px] mt-1" style={{ color: 'var(--fg-3)' }}>
-              {en
-                ? 'That is usually all you need. The endpoint and models come from the preset.'
-                : '一般只需要填这一项，地址和模型由预设带出来。'}
-            </p>
           </div>
 
-          {(showAdvanced || selectedPresetId === 'custom') && (
-            <>
-              <div>
-                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Name' : '名称'}
-                </label>
-                <input
-                  value={draftName}
-                  onChange={(e) => {
-                    setDraftName(e.target.value);
-                    setDraftErr('');
-                  }}
-                  placeholder={en ? 'DeepSeek / OpenRouter / Custom' : 'DeepSeek / OpenRouter / 自定义'}
-                  className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Protocol' : '接口协议'}
-                </label>
-                <select
-                  value={draftProtocol}
-                  onChange={(e) => setDraftProtocol(e.target.value as ApiProtocol)}
-                  className="w-full min-h-[40px] px-3 rounded-xl border text-[13.5px]"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                >
-                  {PROTOCOL_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                  Base URL
-                </label>
-                <input
-                  value={draftUrl}
-                  onChange={(e) => {
-                    setDraftUrl(e.target.value);
-                    setDraftErr('');
-                  }}
-                  placeholder="https://api.example.com/v1"
-                  className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Models (comma separated)' : '模型（逗号分隔）'}
-                </label>
-                <input
-                  value={draftModels}
-                  onChange={(e) => setDraftModels(e.target.value)}
-                  placeholder="deepseek-chat, deepseek-reasoner"
-                  className="w-full min-h-[40px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-              </div>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => void fetchModels()}
+            disabled={discovering || !draftUrl.trim()}
+            className="w-full min-h-[38px] rounded-xl border text-[12.5px] font-semibold cursor-pointer disabled:opacity-50"
+            style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
+          >
+            {discovering ? (en ? 'Fetching…' : '获取中…') : en ? 'Fetch models' : '获取模型'}
+          </button>
 
-          {selectedPresetId !== 'custom' && (
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="text-[11.5px] cursor-pointer"
-              style={{ color: 'var(--fg-3)' }}
-            >
-              {showAdvanced ? (en ? 'Hide advanced' : '收起高级设置') : (en ? 'Advanced' : '高级设置')}
-            </button>
+          {discoveredModels && discoveredModels.length > 0 && (
+            <div className="rounded-xl border p-2.5 space-y-1 max-h-[190px] overflow-auto sn-scroll" style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}>
+              <div className="text-[10.5px] mb-1" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Pick the model to use' : '选择要用的模型'}
+              </div>
+              {discoveredModels.map((id) => {
+                const active = selectedModels.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedModels((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+                    }
+                    className="w-full flex items-center gap-2 px-1.5 py-1 rounded-lg text-left cursor-pointer"
+                    style={{ background: active ? 'var(--accent-weak)' : 'transparent' }}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+                      style={{ borderColor: active ? 'var(--accent)' : 'var(--divider)', background: active ? 'var(--accent)' : 'transparent' }}
+                    >
+                      {active && <Check className="w-2.5 h-2.5" style={{ color: 'var(--on-accent)' }} />}
+                    </span>
+                    <span className="font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg)' }}>
+                      {id}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           {draftErr && (

@@ -159,6 +159,8 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('Only HTTP/HTTPS URLs are allowed');
   }
+  // 自建/本地模型端点（Ollama、LM Studio、内网网关）由用户显式放开
+  if (process.env.SINAN_ALLOW_PRIVATE_PROVIDERS === '1') return parsed;
   const host = parsed.hostname.toLowerCase();
   if (
     !host ||
