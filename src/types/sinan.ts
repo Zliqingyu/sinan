@@ -81,6 +81,7 @@ export interface Device {
   user: string;
   port: string;
   keyId: string;
+  keyPath?: string;
   workdirs: string[];
   manual?: boolean;
   isReal?: boolean;

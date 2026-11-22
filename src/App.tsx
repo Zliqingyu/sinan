@@ -1817,6 +1817,7 @@ export default function App() {
                 user: host.user,
                 port: host.port,
                 keyId: host.keyId,
+                keyPath: host.keyPath,
                 protocol: host.protocol,
                 group: host.group,
                 tags: host.tags,

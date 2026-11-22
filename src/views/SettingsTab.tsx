@@ -55,6 +55,7 @@ export interface ManualHostInput {
   port: string;
   user: string;
   keyId: string;
+  keyPath?: string;
   protocol: HostProtocol;
   group?: string;
   tags?: string[];
@@ -267,6 +268,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [hostAuthType, setHostAuthType] = useState<HostAuthType>('key');
   const [hostUser, setHostUser] = useState('root');
   const [hostKeyId, setHostKeyId] = useState('sinan-ed25519');
+  const [hostKeyPath, setHostKeyPath] = useState('');
+  const [sshHosts, setSshHosts] = useState<
+    Array<{ alias: string; host: string; user: string; port: number; identityFile: string | null; keyExists: boolean }>
+  >([]);
+  const [sshHostsBusy, setSshHostsBusy] = useState(false);
+  const [sshHostsLoaded, setSshHostsLoaded] = useState(false);
+  const [sshHostsError, setSshHostsError] = useState('');
   const [hostPassword, setHostPassword] = useState('');
   const [hostJump, setHostJump] = useState('');
   const [hostAgentFwd, setHostAgentFwd] = useState(false);
@@ -335,6 +343,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostAuthType(d.authType || 'key');
     setHostUser(d.user || 'root');
     setHostKeyId(d.keyId || keychain[0]?.name || '');
+    setHostKeyPath(d.keyPath || '');
     setHostPassword(d.password || '');
     setHostJump(d.jumpHost || '');
     setHostAgentFwd(Boolean(d.agentForwarding));
@@ -358,6 +367,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostAuthType('key');
     setHostUser('root');
     setHostKeyId(keychain[0]?.name || 'sinan-ed25519');
+    setHostKeyPath('');
     setHostPassword('');
     setHostJump('');
     setHostAgentFwd(false);
@@ -366,6 +376,37 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostEnvVars('');
     setHostCharset('UTF-8');
     setHostChan('SSH');
+    setHostErr('');
+    void loadSshDiscovery();
+  };
+
+  async function loadSshDiscovery() {
+    setSshHostsBusy(true);
+    setSshHostsError('');
+    try {
+      const res = await apiFetch<{
+        hosts: Array<{ alias: string; host: string; user: string; port: number; identityFile: string | null; keyExists: boolean }>;
+        error?: string;
+      }>('/api/system/ssh-config');
+      setSshHosts(res.hosts || []);
+      setSshHostsError(res.error || '');
+    } catch (err) {
+      setSshHosts([]);
+      setSshHostsError(err instanceof Error ? err.message : 'failed');
+    } finally {
+      setSshHostsBusy(false);
+      setSshHostsLoaded(true);
+    }
+  }
+
+  const applyDiscoveredHost = (h: (typeof sshHosts)[number]) => {
+    setHostLabel(h.alias);
+    setHostIp(h.host);
+    setHostUser(h.user);
+    setHostPort(String(h.port));
+    setHostAuthType('key');
+    setHostKeyId('');
+    setHostKeyPath(h.identityFile && h.keyExists ? h.identityFile : '');
     setHostErr('');
   };
 
@@ -1364,6 +1405,73 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           }
         >
           <div className="space-y-4">
+            {hostSheetMode === 'add' && (
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+              >
+                <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold" style={{ color: 'var(--fg)' }}>
+                      {en ? 'Discovered in ~/.ssh/config' : '从 ~/.ssh/config 发现'}
+                    </div>
+                    <div className="text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+                      {en ? 'Click one to fill the form; its IdentityFile is used as-is' : '点一个直接填入，密钥沿用 IdentityFile'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadSshDiscovery()}
+                    disabled={sshHostsBusy}
+                    className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] shrink-0 cursor-pointer disabled:opacity-50"
+                    style={{ background: 'var(--input)', color: 'var(--accent)' }}
+                  >
+                    {sshHostsBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Rescan' : '重新扫描')}
+                  </button>
+                </div>
+                {sshHosts.length > 0 ? (
+                  <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                    {sshHosts.map((h) => {
+                      const added =
+                        devices.some((d) => d.name === h.alias) ||
+                        devices.some((d) => d.ip === h.host && String(d.port || '22') === String(h.port));
+                      return (
+                        <button
+                          key={h.alias}
+                          type="button"
+                          disabled={added}
+                          onClick={() => applyDiscoveredHost(h)}
+                          className="w-full min-h-[42px] px-3 py-2 text-left flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="font-mono-tabular text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--fg)' }}>
+                            {h.alias}
+                          </span>
+                          <span className="flex-1 min-w-0 truncate font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                            {h.user}@{h.host}:{h.port}
+                          </span>
+                          <span className="text-[10.5px] shrink-0" style={{ color: added ? 'var(--fg-3)' : 'var(--accent)' }}>
+                            {added ? (en ? 'Added' : '已添加') : (en ? 'Use' : '填入')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-3 pb-2.5 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                    {sshHostsBusy
+                      ? (en ? 'Scanning…' : '扫描中…')
+                      : sshHostsError === 'not-found'
+                        ? (en ? 'No ~/.ssh/config on this machine' : '这台电脑上没有 ~/.ssh/config')
+                        : sshHostsError
+                          ? (en ? 'Scan failed' : '扫描失败')
+                          : sshHostsLoaded
+                            ? (en ? 'No concrete hosts in the file' : '文件里没有可导入的具体主机')
+                            : ''}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* 1. Host & Protocol */}
             <div className="space-y-2.5">
               <div className="text-[11.5px] font-semibold" style={{ color: 'var(--fg-3)' }}>
@@ -1526,6 +1634,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
             </div>
 
+            {hostSheetMode === 'add' && hostKeyPath && (
+              <div className="px-1 text-[11px] font-mono-tabular break-all" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Key: ' : '密钥：'}{hostKeyPath}
+              </div>
+            )}
+
             {/* 3. Host Chaining & Channel */}
             <div className="space-y-2.5 pt-3 border-t" style={{ borderColor: 'var(--divider)' }}>
               <div className="text-[11.5px] font-semibold" style={{ color: 'var(--fg-3)' }}>
@@ -1687,7 +1801,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       addr: cleanIp,
                       port: hostPort.trim() || '22',
                       user: hostUser.trim() || 'root',
-                      keyId: hostKeyId || 'sinan-ed25519',
+                      keyId: hostKeyPath ? '' : hostKeyId || 'sinan-ed25519',
+                      keyPath: hostKeyPath || undefined,
                       protocol: hostProtocol,
                       group: hostGroup.trim() || undefined,
                       tags: parsedTags,
@@ -1716,6 +1831,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       authType: hostAuthType,
                       user: hostUser.trim() || editingHostObj.user,
                       keyId: hostKeyId,
+                      keyPath: hostKeyPath || undefined,
                       ...(hostPassword.trim() ? { password: hostPassword.trim() } : {}),
                       jumpHost: hostJump || undefined,
                       agentForwarding: hostAgentFwd,

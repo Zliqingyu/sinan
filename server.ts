@@ -23,6 +23,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './server/crypto.ts';
+import { discoverSshConfig } from './server/sshConfig.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -287,6 +288,10 @@ const SINAN_VERSION = process.env.SINAN_VERSION || (() => {
     return '0.0.0';
   }
 })();
+app.get('/api/system/ssh-config', requireAuth, (_req, res) => {
+  res.json(discoverSshConfig());
+});
+
 app.get('/api/system/doctor', (_req, res) => {
   type Check = { id: string; ok: boolean; detail: string; hint?: string };
   const checks: Check[] = [];

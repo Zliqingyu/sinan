@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { Client as SshClient, type ConnectConfig, type FileEntryWithStats, type SFTPWrapper } from 'ssh2';
@@ -82,6 +83,9 @@ function buildConnectConfig(deviceId: string): {
   } else if (keyItem?.privateKey) {
     config.privateKey = keyItem.privateKey;
     if (keyItem.passphrase) config.passphrase = keyItem.passphrase;
+  } else if (device.keyPath) {
+    // 从 ~/.ssh/config 导入的主机：直接用 IdentityFile，不复制私钥进数据库
+    config.privateKey = fs.readFileSync(device.keyPath);
   } else if (password) {
     config.password = password;
   }

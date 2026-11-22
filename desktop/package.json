@@ -1,7 +1,7 @@
 {
   "name": "sinan-desktop",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "司南桌面版（本地 hub + 界面）",
   "main": "main.cjs",
   "author": "Sinan",
