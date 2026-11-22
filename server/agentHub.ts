@@ -935,6 +935,38 @@ async function handleFs(action, msg) {
   throw new Error('Unknown FS action');
 }
 
+function geminiSessionIndex(binPath, cwd, id) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(binPath, ['--list-sessions'], { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let out = '';
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      resolve(null);
+    }, 15000);
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { out += d.toString('utf8'); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      for (const line of out.split('\\n')) {
+        const m = line.match(/^\\s*(\\d+)\\.\\s.*\\[([^\\]]+)\\]/);
+        if (!m) continue;
+        const sid = m[2].trim();
+        if (sid === id || sid.startsWith(id) || id.startsWith(sid)) {
+          resolve(Number(m[1]));
+          return;
+        }
+      }
+      resolve(null);
+    });
+  });
+}
+
 function scheduleRetry(hubUrl, delayMs) {
   setTimeout(() => {
     void startLink(hubUrl).catch((err) => {
@@ -1151,7 +1183,7 @@ async function startLink(hub) {
       }
 
       // Check if selected CLI agent exists locally (claude / codex / gemini / pi)
-      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi' };
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp', opencode: 'opencode', grok: 'grok', copilot: 'copilot', agy: 'agy', mcode: 'mcode', dsh: 'dsh', hermes: 'hermes' };
       const bin = binMap[agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (binPath) {
@@ -1168,6 +1200,26 @@ async function startLink(hub) {
             : ['exec', clean];
         } else if (bin === 'gemini') {
           cliArgs = ['-p', clean];
+          if (msg.resumeId) {
+            const rid = String(msg.resumeId);
+            if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rid)) {
+              cliArgs.push('--resume', rid);
+            } else {
+              const idx = await geminiSessionIndex(binPath, msg.cwd || os.homedir(), rid);
+              if (!idx) {
+                ws.sendJson({
+                  type: 'sinan:event',
+                  sessionId,
+                  kind: 'tool_update',
+                  toolId,
+                  state: 'fail',
+                  out: '在当前项目里找不到这个 Gemini 会话，可能工作目录不对',
+                });
+                return;
+              }
+              cliArgs.push('--resume', String(idx));
+            }
+          }
         } else if (bin === 'kimi') {
           cliArgs = ['-p', clean];
           if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
@@ -1377,6 +1429,7 @@ async function startLink(hub) {
           if (agent === 'agy') return 'agy --conversation ' + id;
           if (agent === 'dsh') return 'dsh headless --session-id ' + id;
           if (agent === 'hermes') return 'hermes --resume ' + id;
+          if (agent === 'gemini') return 'gemini --resume ' + id;
           return null;
         };
         const add = (file, project, id) => {
@@ -1440,9 +1493,9 @@ async function startLink(hub) {
           for (const proj of listDir(base)) {
             const dir = path.join(base, proj, 'chats');
             for (const n of listDir(dir)) {
-              if (n.endsWith('.json') || n.endsWith('.jsonl')) {
-                add(path.join(dir, n), proj, n.replace(/\.jsonl?$/, ''));
-              }
+              if (!n.endsWith('.json') && !n.endsWith('.jsonl')) continue;
+              const m = n.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+              add(path.join(dir, n), proj, m ? m[1] : n.replace(/\.jsonl?$/, ''));
             }
           }
         };
