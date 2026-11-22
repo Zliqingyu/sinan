@@ -1096,7 +1096,7 @@ async function startLink(hub) {
         ws.sendJson({ type: 'exec:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'agent:req') {
-      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp', opencode: 'opencode', grok: 'grok', copilot: 'copilot', agy: 'agy', mcode: 'mcode' };
+      const binMap = { claude: 'claude', codex: 'codex', gemini: 'gemini', pi: 'pi', kimi: 'kimi', omp: 'omp', opencode: 'opencode', grok: 'grok', copilot: 'copilot', agy: 'agy', mcode: 'mcode', dsh: 'dsh', hermes: 'hermes' };
       const bin = binMap[msg.agentId] || '';
       const binPath = bin ? await detectBin(bin) : null;
       if (!binPath) {
@@ -1191,6 +1191,13 @@ async function startLink(hub) {
           cliArgs = ['exec'];
           if (msg.resumeId) cliArgs.push('--session', String(msg.resumeId));
           cliArgs.push(clean);
+        } else if (bin === 'dsh') {
+          cliArgs = ['headless'];
+          if (msg.resumeId) cliArgs.push('--session-id', String(msg.resumeId));
+          cliArgs.push(clean);
+        } else if (bin === 'hermes') {
+          cliArgs = ['-z', clean];
+          if (msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
         } else {
           cliArgs = [clean];
         }
@@ -1368,6 +1375,8 @@ async function startLink(hub) {
           if (agent === 'mcode') return 'mcode --session ' + id;
           if (agent === 'omp') return 'omp --resume ' + id;
           if (agent === 'agy') return 'agy --conversation ' + id;
+          if (agent === 'dsh') return 'dsh headless --session-id ' + id;
+          if (agent === 'hermes') return 'hermes --resume ' + id;
           return null;
         };
         const add = (file, project, id) => {

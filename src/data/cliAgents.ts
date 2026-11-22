@@ -15,11 +15,11 @@ export const CLI_AGENTS: CliAgentOption[] = [
   { id: 'grok', name: 'Grok Build', runnable: true },
   { id: 'kimi', name: 'Kimi Code', runnable: true },
   { id: 'copilot', name: 'Copilot CLI', runnable: true },
-  { id: 'dsh', name: 'DSH' },
+  { id: 'dsh', name: 'DSH', runnable: true },
   { id: 'omp', name: 'Oh My Pi', runnable: true },
   { id: 'agy', name: 'Antigravity CLI', runnable: true },
   { id: 'mcode', name: 'MiniMax Code', runnable: true },
-  { id: 'hermes', name: 'Hermes' },
+  { id: 'hermes', name: 'Hermes', runnable: true },
 ];
 
 export const DEFAULT_ENABLED_AGENTS = ['claude', 'pi', 'codex', 'gemini'];
