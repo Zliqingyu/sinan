@@ -1925,19 +1925,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 </div>
 
                 <div className="rounded-2xl border divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-                  <div className="px-3 py-2.5 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>1</span>
-                    <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
-                      {en ? 'Add a model API in Settings → API & Models' : '在「设置 → API 与模型」里添加一个模型 API'}
-                    </span>
-                    <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'providers' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
-                      {en ? 'Open' : '去设置'}
-                    </button>
-                  </div>
-
                   <div className="px-3 py-2.5 space-y-2">
                     <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>2</span>
+                      <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>1</span>
                       <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
                         {en ? 'Generate a pairing code' : '生成配对码'}
                       </span>
@@ -1959,10 +1949,20 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   </div>
 
                   <div className="px-3 py-2.5 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>3</span>
+                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>2</span>
                     <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
                       {en ? 'Run the command on that computer; it connects out, no inbound port needed' : '在那台电脑上运行命令，它会主动连回来，不需要开放入站端口'}
                     </span>
+                  </div>
+
+                  <div className="px-3 py-2.5 flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>3</span>
+                    <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
+                      {en ? 'Optional: a model API — only Chat needs it, pairing does not' : '可选：模型 API——只有 Chat 需要，配对不需要'}
+                    </span>
+                    <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'providers' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
+                      {en ? 'Open' : '去设置'}
+                    </button>
                   </div>
 
                   <div className="px-3 py-2.5 flex items-center gap-2">

@@ -117,6 +117,21 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
     });
   }, [providers, category, query]);
 
+  // 还没添加的模板：空列表时直接以卡片展示，别让用户对着"没有匹配的供应商"发呆
+  const catalogMatches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return PROVIDER_CATALOG.filter((spec) => {
+      if (category !== 'all' && spec.category !== category) return false;
+      if (!q) return true;
+      return (
+        spec.name.zh.toLowerCase().includes(q) ||
+        spec.name.en.toLowerCase().includes(q) ||
+        spec.baseUrl.toLowerCase().includes(q) ||
+        spec.models.some((m) => m.id.toLowerCase().includes(q))
+      );
+    }).filter((spec) => !providers.some((p) => p.id === spec.id));
+  }, [providers, category, query]);
+
   const applyPresetToDraft = (presetId: string) => {
     setSelectedPresetId(presetId);
     setDraftErr('');
@@ -266,25 +281,60 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
           </div>
 
           {filteredProviders.length === 0 ? (
-            <div
-              className="rounded-2xl border py-10 text-center space-y-2"
-              style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
-            >
-              <div className="text-[13.5px]" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'No matching providers' : '没有匹配的供应商'}
+            catalogMatches.length > 0 ? (
+              <div className="space-y-2">
+                <div className="text-[12px] px-1" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Nothing added yet — pick a template to add:' : '还没有添加供应商，从下面的模板里选一个：'}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {catalogMatches.map((spec) => (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      onClick={() => openAddDialog(spec.id)}
+                      className="rounded-2xl border px-3.5 py-2.5 text-left cursor-pointer"
+                      style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13.5px] font-semibold truncate" style={{ color: 'var(--fg)' }}>
+                          {spec.name[lang]}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11.5px] shrink-0" style={{ color: 'var(--accent)' }}>
+                          <Plus className="w-3.5 h-3.5" />
+                          {en ? 'Add' : '添加'}
+                        </span>
+                      </div>
+                      <div className="font-mono-tabular text-[11px] truncate mt-1" style={{ color: 'var(--fg-3)' }}>
+                        {spec.baseUrl}
+                      </div>
+                      <div className="text-[11px] mt-1" style={{ color: 'var(--fg-3)' }}>
+                        {PROVIDER_CATEGORY_LABELS[spec.category][lang]} · {spec.models.length} {en ? 'models' : '个模型'}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setCategory('all');
-                }}
-                className="min-h-[34px] px-3.5 rounded-xl text-[12.5px] font-semibold cursor-pointer"
-                style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+            ) : (
+              <div
+                className="rounded-2xl border py-10 text-center space-y-2"
+                style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
               >
-                {en ? 'Reset filters' : '重置筛选'}
-              </button>
-            </div>
+                <div className="text-[13.5px]" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'No matching providers' : '没有匹配的供应商'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setCategory('all');
+                  }}
+                  className="min-h-[34px] px-3.5 rounded-xl text-[12.5px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                >
+                  {en ? 'Reset filters' : '重置筛选'}
+                </button>
+              </div>
+            )
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {filteredProviders.map((p) => {

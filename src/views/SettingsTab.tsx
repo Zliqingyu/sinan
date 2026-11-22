@@ -162,10 +162,13 @@ const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = (
       <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
       <div className="flex-1 min-w-0">
         <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-          {en ? 'Phone connection address' : '手机连接地址'}
+          {en ? 'Phone app uses this address' : '手机 App 填这个地址'}
         </div>
         <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
           {urls[0]}
+        </div>
+        <div className="text-[10.5px] truncate" style={{ color: 'var(--fg-3)' }}>
+          {en ? 'Same LAN or Tailscale only' : '需与这台电脑在同一局域网或 Tailscale'}
         </div>
       </div>
       <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
@@ -2151,7 +2154,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {en ? 'Network' : '通道'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-          <HubAddressRow en={en} onToast={onToast} />
+          {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
           {getHubBase() && (
             <button
               type="button"
@@ -2286,6 +2289,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
+
+          <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3">
+            <span className="text-[14.5px] shrink-0" style={{ color: 'var(--fg)' }}>
+              {en ? 'Running as' : '运行方式'}
+            </span>
+            <span className="font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg-3)' }}>
+              {getHubBase() ? (en ? `client · ${getHubBase()}` : `客户端 · ${getHubBase()}`) : en ? 'hub on this machine' : '本机 hub'}
+            </span>
+          </div>
 
           <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between">
             <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
