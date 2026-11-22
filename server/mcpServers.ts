@@ -8,11 +8,18 @@ function encryptMap(map: Record<string, string> | undefined): Record<string, str
   return Object.fromEntries(Object.entries(map || {}).map(([k, v]) => [k, `v1:${encryptSecret(String(v))}`]));
 }
 
+function looksEncrypted(value: string): boolean {
+  const parts = value.slice(3).split(':');
+  return parts.length === 3 && parts.every((p) => /^[0-9a-f]+$/i.test(p));
+}
+
 function decryptMap(map: Record<string, string> | undefined): Record<string, string> {
   return Object.fromEntries(
     Object.entries(map || {}).map(([k, v]) => [
       k,
-      typeof v === 'string' && v.startsWith('v1:') ? decryptSecret(v.slice(3)) : String(v ?? ''),
+      typeof v === 'string' && v.startsWith('v1:') && looksEncrypted(v)
+        ? decryptSecret(v.slice(3))
+        : String(v ?? ''),
     ]),
   );
 }

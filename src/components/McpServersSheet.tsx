@@ -91,6 +91,12 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
         onToast(en ? 'Public MCP endpoints must use https' : '公网 MCP 请用 https，避免明文发送密钥', 'err');
         return;
       }
+      if (parsed.protocol === 'http:' && Object.keys(parseEnv(draft.headers)).length > 0) {
+        onToast(
+          en ? 'Headers are sent unencrypted over LAN http' : '局域网 http 下请求头是明文的，注意不要放敏感 Key',
+          'warn',
+        );
+      }
     }
     const id = draft.id || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
     try {

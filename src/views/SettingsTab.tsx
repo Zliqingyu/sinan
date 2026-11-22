@@ -393,6 +393,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const exportBackupFile = async (includeSecrets: boolean) => {
+    if (
+      includeSecrets &&
+      !window.confirm(en ? 'The file will contain private keys and API keys. Continue?' : '文件会包含私钥和 API Key，确定导出？')
+    ) {
+      return;
+    }
     setBackupBusy(true);
     setBackupErr('');
     try {
@@ -2861,7 +2867,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
                   {typeof Notification !== 'undefined' && Notification.permission === 'granted'
                     ? (en ? 'Allowed' : '已授权')
-                    : (en ? 'Ask on enable' : '开启时请求授权')}
+                    : typeof Notification !== 'undefined' && Notification.permission === 'denied'
+                      ? (en ? 'Blocked by system' : '被系统拒绝')
+                      : (en ? 'Ask on enable' : '开启时请求授权')}
                 </div>
               </div>
             </div>
@@ -2869,10 +2877,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               checked={prefs.notifyHidden !== false}
               label={en ? 'Notifications' : '通知'}
               onChange={(next) => {
+                if (next && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+                  onToast(en ? 'Notifications are blocked in system settings' : '通知被系统设置拒绝了', 'err');
+                  return;
+                }
                 if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
                   void Notification.requestPermission().then((permission) => {
-                    if (permission !== 'granted') onToast(en ? 'Notifications blocked in the browser' : '浏览器里通知被拒绝', 'warn');
-                    onUpdatePrefs({ notifyHidden: next });
+                    if (permission !== 'granted') {
+                      onToast(en ? 'Notifications blocked in the browser' : '浏览器里通知被拒绝', 'warn');
+                      onUpdatePrefs({ notifyHidden: false });
+                      return;
+                    }
+                    onUpdatePrefs({ notifyHidden: true });
                   });
                   return;
                 }

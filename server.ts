@@ -562,11 +562,12 @@ app.get('/api/system/update-check', requireAuth, async (_req, res) => {
     res.json(updateCache.data);
     return;
   }
-  const fallback = { current: SINAN_VERSION, latest: null, url: 'https://github.com/Zliqingyu/sinan/releases', error: '' };
+  const repo = process.env.SINAN_UPDATE_REPO || 'Zliqingyu/sinan';
+  const fallback = { current: SINAN_VERSION, latest: null, url: `https://github.com/${repo}/releases`, error: '' };
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 6000);
-    const resp = await fetch('https://api.github.com/repos/Zliqingyu/sinan/releases/latest', {
+    const resp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { 'User-Agent': 'sinan-hub', Accept: 'application/vnd.github+json' },
       signal: ac.signal,
     });

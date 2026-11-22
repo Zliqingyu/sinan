@@ -1161,6 +1161,49 @@ function connectStdio(outbox) {
   return Promise.resolve(api);
 }
 
+function encodePiProject(cwd) {
+  const clean = cwd.replace(/\\/+$/, '');
+  return '--' + clean.replace(/^\\//, '').replace(/\\//g, '-') + '--';
+}
+
+function latestCliSessionId(bin, cwd, sinceMs) {
+  try {
+    if (bin === 'pi') {
+      const dir = path.join(os.homedir(), '.pi', 'agent', 'sessions', encodePiProject(cwd));
+      let best = null;
+      for (const n of fs.readdirSync(dir)) {
+        if (!n.endsWith('.jsonl')) continue;
+        const full = path.join(dir, n);
+        const st = fs.statSync(full);
+        if (st.mtimeMs < sinceMs - 5000) continue;
+        if (!best || st.mtimeMs > best.mtime) best = { full, mtime: st.mtimeMs, name: n };
+      }
+      if (!best) return '';
+      try {
+        const first = JSON.parse(fs.readFileSync(best.full, 'utf8').split('\\n')[0]);
+        if (first && first.id) return String(first.id);
+      } catch {}
+      const m = best.name.match(/_([0-9a-f-]{20,})\.jsonl$/i);
+      return m ? m[1] : '';
+    }
+    if (bin === 'codex') {
+      const base = path.join(os.homedir(), '.codex', 'sessions');
+      let best = null;
+      for (const rel of fs.readdirSync(base, { recursive: true })) {
+        if (!rel.endsWith('.jsonl')) continue;
+        const full = path.join(base, rel);
+        const st = fs.statSync(full);
+        if (st.mtimeMs < sinceMs - 5000) continue;
+        if (!best || st.mtimeMs > best.mtime) best = { mtime: st.mtimeMs, name: rel };
+      }
+      if (!best) return '';
+      const m = best.name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      return m ? m[1] : '';
+    }
+  } catch {}
+  return '';
+}
+
 async function startLink(hub) {
   const cfg = loadCfg();
   const entry = (cfg.hubs || []).find((h) => h.hub === hub) || {};
@@ -1560,6 +1603,13 @@ async function startLink(hub) {
           if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
           flushText();
           runningChildren.delete(sessionId);
+          if (!reportedSessionId) {
+            const found = latestCliSessionId(bin, msg.cwd || os.homedir(), startTs);
+            if (found) {
+              reportedSessionId = found;
+              ws.sendJson({ type: 'sinan:event', sessionId, kind: 'session_id', resumeId: found });
+            }
+          }
           const ms = ((Date.now() - startTs) / 1000).toFixed(1) + 's';
           ws.sendJson({
             type: 'sinan:event',
