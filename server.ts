@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import http from 'node:http';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -249,6 +250,75 @@ app.post('/api/auth/auto', (_req, res) => {
   }
   const token = signSessionToken('admin');
   res.json({ token, testMode: true });
+});
+
+function joinStatePath(): string {
+  return path.join(os.homedir(), '.sinan-agent', 'join.json');
+}
+
+function readJoinState(): { hub?: string; pid?: number; at?: number } | null {
+  try {
+    return JSON.parse(fs.readFileSync(joinStatePath(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function pidAlive(pid?: number): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/agent/join', requireAuth, (_req, res) => {
+  const state = readJoinState();
+  res.json({ joined: Boolean(state?.hub && pidAlive(state.pid)), hub: state?.hub || '', pid: state?.pid || 0 });
+});
+
+app.post('/api/agent/join', requireAuth, (req, res) => {
+  const rawHub = String(req.body?.hub || '').trim();
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9-]{4,32}$/.test(code)) {
+    res.status(400).json({ error: '配对码格式不对' });
+    return;
+  }
+  let url: URL;
+  try {
+    url = new URL(rawHub);
+  } catch {
+    res.status(400).json({ error: '地址格式不对，例如 http://192.168.1.10:3000' });
+    return;
+  }
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) {
+    res.status(400).json({ error: '只支持 http / https / ws / wss' });
+    return;
+  }
+  const wsProtocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss' : 'ws';
+  const wsUrl = `${wsProtocol}://${url.host}/ws/agent`;
+
+  const state = readJoinState();
+  if (state?.hub === wsUrl && pidAlive(state.pid)) {
+    res.status(409).json({ error: '这台电脑已经接入该司南', pid: state.pid });
+    return;
+  }
+
+  const dir = path.join(os.homedir(), '.sinan-agent');
+  fs.mkdirSync(dir, { recursive: true });
+  const agentPath = path.join(dir, 'agent.mjs');
+  fs.writeFileSync(agentPath, buildAgentMjsScript());
+  const logFd = fs.openSync(path.join(dir, 'join.log'), 'a');
+  const child = spawn(process.execPath, [agentPath, '--hub', wsUrl, '--code', code], {
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+    cwd: os.homedir(),
+  });
+  child.unref();
+  fs.writeFileSync(joinStatePath(), JSON.stringify({ hub: wsUrl, pid: child.pid, at: Date.now() }));
+  res.json({ ok: true, pid: child.pid, hub: wsUrl });
 });
 
 app.get('/api/agent/agent.mjs', (_req, res) => {

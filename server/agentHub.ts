@@ -8,10 +8,19 @@ import {
   findDeviceByAgentToken,
   getDevicePublic,
   getSinanSession,
+  listDevices,
   redeemPairingCode,
   upsertDevice,
   upsertSinanSession,
 } from './db.ts';
+
+function normalizeHostName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\.local$/, '')
+    .split('.')[0]
+    .replace(/[^a-z0-9-]/g, '');
+}
 
 interface ConnectedAgent {
   deviceId: string;
@@ -275,12 +284,24 @@ export function attachAgentSocket(
       const user = String(msg.user || 'agent');
       const { raw: deviceToken, hash: tokenHash } = createDeviceToken();
 
-      const devId = getDevicePublic(hostname) ? `${hostname}-${crypto.randomBytes(2).toString('hex')}` : hostname;
+      // 同一台机器已经有 SSH 主机条目时，直接合并成一条，SSH 和 agent 共用
+      const normHost = normalizeHostName(hostname);
+      const sshHost = listDevices().find(
+        (d) =>
+          d.manual &&
+          !d.agentConnected &&
+          (normalizeHostName(d.remoteHostname || '') === normHost || normalizeHostName(d.name) === normHost),
+      );
+      const devId = sshHost
+        ? sshHost.id
+        : getDevicePublic(hostname)
+          ? `${hostname}-${crypto.randomBytes(2).toString('hex')}`
+          : hostname;
 
       const device: Device = {
         id: devId,
         machineId,
-        name: hostname,
+        name: sshHost?.name || hostname,
         os: osName,
         arch,
         channel: 'Relay',
@@ -288,27 +309,33 @@ export function attachAgentSocket(
         status: 'online',
         isReal: true,
         agentConnected: true,
-        ip: remoteIp || 'wss-tunnel',
+        ip: sshHost?.ip || remoteIp || 'wss-tunnel',
         lastActive: '刚刚',
-        user,
-        port: '22',
-        keyId: 'sinan-wss',
+        user: sshHost?.user || user,
+        port: sshHost?.port || '22',
+        keyId: sshHost?.keyId || 'sinan-wss',
+        keyPath: sshHost?.keyPath,
+        remoteHostname: hostname,
+        manual: sshHost?.manual,
+        authType: sshHost?.authType,
         workdirs,
         agentVer: String(msg.agentVer || 'sinan-agent-mjs 1.0.0'),
         uptime: String(msg.uptime || '0 分钟'),
-        diag: '正常 · WSS 实时在线',
+        diag: sshHost?.keyPath ? '正常 · SSH + WSS 实时在线' : '正常 · WSS 实时在线',
         heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
         agents,
         sec: { extExec: false, roOutside: true, revoked: false },
-        endpoints: [
-          {
-            label: 'WSS Tunnel',
-            url: `wss://hub/agent/${devId}`,
-            channel: 'Relay',
-            active: true,
-            latencyMs: 18,
-          },
-        ],
+        endpoints: sshHost?.endpoints?.length
+          ? sshHost.endpoints
+          : [
+              {
+                label: 'WSS Tunnel',
+                url: `wss://hub/agent/${devId}`,
+                channel: 'Relay',
+                active: true,
+                latencyMs: 18,
+              },
+            ],
         files: null,
       };
 
@@ -361,10 +388,10 @@ export function attachAgentSocket(
           agentConnected: true,
           channel: 'Relay',
           latency: typeof msg.rtt === 'number' ? msg.rtt : existing.latency ?? 20,
-          ip: remoteIp || existing.ip,
+          ip: existing.keyPath ? existing.ip : remoteIp || existing.ip,
           lastActive: '刚刚',
           uptime: typeof msg.uptime === 'string' ? msg.uptime : existing.uptime,
-          diag: '正常 · WSS 实时在线',
+          diag: existing.keyPath ? '正常 · SSH + WSS 实时在线' : '正常 · WSS 实时在线',
           workdirs,
           agents,
         },

@@ -19,6 +19,7 @@ interface Candidate {
 export interface AutoImportReport {
   candidates: number;
   imported: string[];
+  merged: string[];
   skipped: string[];
 }
 
@@ -189,7 +190,7 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
     }
   }
 
-  const report: AutoImportReport = { candidates: candidates.length, imported: [], skipped: [] };
+  const report: AutoImportReport = { candidates: candidates.length, imported: [], merged: [], skipped: [] };
   let attempts = 0;
   for (const c of candidates) {
     if (attempts >= MAX_ATTEMPTS) break;
@@ -210,16 +211,44 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
       continue;
     }
     const remoteName = normalizeHostName(probe.hostname);
-    if (remoteName && (existingNames.has(remoteName) || existingNames.has(`${remoteName}`))) {
-      report.skipped.push(c.name);
-      continue;
-    }
     if (existingIps.has(c.host)) {
       report.skipped.push(c.name);
       continue;
     }
+    // 这台机器已经有 agent 时，不新增重复条目，而是把 SSH 端点合并进原设备，
+    // 这样一个条目上既有 agent 功能，也能开 SSH 终端。
+    const agentDevice = devices.find(
+      (d) =>
+        d.agentConnected &&
+        (normalizeHostName(d.name) === remoteName || normalizeHostName(d.remoteHostname || '') === remoteName),
+    );
+    if (agentDevice) {
+      upsertDevice(
+        {
+          ...agentDevice,
+          ip: c.host,
+          port: String(c.port),
+          user: c.user,
+          keyPath: probe.key,
+          authType: 'key',
+          manual: true,
+          remoteHostname: probe.hostname,
+          diag: '正常 · SSH + WSS 实时在线',
+        },
+        { isReal: true },
+      );
+      report.merged.push(agentDevice.name);
+      existingIps.add(c.host);
+      continue;
+    }
+    if (remoteName && existingNames.has(remoteName)) {
+      report.skipped.push(c.name);
+      continue;
+    }
     const device = buildDevice(c, probe.key, Math.max(1, Date.now() - started));
+    device.remoteHostname = probe.hostname;
     upsertDevice(device, { isReal: true });
+    devices.push(device);
     existingNames.add(normalizeHostName(c.name));
     existingNames.add(remoteName);
     existingIps.add(c.host);

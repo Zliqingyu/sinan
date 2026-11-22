@@ -82,6 +82,7 @@ export interface Device {
   port: string;
   keyId: string;
   keyPath?: string;
+  remoteHostname?: string;
   workdirs: string[];
   manual?: boolean;
   isReal?: boolean;

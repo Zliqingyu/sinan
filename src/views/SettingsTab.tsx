@@ -289,6 +289,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [netDiscovery, setNetDiscovery] = useState<NetworkDiscovery | null>(null);
   const [netScanBusy, setNetScanBusy] = useState(false);
   const [netScanError, setNetScanError] = useState('');
+  const [joinSheetOpen, setJoinSheetOpen] = useState(false);
+  const [joinHubDraft, setJoinHubDraft] = useState('');
+  const [joinCodeDraft, setJoinCodeDraft] = useState('');
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinErr, setJoinErr] = useState('');
+  const [joinStatus, setJoinStatus] = useState<{ joined: boolean; hub: string }>({ joined: false, hub: '' });
   const [hostPassword, setHostPassword] = useState('');
   const [hostJump, setHostJump] = useState('');
   const [hostAgentFwd, setHostAgentFwd] = useState(false);
@@ -367,6 +373,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostCharset(d.charset || 'UTF-8');
     setHostChan(d.channel);
     setHostErr('');
+  };
+
+  const loadJoinStatus = async () => {
+    try {
+      const st = await apiFetch<{ joined: boolean; hub: string }>('/api/agent/join');
+      setJoinStatus({ joined: Boolean(st.joined), hub: st.hub || '' });
+    } catch {
+      // 未登录等情况下忽略
+    }
+  };
+
+  const joinOtherHub = async () => {
+    setJoinBusy(true);
+    setJoinErr('');
+    try {
+      const res = await apiFetch<{ ok: boolean; hub: string }>('/api/agent/join', {
+        method: 'POST',
+        body: JSON.stringify({ hub: joinHubDraft.trim(), code: joinCodeDraft.trim() }),
+      });
+      setJoinStatus({ joined: true, hub: res.hub });
+      setJoinCodeDraft('');
+      onToast(en ? 'Joining that hub…' : '正在接入…', 'ok');
+    } catch (err) {
+      setJoinErr(err instanceof Error ? err.message : 'join failed');
+    } finally {
+      setJoinBusy(false);
+    }
   };
 
   const openAddHost = () => {
@@ -2703,6 +2736,24 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              setJoinSheetOpen(true);
+              setJoinErr('');
+              void loadJoinStatus();
+            }}
+            className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'Join another Sinan (as Agent)' : '接入另一台司南（作为 Agent）'}
+            </span>
+            <span className="font-mono-tabular text-[12px] truncate" style={{ color: joinStatus.joined ? 'var(--ok)' : 'var(--fg-3)' }}>
+              {joinStatus.joined ? (en ? 'Joined' : '已接入') : ''}
+            </span>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
+
           <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between">
             <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'Version' : '版本'}
@@ -2715,6 +2766,60 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
         </div>
       </div>
+
+      {/* Join another Sinan as agent */}
+      <BottomSheet
+        open={joinSheetOpen}
+        title={en ? 'Join another Sinan' : '接入另一台司南'}
+        lang={lang}
+        onClose={() => setJoinSheetOpen(false)}
+      >
+        <div className="space-y-3 pb-2">
+          <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Run this computer as an agent of another Sinan hub. Fill that hub address and a pairing code from its Devices page.'
+              : '把本机作为 Agent 接入另一台司南。填那台司南的地址，以及它设备页生成的配对码。'}
+          </div>
+          {joinStatus.joined && (
+            <div className="rounded-xl px-3 py-2 text-[12px] font-mono-tabular break-all" style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}>
+              {en ? 'Joined: ' : '已接入：'}{joinStatus.hub}
+            </div>
+          )}
+          <input
+            value={joinHubDraft}
+            onChange={(e) => setJoinHubDraft(e.target.value)}
+            placeholder="http://192.168.1.10:3000"
+            className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none"
+            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <input
+            value={joinCodeDraft}
+            onChange={(e) => setJoinCodeDraft(e.target.value)}
+            placeholder="SN-XXXX-XXXX"
+            className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none uppercase"
+            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          {joinErr && (
+            <div className="text-[12px]" style={{ color: 'var(--err)' }}>
+              {joinErr}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={joinBusy || !joinHubDraft.trim() || !joinCodeDraft.trim()}
+            onClick={() => void joinOtherHub()}
+            className="w-full min-h-[44px] rounded-xl font-semibold text-[13.5px] cursor-pointer disabled:opacity-40"
+            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+          >
+            {joinBusy ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}
+          </button>
+          <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+            {en
+              ? 'The agent connects out to that hub, so no port needs to be open here. It keeps running independently of this window.'
+              : 'agent 会主动连到那台司南，本机不需要开放端口；接入后独立运行，不依赖这个窗口。'}
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Presets Sheet */}
       <BottomSheet
