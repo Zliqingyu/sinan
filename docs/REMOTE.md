@@ -11,6 +11,8 @@
 - **B 能连到 A**：让 B 主动连 A，装成开机服务（Linux systemd / macOS LaunchAgent / Windows 计划任务）。B 上不开任何端口。
 - **B 连不到 A**（两边都在 NAT 后面）：不装服务、不开端口。A 以后通过 SSH 在 B 上直接运行 `node ~/.sinan-agent/agent.mjs --stdio`，消息走 SSH 的 stdin/stdout。B 上只留一个 `agent.mjs`。
 
+点「接入」的前提本来就是 A 能 SSH 到 B，所以 A→B 这条一定存在，不会出现两边都不通。B→A 只是可选的更快路径。
+
 两种情况都不需要 B 对外开放端口，也不需要域名。整个过程是固定脚本，不调用模型，不消耗 token。接入后 Chat、远程智能体、文件、终端都能用。
 
 **B 上留下了什么**
