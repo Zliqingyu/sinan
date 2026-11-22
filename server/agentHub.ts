@@ -616,7 +616,7 @@ export function disconnectAgent(deviceId: string) {
 
 export async function requestAgentFs<T = unknown>(
   deviceId: string,
-  action: 'list' | 'read' | 'mkdir' | 'write',
+  action: 'list' | 'read' | 'mkdir' | 'write' | 'rename' | 'remove' | 'chmod',
   params: Record<string, unknown>,
 ): Promise<T> {
   const conn = activeAgents.get(deviceId);
@@ -1047,6 +1047,19 @@ async function handleFs(action, msg) {
   }
   if (action === 'write') {
     fs.writeFileSync(target, Buffer.from(msg.contentBase64 || '', 'base64'));
+    return { ok: true };
+  }
+  if (action === 'rename') {
+    if (!msg.to) throw new Error('Missing target path');
+    fs.renameSync(target, path.resolve(msg.to));
+    return { ok: true };
+  }
+  if (action === 'remove') {
+    fs.rmSync(target, { recursive: true, force: true });
+    return { ok: true };
+  }
+  if (action === 'chmod') {
+    fs.chmodSync(target, Number(msg.mode) || 0o644);
     return { ok: true };
   }
   throw new Error('Unknown FS action');

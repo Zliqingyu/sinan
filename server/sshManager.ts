@@ -79,6 +79,18 @@ function buildConnectConfig(deviceId: string): {
     },
   };
 
+  config.tryKeyboard = true;
+  if (device.agentForwarding) {
+    if (process.platform === 'win32') {
+      config.agent = 'pageant';
+    } else if (process.env.SSH_AUTH_SOCK) {
+      config.agent = process.env.SSH_AUTH_SOCK;
+    } else {
+      throw new Error('本机没有运行 ssh-agent（SSH_AUTH_SOCK 为空），无法做 Agent Forwarding');
+    }
+    config.agentForward = true;
+  }
+
   if (device.authType === 'password' && password) {
     config.password = password;
   } else if (keyItem?.privateKey) {
@@ -119,6 +131,15 @@ export function connectSshClient(
           line: `ssh    connected · ${built.device.user}@${built.device.ip}:${built.device.port || '22'}${built.device.jumpHost ? ` via ${built.device.jumpHost}` : ''}`,
         });
         resolve({ client, device: built.device });
+      });
+
+      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
+        const secret = String(built.config.password || built.config.passphrase || '');
+        const wantsOtp = prompts.some((p) => /code|otp|verification|token/i.test(p.prompt || ''));
+        if (wantsOtp) {
+          appendConnLog({ t: nowLogTime(), line: `ssh    需要一次性验证码 · ${built.device.ip}` });
+        }
+        finish(prompts.map((p) => (/code|otp|verification|token/i.test(p.prompt || '') ? '' : secret)));
       });
 
       client.on('error', (err) => {
@@ -422,6 +443,48 @@ export async function sftpWriteFile(
       stream.on('error', reject);
       stream.on('close', () => resolve());
       stream.end(data);
+    });
+  } finally {
+    client.end();
+  }
+}
+
+export async function sftpRename(deviceId: string, from: string, to: string): Promise<void> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    await new Promise<void>((resolve, reject) => {
+      sftp.rename(from, to, (err) => (err ? reject(err) : resolve()));
+    });
+  } finally {
+    client.end();
+  }
+}
+
+export async function sftpRemove(deviceId: string, target: string): Promise<void> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    await new Promise<void>((resolve, reject) => {
+      sftp.unlink(target, (err) => {
+        if (!err) {
+          resolve();
+          return;
+        }
+        sftp.rmdir(target, (err2) => (err2 ? reject(err2) : resolve()));
+      });
+    });
+  } finally {
+    client.end();
+  }
+}
+
+export async function sftpChmod(deviceId: string, target: string, mode: number): Promise<void> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    await new Promise<void>((resolve, reject) => {
+      sftp.chmod(target, mode, (err) => (err ? reject(err) : resolve()));
     });
   } finally {
     client.end();

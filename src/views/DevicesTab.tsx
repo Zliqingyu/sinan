@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  MoreHorizontal,
   Compass,
   Copy,
   Download,
@@ -244,6 +245,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentsScanBusy, setAgentsScanBusy] = useState(false);
   const [installingAgent, setInstallingAgent] = useState('');
   const [installAgent, setInstallAgent] = useState<{ id: string; name: string } | null>(null);
+  const [entryMenu, setEntryMenu] = useState<{ name: string; isDir: boolean; parent: string } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ name: string; parent: string } | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [chmodTarget, setChmodTarget] = useState<{ name: string; parent: string } | null>(null);
+  const [chmodValue, setChmodValue] = useState('644');
+  const [deleteTarget, setDeleteTarget] = useState<{ name: string; parent: string; isDir: boolean } | null>(null);
+  const [fileOpBusy, setFileOpBusy] = useState(false);
   const [joiningAgent, setJoiningAgent] = useState(false);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
@@ -607,6 +615,22 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     };
     const activeNode = getNode();
     const curRemotePath = remotePathMap[dev.id] || '.';
+    const runFileOp = async (op: 'rename' | 'remove' | 'chmod', path: string, extra?: Record<string, unknown>) => {
+      setFileOpBusy(true);
+      try {
+        await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/op`, {
+          method: 'POST',
+          body: JSON.stringify({ op, path, ...extra }),
+        });
+        await loadRemoteDir(dev.id, curRemotePath);
+        onAddAudit(dev.name, en ? `File ${op}: ${path}` : `文件操作 ${op}：${path}`, 'ok');
+        onToast(en ? 'Done' : '已完成');
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : en ? 'Operation failed' : '操作失败', 'err');
+      } finally {
+        setFileOpBusy(false);
+      }
+    };
     const remoteMode = remoteModeMap[dev.id];
     const doctorSteps = buildDoctorSteps(dev, lang, liveProbe);
 
@@ -1246,9 +1270,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
                       <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
                         {activeNode.dirs.map((dir, i) => (
-                          <button
+                          <div
                             key={`rd-${dir.name}-${i}`}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name))}
                             className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
                           >
@@ -1256,13 +1281,26 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                             <div className="flex-1 min-w-0 font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
                               {dir.name}
                             </div>
+                            <button
+                              type="button"
+                              aria-label={en ? `More for ${dir.name}` : `${dir.name} 更多操作`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEntryMenu({ name: dir.name, isDir: true, parent: curRemotePath });
+                              }}
+                              className="w-8 h-8 inline-flex items-center justify-center rounded-lg shrink-0 cursor-pointer"
+                              style={{ color: 'var(--fg-3)' }}
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
                             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                          </button>
+                          </div>
                         ))}
                         {activeNode.files.map((f, i) => (
-                          <button
+                          <div
                             key={`rf-${f.name}-${i}`}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => setFileMenuIdx(i)}
                             className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
                           >
@@ -1275,8 +1313,20 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                                 {f.size} · {lz(lang, f.mtime)}
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              aria-label={en ? `More for ${f.name}` : `${f.name} 更多操作`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEntryMenu({ name: f.name, isDir: false, parent: curRemotePath });
+                              }}
+                              className="w-8 h-8 inline-flex items-center justify-center rounded-lg shrink-0 cursor-pointer"
+                              style={{ color: 'var(--fg-3)' }}
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
                             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                          </button>
+                          </div>
                         ))}
                         {!activeNode.dirs.length && !activeNode.files.length && (
                           <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
@@ -1997,6 +2047,141 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           onConfirm={() => {
             setRevokeOpen(false);
             onRevokeDevice(dev.id);
+          }}
+        />
+
+        <BottomSheet
+          open={!!entryMenu}
+          title={entryMenu?.name || ''}
+          lang={lang}
+          onClose={() => setEntryMenu(null)}
+        >
+          <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!entryMenu) return;
+                setRenameValue(entryMenu.name);
+                setRenameTarget({ name: entryMenu.name, parent: entryMenu.parent });
+                setEntryMenu(null);
+              }}
+              className="w-full min-h-[46px] px-1 text-left text-[14px] cursor-pointer"
+              style={{ color: 'var(--fg)' }}
+            >
+              {en ? 'Rename' : '重命名'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!entryMenu) return;
+                setChmodValue('644');
+                setChmodTarget({ name: entryMenu.name, parent: entryMenu.parent });
+                setEntryMenu(null);
+              }}
+              className="w-full min-h-[46px] px-1 text-left text-[14px] cursor-pointer"
+              style={{ color: 'var(--fg)' }}
+            >
+              {en ? 'Permissions' : '权限'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!entryMenu) return;
+                setDeleteTarget(entryMenu);
+                setEntryMenu(null);
+              }}
+              className="w-full min-h-[46px] px-1 text-left text-[14px] cursor-pointer"
+              style={{ color: 'var(--err)' }}
+            >
+              {en ? 'Delete' : '删除'}
+            </button>
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={!!renameTarget}
+          title={en ? 'Rename' : '重命名'}
+          lang={lang}
+          onClose={() => setRenameTarget(null)}
+        >
+          <div className="space-y-3 pb-2">
+            <input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13.5px] outline-none"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            />
+            <button
+              type="button"
+              disabled={fileOpBusy || !renameValue.trim() || renameValue.trim() === renameTarget?.name}
+              onClick={() => {
+                if (!renameTarget) return;
+                const target = renameTarget;
+                setRenameTarget(null);
+                void runFileOp('rename', joinRemotePath(target.parent, target.name), {
+                  to: joinRemotePath(target.parent, renameValue.trim()),
+                });
+              }}
+              className="w-full min-h-[42px] rounded-xl font-semibold text-[13.5px] cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+            >
+              {fileOpBusy ? (en ? 'Working…' : '处理中…') : (en ? 'Rename' : '重命名')}
+            </button>
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={!!chmodTarget}
+          title={en ? 'Permissions' : '权限'}
+          lang={lang}
+          onClose={() => setChmodTarget(null)}
+        >
+          <div className="space-y-3 pb-2">
+            <input
+              value={chmodValue}
+              onChange={(e) => setChmodValue(e.target.value.replace(/[^0-7]/g, '').slice(0, 4))}
+              inputMode="numeric"
+              placeholder="644"
+              className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13.5px] outline-none"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            />
+            <button
+              type="button"
+              disabled={fileOpBusy || !/^[0-7]{3,4}$/.test(chmodValue)}
+              onClick={() => {
+                if (!chmodTarget) return;
+                const target = chmodTarget;
+                setChmodTarget(null);
+                void runFileOp('chmod', joinRemotePath(target.parent, target.name), {
+                  mode: Number(`0o${chmodValue}`),
+                });
+              }}
+              className="w-full min-h-[42px] rounded-xl font-semibold text-[13.5px] cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+            >
+              {en ? 'Apply' : '应用'}
+            </button>
+          </div>
+        </BottomSheet>
+
+        <ConfirmDialog
+          open={!!deleteTarget}
+          title={en ? 'Delete?' : '删除？'}
+          description={
+            deleteTarget
+              ? en
+                ? `${deleteTarget.name} will be removed from that computer.`
+                : `会从远程电脑删除 ${deleteTarget.name}${deleteTarget.isDir ? '（整个目录）' : ''}。`
+              : undefined
+          }
+          confirmLabel={en ? 'Delete' : '删除'}
+          lang={lang}
+          danger
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            const target = deleteTarget;
+            setDeleteTarget(null);
+            if (target) void runFileOp('remove', joinRemotePath(target.parent, target.name));
           }}
         />
 

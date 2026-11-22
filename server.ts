@@ -89,8 +89,11 @@ import {
 import {
   attachSshTerminalSocket,
   probeTcpHost,
+  sftpChmod,
   sftpListDir,
   sftpMkdir,
+  sftpRemove,
+  sftpRename,
   sftpReadTextFile,
   sftpWriteFile,
   sshExecCommand,
@@ -932,6 +935,36 @@ app.post('/api/devices/:id/files/mkdir', requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Mkdir failed' });
+  }
+});
+
+app.post('/api/devices/:id/files/op', requireAuth, async (req, res) => {
+  const op = String(req.body?.op || '');
+  const target = typeof req.body?.path === 'string' ? req.body.path : '';
+  const to = typeof req.body?.to === 'string' ? req.body.to : '';
+  const mode = Number(req.body?.mode);
+  if (!target || !['rename', 'remove', 'chmod'].includes(op)) {
+    res.status(400).json({ error: 'Invalid file operation' });
+    return;
+  }
+  if (op === 'rename' && !to) {
+    res.status(400).json({ error: 'Missing target path' });
+    return;
+  }
+  try {
+    const fileOp = op as 'rename' | 'remove' | 'chmod';
+    if (isAgentConnected(req.params.id)) {
+      await requestAgentFs(req.params.id, fileOp, { path: target, to, mode });
+    } else if (op === 'rename') {
+      await sftpRename(req.params.id, target, to);
+    } else if (op === 'remove') {
+      await sftpRemove(req.params.id, target);
+    } else {
+      await sftpChmod(req.params.id, target, Number.isInteger(mode) ? mode : 0o644);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'File operation failed' });
   }
 });
 
