@@ -497,7 +497,12 @@ export function attachAgentSocket(
       const kind = String(msg.kind || '');
       let nextSes: SinanSession = ses;
 
-      if (kind === 'tool_start') {
+      if (kind === 'session_id') {
+        const resumeId = String(msg.resumeId || '');
+        if (resumeId && resumeId !== ses.resumeId) {
+          nextSes = { ...ses, resumeId, updated: '刚刚' };
+        }
+      } else if (kind === 'tool_start') {
         nextSes = {
           ...ses,
           status: 'running',
@@ -530,7 +535,14 @@ export function attachAgentSocket(
         );
         nextSes = {
           ...ses,
-          status: msg.state === 'wait' ? 'waiting' : 'running',
+          status:
+            msg.state === 'wait'
+              ? 'waiting'
+              : msg.state === 'done'
+                ? 'idle'
+                : msg.state === 'fail'
+                  ? 'error'
+                  : 'running',
           updated: '刚刚',
           messages: msgs,
         };
@@ -544,7 +556,12 @@ export function attachAgentSocket(
         } else {
           msgs.push({ t: 'agent', tag, text: chunk });
         }
-        nextSes = { ...ses, status: 'running', updated: '刚刚', messages: msgs };
+        nextSes = {
+          ...ses,
+          status: ses.status === 'idle' || ses.status === 'error' ? ses.status : 'running',
+          updated: '刚刚',
+          messages: msgs,
+        };
       } else if (kind === 'sys') {
         nextSes = {
           ...ses,
@@ -1483,6 +1500,7 @@ async function startLink(hub) {
         let pendingText = '';
         let flushTimer = null;
         let sawPartial = false;
+        let reportedSessionId = '';
         const flushText = () => {
           if (!pendingText) return;
           const piece = pendingText;
@@ -1500,6 +1518,10 @@ async function startLink(hub) {
           if (bin === 'claude') {
             try {
               const evt = JSON.parse(trimmed);
+              if (evt && evt.session_id && !reportedSessionId) {
+                reportedSessionId = String(evt.session_id);
+                ws.sendJson({ type: 'sinan:event', sessionId, kind: 'session_id', resumeId: reportedSessionId });
+              }
               if (evt && evt.type === 'stream_event' && evt.event && evt.event.type === 'content_block_delta' && evt.event.delta && typeof evt.event.delta.text === 'string') {
                 sawPartial = true;
                 queueText(evt.event.delta.text);
@@ -1630,6 +1652,24 @@ async function startLink(hub) {
         const listDir = (dir) => {
           try { return fs.readdirSync(dir); } catch { return []; }
         };
+        const cwdOf = (file) => {
+          try {
+            const fd = fs.openSync(file, 'r');
+            const raw = Buffer.alloc(262144);
+            const n = fs.readSync(fd, raw, 0, raw.length, 0);
+            fs.closeSync(fd);
+            const buf = raw.subarray(0, n).toString('utf8');
+            for (const line of buf.split('\\n')) {
+              if (!line.trim()) continue;
+              try {
+                const d = JSON.parse(line);
+                const cwd = d && typeof d.cwd === 'string' ? d.cwd : '';
+                if (cwd && path.isAbsolute(cwd)) return cwd;
+              } catch {}
+            }
+          } catch {}
+          return '';
+        };
         const resumeFor = (agent, id) => {
           if (agent === 'claude') return 'claude --resume ' + id;
           if (agent === 'pi') return 'pi --session ' + id;
@@ -1657,6 +1697,7 @@ async function startLink(hub) {
             mtime: st.mtimeMs,
             size: st.size,
             preview: previewOf(file, wanted),
+            cwd: cwdOf(file),
             resumeCommand: resumeFor(wanted, id),
             sourcePath: file,
           });

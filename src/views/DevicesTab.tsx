@@ -233,7 +233,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentSessCwd, setAgentSessCwd] = useState('');
   const [agentSessResumeId, setAgentSessResumeId] = useState('');
   const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number; preview?: string }>>([]);
-  const [cliSessions, setCliSessions] = useState<Array<{ id: string; agent: string; project: string; mtime: number; preview?: string; resumeCommand?: string | null; sourcePath?: string | null }>>([]);
+  const [cliSessions, setCliSessions] = useState<Array<{ id: string; agent: string; project: string; mtime: number; preview?: string; cwd?: string; resumeCommand?: string | null; sourcePath?: string | null }>>([]);
   const [cliBusy, setCliBusy] = useState(false);
   const [cliLoaded, setCliLoaded] = useState(false);
   const [cliQuery, setCliQuery] = useState('');
@@ -1217,19 +1217,32 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                               {cs.project} · {new Date(cs.mtime).toLocaleString()}
                             </div>
                           </div>
-                          {cs.resumeCommand && (
+                          <div className="flex flex-col items-end gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onCopy(cs.resumeCommand as string, en ? 'Resume command copied' : '续接命令已复制');
+                                onCreateSession(dev.id, cs.agent, '', cs.cwd || dev.workdirs?.[0], cs.id);
                               }}
-                              className="text-[11px] shrink-0 cursor-pointer"
+                              className="text-[11px] cursor-pointer"
                               style={{ color: 'var(--accent)' }}
                             >
-                              {en ? 'Copy resume' : '复制续接命令'}
+                              {en ? 'Resume here' : '在这里续接'}
                             </button>
-                          )}
+                            {cs.resumeCommand && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCopy(cs.resumeCommand as string, en ? 'Resume command copied' : '续接命令已复制');
+                                }}
+                                className="text-[11px] cursor-pointer"
+                                style={{ color: 'var(--fg-3)' }}
+                              >
+                                {en ? 'Copy command' : '复制命令'}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     {!cliSessions.length && (
