@@ -49,6 +49,7 @@ import {
   upsertPreset,
   upsertProvider,
   upsertSinanSession,
+  deleteSinanSession,
   upsertStandaloneSession,
 } from './server/db.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
@@ -893,6 +894,11 @@ app.post('/api/sinan/sessions', requireAuth, (req, res) => {
 app.put('/api/sinan/sessions/:id', requireAuth, (req, res) => {
   const ses = req.body as SinanSession;
   upsertSinanSession({ ...ses, id: req.params.id });
+  res.json({ ok: true });
+});
+
+app.delete('/api/sinan/sessions/:id', requireAuth, (req, res) => {
+  deleteSinanSession(req.params.id);
   res.json({ ok: true });
 });
 

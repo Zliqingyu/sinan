@@ -608,6 +608,10 @@ export function getSinanSession(id: string): SinanSession | null {
   return row ? (JSON.parse(row.data) as SinanSession) : null;
 }
 
+export function deleteSinanSession(id: string): void {
+  db.prepare('DELETE FROM sinan_sessions WHERE id = ?').run(id);
+}
+
 export function upsertSinanSession(ses: SinanSession): void {
   db.prepare('INSERT OR REPLACE INTO sinan_sessions (id, data, updated_ms) VALUES (?, ?, ?)').run(
     ses.id,

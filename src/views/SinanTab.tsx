@@ -19,6 +19,7 @@ import {
   Square,
   Terminal,
   Activity,
+  Trash2,
 } from 'lucide-react';
 import { MarkdownLite } from '../components/MarkdownLite';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
@@ -47,6 +48,7 @@ interface SinanTabProps {
   onUpdateSessionCwd: (sesId: string, cwd: string) => void;
   onToolDecision: (sesId: string, msgIdx: number, approve: boolean) => void;
   onOpenAudit: () => void;
+  onDeleteSession: (id: string) => void;
 }
 
 export const SinanTab: React.FC<SinanTabProps> = ({
@@ -69,12 +71,14 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   onUpdateSessionCwd,
   onToolDecision,
   onOpenAudit,
+  onDeleteSession,
 }) => {
   const en = lang === 'en';
   const [devSheetOpen, setDevSheetOpen] = useState(false);
   const [agSheetOpen, setAgSheetOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState<'run' | 'audit' | null>(null);
   const [newSesOpen, setNewSesOpen] = useState(false);
+  const [delSesId, setDelSesId] = useState<string | null>(null);
   const [newDevId, setNewDevId] = useState('');
   const [newCwd, setNewCwd] = useState('');
   const [newAgId, setNewAgId] = useState('claude');
@@ -905,10 +909,14 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                       : 'var(--accent)';
 
               return (
-                <button
+                <div
                   key={s.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onNavigate({ tab: 'sinan', view: 'chat', id: s.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onNavigate({ tab: 'sinan', view: 'chat', id: s.id });
+                  }}
                   className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
                 >
                   <span
@@ -955,8 +963,20 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                         {s.unread}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      aria-label={en ? 'Remove from list' : '从列表移除'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDelSesId(s.id);
+                      }}
+                      className="w-7 h-7 -mr-1 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                      style={{ color: 'var(--fg-3)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                </button>
+                </div>
               );
             })
           ) : (
@@ -1185,6 +1205,24 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           </div>
         )}
       </BottomSheet>
+
+      <ConfirmDialog
+        open={!!delSesId}
+        title={en ? 'Remove from list?' : '从列表移除？'}
+        description={
+          en
+            ? 'Only removes this record from Sinan. Nothing on the computer is touched.'
+            : '只会从司南的列表里移除，电脑上的文件、会话记录都不会动。'
+        }
+        confirmLabel={en ? 'Remove' : '移除'}
+        lang={lang}
+        danger
+        onCancel={() => setDelSesId(null)}
+        onConfirm={() => {
+          if (delSesId) onDeleteSession(delSesId);
+          setDelSesId(null);
+        }}
+      />
 
       {/* 新建会话对话框 */}
       <ConfirmDialog

@@ -1591,6 +1591,11 @@ export default function App() {
             }
             onToolDecision={handleToolDecision}
             onOpenAudit={() => navigate({ tab: 'settings', view: 'audit' })}
+            onDeleteSession={(sesId) => {
+              setSessions((prev) => prev.filter((s) => s.id !== sesId));
+              void apiFetch(`/api/sinan/sessions/${encodeURIComponent(sesId)}`, { method: 'DELETE' }).catch(() => {});
+              toast(en ? 'Removed from list' : '已从列表移除');
+            }}
           />
         )}
 
