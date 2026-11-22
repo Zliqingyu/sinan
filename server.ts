@@ -90,10 +90,13 @@ import {
   attachSshTerminalSocket,
   probeTcpHost,
   sftpChmod,
+  sftpDownloadStream,
   sftpListDir,
   sftpMkdir,
   sftpRemove,
   sftpRename,
+  sftpStatSize,
+  sftpUploadStream,
   sftpReadTextFile,
   sftpWriteFile,
   sshExecCommand,
@@ -908,15 +911,20 @@ app.get('/api/devices/:id/files/download', requireAuth, async (req, res) => {
     return;
   }
   try {
-    const data = isAgentConnected(req.params.id)
-      ? await requestAgentFs<{ content: string }>(req.params.id, 'read', { path: filePath })
-      : await sftpReadTextFile(req.params.id, filePath, 4 * 1024 * 1024);
     const filename = path.posix.basename(filePath.replace(/\\/g, '/')) || 'file.txt';
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.send(data.content);
+    if (isAgentConnected(req.params.id)) {
+      const data = await requestAgentFs<{ content: string }>(req.params.id, 'read', { path: filePath });
+      res.send(data.content);
+      return;
+    }
+    const size = await sftpStatSize(req.params.id, filePath);
+    res.setHeader('Content-Length', String(size));
+    await sftpDownloadStream(req.params.id, filePath, res);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
+    if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
+    else res.end();
   }
 });
 
@@ -965,6 +973,24 @@ app.post('/api/devices/:id/files/op', requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'File operation failed' });
+  }
+});
+
+app.post('/api/devices/:id/files/upload-stream', requireAuth, async (req, res) => {
+  const target = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!target) {
+    res.status(400).json({ error: 'Missing path' });
+    return;
+  }
+  if (isAgentConnected(req.params.id)) {
+    res.status(501).json({ error: 'Stream upload is only available over SFTP' });
+    return;
+  }
+  try {
+    await sftpUploadStream(req.params.id, target, req);
+    res.json({ ok: true });
+  } catch (err) {
+    if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Upload failed' });
   }
 });
 

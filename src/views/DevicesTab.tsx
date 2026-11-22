@@ -252,6 +252,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [chmodValue, setChmodValue] = useState('644');
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; parent: string; isDir: boolean } | null>(null);
   const [fileOpBusy, setFileOpBusy] = useState(false);
+  const [fileProgress, setFileProgress] = useState<{ kind: 'up' | 'down'; name: string; pct: number } | null>(null);
   const [termTabs, setTermTabs] = useState<string[]>([]);
   const [activeTermId, setActiveTermId] = useState('');
   const [termPickerOpen, setTermPickerOpen] = useState(false);
@@ -1254,6 +1255,38 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       const file = e.target.files?.[0];
                       e.target.value = '';
                       if (!file) return;
+                      const targetPath = joinRemotePath(curRemotePath, file.name);
+                      if (remoteMode !== 'wss') {
+                        const xhr = new XMLHttpRequest();
+                        xhr.open(
+                          'POST',
+                          `/api/devices/${encodeURIComponent(dev.id)}/files/upload-stream?path=${encodeURIComponent(targetPath)}`,
+                        );
+                        const token = getAuthToken();
+                        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                        setFileProgress({ kind: 'up', name: file.name, pct: 0 });
+                        xhr.upload.onprogress = (ev) => {
+                          if (ev.lengthComputable) {
+                            setFileProgress({ kind: 'up', name: file.name, pct: Math.round((ev.loaded / ev.total) * 100) });
+                          }
+                        };
+                        xhr.onload = () => {
+                          setFileProgress(null);
+                          if (xhr.status >= 200 && xhr.status < 300) {
+                            onAddAudit(dev.name, en ? `Upload ${file.name}` : `上传文件 ${file.name}`, 'ok');
+                            onToast(en ? `Uploaded ${file.name}` : `已上传 ${file.name}`);
+                            void loadRemoteDir(dev.id, curRemotePath);
+                          } else {
+                            onToast(en ? 'Upload failed' : '上传失败', 'err');
+                          }
+                        };
+                        xhr.onerror = () => {
+                          setFileProgress(null);
+                          onToast(en ? 'Upload failed' : '上传失败', 'err');
+                        };
+                        xhr.send(file);
+                        return;
+                      }
                       if (file.size > 2 * 1024 * 1024) {
                         onToast(en ? 'Max 2MB per upload' : '单文件上限 2MB', 'warn');
                         return;
@@ -1263,7 +1296,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         try {
                           const dataUrl = String(reader.result || '');
                           const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
-                          const targetPath = joinRemotePath(curRemotePath, file.name);
                           await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/upload`, {
                             method: 'POST',
                             body: JSON.stringify({ path: targetPath, contentBase64: b64 }),
@@ -1366,6 +1398,28 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                           <span>{en ? 'New Folder' : '新建文件夹'}</span>
                         </button>
                       </div>
+
+                      {fileProgress && (
+                        <div className="mb-2 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-mono-tabular" style={{ color: 'var(--fg-3)' }}>
+                            <span className="truncate">
+                              {fileProgress.kind === 'up' ? (en ? 'Uploading ' : '上传 ') : (en ? 'Downloading ' : '下载 ')}
+                              {fileProgress.name}
+                            </span>
+                            <span className="shrink-0 ml-2">{fileProgress.pct >= 0 ? `${fileProgress.pct}%` : '…'}</span>
+                          </div>
+                          <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--input)' }}>
+                            <div
+                              className="h-full transition-all"
+                              style={{
+                                width: fileProgress.pct >= 0 ? `${Math.max(2, fileProgress.pct)}%` : '100%',
+                                background: 'var(--accent)',
+                                opacity: fileProgress.pct >= 0 ? 1 : 0.4,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
                         {activeNode.dirs.map((dir, i) => (
@@ -1924,16 +1978,30 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
                     return;
                   }
-                  try {
-                    const targetPath = joinRemotePath(curRemotePath, fname);
-                    const token = getAuthToken();
-                    const res = await fetch(
-                      `/api/devices/${encodeURIComponent(dev.id)}/files/download?path=${encodeURIComponent(targetPath)}`,
-                      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
-                    );
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const blob = await res.blob();
-                    const url = URL.createObjectURL(blob);
+                  const targetPath = joinRemotePath(curRemotePath, fname);
+                  const token = getAuthToken();
+                  const xhr = new XMLHttpRequest();
+                  xhr.open(
+                    'GET',
+                    `/api/devices/${encodeURIComponent(dev.id)}/files/download?path=${encodeURIComponent(targetPath)}`,
+                  );
+                  if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                  xhr.responseType = 'blob';
+                  setFileProgress({ kind: 'down', name: fname, pct: 0 });
+                  xhr.onprogress = (ev) => {
+                    setFileProgress({
+                      kind: 'down',
+                      name: fname,
+                      pct: ev.lengthComputable ? Math.round((ev.loaded / ev.total) * 100) : -1,
+                    });
+                  };
+                  xhr.onload = () => {
+                    setFileProgress(null);
+                    if (xhr.status < 200 || xhr.status >= 300) {
+                      onToast(en ? 'Download failed' : '下载失败', 'err');
+                      return;
+                    }
+                    const url = URL.createObjectURL(xhr.response as Blob);
                     const a = document.createElement('a');
                     a.href = url;
                     a.download = fname;
@@ -1942,9 +2010,12 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     a.remove();
                     URL.revokeObjectURL(url);
                     onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
-                  } catch (err) {
-                    onToast(err instanceof Error ? err.message : en ? 'Download failed' : '下载失败', 'err');
-                  }
+                  };
+                  xhr.onerror = () => {
+                    setFileProgress(null);
+                    onToast(en ? 'Download failed' : '下载失败', 'err');
+                  };
+                  xhr.send();
                 }}
                 className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium flex items-center justify-between cursor-pointer"
                 style={{ color: 'var(--fg)' }}

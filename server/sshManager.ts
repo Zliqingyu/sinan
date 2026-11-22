@@ -505,6 +505,58 @@ export async function sftpChmod(deviceId: string, target: string, mode: number):
   }
 }
 
+export async function sftpStatSize(deviceId: string, target: string): Promise<number> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    return await new Promise<number>((resolve, reject) => {
+      sftp.stat(target, (err, stats) => (err ? reject(err) : resolve(Number(stats.size) || 0)));
+    });
+  } finally {
+    client.end();
+  }
+}
+
+export async function sftpDownloadStream(
+  deviceId: string,
+  target: string,
+  dest: NodeJS.WritableStream,
+): Promise<void> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    await new Promise<void>((resolve, reject) => {
+      const src = sftp.createReadStream(target);
+      src.on('error', reject);
+      dest.on('error', reject);
+      src.pipe(dest);
+      dest.on('finish', () => resolve());
+    });
+  } finally {
+    client.end();
+  }
+}
+
+export async function sftpUploadStream(
+  deviceId: string,
+  target: string,
+  source: NodeJS.ReadableStream,
+): Promise<void> {
+  const { client } = await connectSshClient(deviceId);
+  try {
+    const sftp = await openSftp(client);
+    await new Promise<void>((resolve, reject) => {
+      const out = sftp.createWriteStream(target);
+      out.on('error', reject);
+      out.on('close', () => resolve());
+      source.on('error', reject);
+      source.pipe(out);
+    });
+  } finally {
+    client.end();
+  }
+}
+
 export async function sshExecCommand(
   deviceId: string,
   command: string,
