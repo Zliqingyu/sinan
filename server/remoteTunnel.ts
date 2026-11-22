@@ -17,10 +17,10 @@ const tunnels = new Map<string, Tunnel>();
  * 在 B 上监听 127.0.0.1:<remotePort>，通过已建立的 SSH 连接转发回 A 的 hub。
  * 用 ssh2 的 remote forward，不依赖 A 上有没有 ssh 命令行。
  */
-export async function ensureRemoteTunnel(deviceId: string, remotePort: number, hubPort: number): Promise<void> {
+export async function ensureRemoteTunnel(deviceId: string, remotePort: number, hubPort: number): Promise<number> {
   const existing = tunnels.get(deviceId);
   if (existing && !existing.stopped) {
-    if (existing.remotePort === remotePort && existing.hubPort === hubPort) return;
+    if (existing.hubPort === hubPort && (!remotePort || existing.remotePort === remotePort)) return existing.remotePort;
     closeRemoteTunnel(deviceId);
   }
 
@@ -29,7 +29,7 @@ export async function ensureRemoteTunnel(deviceId: string, remotePort: number, h
   tunnels.set(deviceId, tunnel);
 
   client.on('tcp connection', (info, accept, reject) => {
-    if (info.destPort !== remotePort) {
+    if (info.destPort !== tunnel.remotePort) {
       reject();
       return;
     }
@@ -60,12 +60,24 @@ export async function ensureRemoteTunnel(deviceId: string, remotePort: number, h
   client.on('close', retry);
   client.on('error', retry);
 
-  await new Promise<void>((resolve, reject) => {
-    client.forwardIn('127.0.0.1', remotePort, (err) => {
-      if (err) reject(err);
-      else resolve();
+  // 指定端口被占用时，SSH 服务器会拒绝；依次让它绑，直到成功
+  const candidates = remotePort ? [remotePort] : Array.from({ length: 24 }, (_, i) => 39000 + i);
+  let bound = 0;
+  for (const port of candidates) {
+    const ok = await new Promise<boolean>((resolve) => {
+      client.forwardIn('127.0.0.1', port, (err) => resolve(!err));
     });
-  });
+    if (ok) {
+      bound = port;
+      break;
+    }
+  }
+  if (!bound) {
+    closeRemoteTunnel(deviceId);
+    throw new Error('远端没能在 127.0.0.1 上开隧道端口');
+  }
+  tunnel.remotePort = bound;
+  return bound;
 }
 
 export function closeRemoteTunnel(deviceId: string): void {

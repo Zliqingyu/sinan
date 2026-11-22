@@ -736,7 +736,7 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
 
 app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
   try {
-    const result = await installAgentOverSsh(req.params.id, listeningPort);
+    const result = await installAgentOverSsh(req.params.id, listeningPort, getRequestOrigin(req));
     const updated = getDevicePublic(req.params.id);
     if (updated) broadcast({ type: 'device:updated', payload: updated });
     appendAudit({ t: '刚刚', dev: updated?.name || req.params.id, act: 'SSH 接入远程智能体', res: 'ok' });

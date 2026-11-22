@@ -1,10 +1,8 @@
+import os from 'node:os';
 import { buildAgentMjsScript } from './agentHub.ts';
 import { getDevicePublic, issuePairingCode, upsertDevice } from './db.ts';
 import { ensureRemoteTunnel } from './remoteTunnel.ts';
 import { sftpWriteFile, sshExecCommand } from './sshManager.ts';
-
-const FREE_PORT_JS =
-  'const net=require("net");const s=net.createServer();s.once("error",()=>process.exit(1));s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})';
 
 function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
@@ -18,6 +16,26 @@ async function runLogin(deviceId: string, script: string, timeoutMs = 60000) {
   return run(deviceId, `bash -lc ${JSON.stringify(script)}`, timeoutMs);
 }
 
+function hubHostCandidates(origin?: string): string[] {
+  const out: string[] = [];
+  if (origin) {
+    try {
+      const host = new URL(origin).hostname;
+      if (host && !/^(localhost|127\.|::1$)/i.test(host)) out.push(host);
+    } catch {
+      // ignore bad origin
+    }
+  }
+  for (const infos of Object.values(os.networkInterfaces())) {
+    for (const info of infos || []) {
+      if (info.family === 'IPv4' && !info.internal && info.address && !info.address.startsWith('127.')) {
+        out.push(info.address);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
 export interface InstallResult {
   already?: boolean;
   remotePort: number;
@@ -29,7 +47,7 @@ export interface InstallResult {
  * A 侧点「接入」：只用 SSH + 现有密钥，在 B 上装好 agent 并连回 A。
  * 全程是确定的脚本，不调用任何模型。
  */
-export async function installAgentOverSsh(deviceId: string, hubPort: number): Promise<InstallResult> {
+export async function installAgentOverSsh(deviceId: string, hubPort: number, origin?: string): Promise<InstallResult> {
   const device = getDevicePublic(deviceId);
   if (!device) throw new Error('设备不存在');
   if (device.agentConnected) return { already: true, remotePort: device.tunnelPort || 0, mode: 'systemd', nodePath: '' };
@@ -57,9 +75,9 @@ export async function installAgentOverSsh(deviceId: string, hubPort: number): Pr
   }
 
   if (isWindows) {
-    return installWindows(deviceId, hubPort, code, agentSource);
+    return installWindows(deviceId, hubPort, code, agentSource, origin);
   }
-  return installPosix(deviceId, hubPort, code, agentSource, uname);
+  return installPosix(deviceId, hubPort, code, agentSource, uname, origin);
 }
 
 async function installPosix(
@@ -68,6 +86,7 @@ async function installPosix(
   code: string,
   agentSource: string,
   uname: string,
+  origin?: string,
 ): Promise<InstallResult> {
   const nodePath = (await runLogin(deviceId, 'command -v node', 10000)).output.trim();
   if (!nodePath) {
@@ -76,15 +95,32 @@ async function installPosix(
   const home = (await runLogin(deviceId, 'echo $HOME', 10000)).output.trim();
   if (!home) throw new Error('读不到远程用户目录');
 
-  const portOut = (await runLogin(deviceId, `${shQuote(nodePath)} -e ${shQuote(FREE_PORT_JS)}`, 15000)).output.trim();
-  const remotePort = Number(portOut.split('\n').pop());
-  if (!remotePort || remotePort < 1 || remotePort > 65535) throw new Error('没能在远程找到空闲端口');
+  // 先看 B 能不能直接访问 A；能直连就不在 B 上开任何端口
+  let directHost = '';
+  for (const host of hubHostCandidates(origin)) {
+    const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
+    try {
+      const res = await runLogin(deviceId, `${shQuote(nodePath)} -e ${shQuote(probe)}`, 8000);
+      if (res.exitCode === 0) {
+        directHost = host;
+        break;
+      }
+    } catch {
+      // try next address
+    }
+  }
 
-  await ensureRemoteTunnel(deviceId, remotePort, hubPort);
+  let remotePort = 0;
+  let wsUrl = '';
+  if (directHost) {
+    wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
+  } else {
+    remotePort = await ensureRemoteTunnel(deviceId, 0, hubPort);
+    wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
+  }
 
   const dir = `${home}/.sinan-agent`;
   const agentPath = `${dir}/agent.mjs`;
-  const wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
   const q = shQuote;
   const execLine = `${q(nodePath)} ${q(agentPath)} --hub ${q(wsUrl)} --code ${q(code)}`;
 
@@ -150,6 +186,7 @@ async function installWindows(
   hubPort: number,
   code: string,
   agentSource: string,
+  origin?: string,
 ): Promise<InstallResult> {
   const ps = (script: string, timeoutMs = 30000) =>
     run(deviceId, `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`, timeoutMs);
@@ -160,16 +197,31 @@ async function installWindows(
   if (!home) throw new Error('读不到远程用户目录');
 
   const psQuote = (v: string) => `'${v.replace(/'/g, "''")}'`;
-  const portOut = (await ps(`& ${psQuote(nodePath)} -e ${psQuote(FREE_PORT_JS)}`)).output.trim();
-  const remotePort = Number(portOut.split('\n').pop());
-  if (!remotePort) throw new Error('没能在远程找到空闲端口');
-
-  await ensureRemoteTunnel(deviceId, remotePort, hubPort);
+  let directHost = '';
+  for (const host of hubHostCandidates(origin)) {
+    const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
+    try {
+      const res = await ps(`& ${psQuote(nodePath)} -e ${psQuote(probe)}`, 8000);
+      if (res.exitCode === 0) {
+        directHost = host;
+        break;
+      }
+    } catch {
+      // try next
+    }
+  }
+  let remotePort = 0;
+  let wsUrl = '';
+  if (directHost) {
+    wsUrl = `ws://${directHost}:${hubPort}/ws/agent`;
+  } else {
+    remotePort = await ensureRemoteTunnel(deviceId, 0, hubPort);
+    wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
+  }
 
   const dir = `${home}\\.sinan-agent`;
   const dirSftp = dir.replace(/\\/g, '/');
   const agentPath = `${dir}\\agent.mjs`;
-  const wsUrl = `ws://127.0.0.1:${remotePort}/ws/agent`;
 
   await ps(`New-Item -ItemType Directory -Force -Path ${psQuote(dir)} | Out-Null`);
   await sftpWriteFile(deviceId, `${dirSftp}/agent.mjs`, Buffer.from(agentSource, 'utf8'));
@@ -189,5 +241,5 @@ async function installWindows(
 async function markInstalled(deviceId: string, remotePort: number): Promise<void> {
   const device = getDevicePublic(deviceId);
   if (!device) return;
-  upsertDevice({ ...device, tunnelPort: remotePort, agentRemote: true }, { isReal: true });
+  upsertDevice({ ...device, tunnelPort: remotePort || undefined, agentRemote: true }, { isReal: true });
 }
