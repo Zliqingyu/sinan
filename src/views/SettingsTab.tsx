@@ -2746,7 +2746,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer"
           >
             <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Join another Sinan (as Agent)' : '接入另一台司南（作为 Agent）'}
+              {en ? 'Connect a remote agent' : '接入远程智能体'}
             </span>
             <span className="font-mono-tabular text-[12px] truncate" style={{ color: joinStatus.joined ? 'var(--ok)' : 'var(--fg-3)' }}>
               {joinStatus.joined ? (en ? 'Joined' : '已接入') : ''}
@@ -2770,15 +2770,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* Join another Sinan as agent */}
       <BottomSheet
         open={joinSheetOpen}
-        title={en ? 'Join another Sinan' : '接入另一台司南'}
+        title={en ? 'Connect a remote agent' : '接入远程智能体'}
         lang={lang}
         onClose={() => setJoinSheetOpen(false)}
       >
         <div className="space-y-3 pb-2">
           <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
             {en
-              ? 'Run this computer as an agent of another Sinan hub. Fill that hub address and a pairing code from its Devices page.'
-              : '把本机作为 Agent 接入另一台司南。填那台司南的地址，以及它设备页生成的配对码。'}
+              ? 'Let the Sinan on another computer control this one. Enter that computer\'s address and a pairing code from its Devices page.'
+              : '让另一台电脑上的司南可以控制这台电脑。填那台电脑的地址，再到它的「设备」页拿一个配对码填进来。'}
           </div>
           {joinStatus.joined && (
             <div className="rounded-xl px-3 py-2 text-[12px] font-mono-tabular break-all" style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}>
@@ -2815,8 +2815,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </button>
           <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
             {en
-              ? 'The agent connects out to that hub, so no port needs to be open here. It keeps running independently of this window.'
-              : 'agent 会主动连到那台司南，本机不需要开放端口，并装成开机自启服务。'}
+              ? 'This computer connects out, so no port is opened. It starts automatically and comes back after a reboot.'
+              : '这台电脑会主动连过去，不用开放端口；连上后会自动启动，重启也不用再设置。'}
           </div>
         </div>
       </BottomSheet>

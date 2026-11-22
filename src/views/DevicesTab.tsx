@@ -847,7 +847,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         </button>
                       ) : (
                         <span className="text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
-                          {en ? 'Needs sinan-agent' : '需 sinan-agent'}
+                          {en ? 'Needs Sinan' : '需接入司南'}
                         </span>
                       )}
                     </div>
