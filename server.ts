@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import http from 'node:http';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -14,6 +15,7 @@ import {
   dispatchSinanToAgent,
   isAgentConnected,
   requestAgentFs,
+  requestAgentExec,
 } from './server/agentHub.ts';
 import {
   signSessionToken,
@@ -78,6 +80,7 @@ import {
   sftpMkdir,
   sftpReadTextFile,
   sftpWriteFile,
+  sshExecCommand,
 } from './server/sshManager.ts';
 import type {
   ApiProtocol,
@@ -173,15 +176,28 @@ function getRequestOrigin(req: Request): string {
   return `${safeProto}://${safeHost}`;
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
+/** 给 AI/脚本用的长期令牌：hub 启动时设置 SINAN_API_TOKEN，请求带 Bearer 即可。 */
+function matchesApiToken(token: string): boolean {
+  const expected = (process.env.SINAN_API_TOKEN || '').trim();
+  if (!expected || !token) return false;
+  return timingSafeEqual(token, expected);
+}
+
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Unauthorized' });
+  if (matchesApiToken(token) || verifySessionToken(token)) {
+    next();
     return;
   }
-  next();
+  res.status(401).json({ error: 'Unauthorized' });
 }
 
 /* ---------------- Public Auth & Agent Installer Endpoints ---------------- */
@@ -406,6 +422,31 @@ app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
   );
   broadcast({ type: 'device:updated', payload: updated });
   res.json(updated);
+});
+
+// 给 AI/脚本用：直接在某台电脑上执行一条命令（优先用已连上的 agent，否则走 SSH）
+app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
+  const deviceId = req.params.id;
+  const command = typeof req.body?.command === 'string' ? req.body.command : '';
+  const cwd = typeof req.body?.cwd === 'string' ? req.body.cwd : undefined;
+  const timeoutMs = Math.min(Math.max(Number(req.body?.timeoutMs) || 30000, 1000), 300000);
+  if (!command.trim()) {
+    res.status(400).json({ error: 'Missing command' });
+    return;
+  }
+  const device = getDevicePublic(deviceId);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  try {
+    const result = isAgentConnected(deviceId)
+      ? await requestAgentExec(deviceId, command, cwd, timeoutMs)
+      : await sshExecCommand(deviceId, command, cwd, timeoutMs);
+    res.json({ device: device.name, ...result });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Run failed' });
+  }
 });
 
 app.post('/api/devices/:id/probe', requireAuth, async (req, res) => {

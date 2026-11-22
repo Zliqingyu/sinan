@@ -71,6 +71,10 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 ✓ memory     记忆目录可写
 ```
 
+## 让 AI 操作司南
+
+hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直接说"在办公机上跑 df -h""经它把 5432 转出来"。也提供 CLI 和 HTTP。详见 [docs/AGENT.md](docs/AGENT.md)。
+
 ## 能干什么
 
 - **手机聊天 + 遥控**：聊天走手机，需要动电脑时切「允许执行」，命令和 agent 直接在那台机器上跑，结果流式回传。
