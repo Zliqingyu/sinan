@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -244,6 +245,18 @@ app.get('/api/agent/install.ps1', (req, res) => {
 });
 
 /* ---------------- Protected Console API ---------------- */
+// 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
+let listeningPort = Number(process.env.PORT) || 3000;
+app.get('/api/system/addresses', requireAuth, (_req, res) => {
+  const urls: string[] = [];
+  for (const infos of Object.values(os.networkInterfaces())) {
+    for (const info of infos || []) {
+      if (info.family === 'IPv4' && !info.internal) urls.push(`http://${info.address}:${listeningPort}`);
+    }
+  }
+  res.json({ port: listeningPort, urls });
+});
+
 app.get('/api/bootstrap', requireAuth, (req, res) => {
   res.json(getBootstrapState(getRequestOrigin(req)));
 });
@@ -981,9 +994,9 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const port = Number(process.env.PORT) || 3000;
+  const port = listeningPort;
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Sinan full-stack server running on http://0.0.0.0:${port}`);
+    console.log(`Sinan full-stack server running on http://0.0.0.0:${listeningPort}`);
   });
 }
 

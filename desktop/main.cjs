@@ -14,15 +14,44 @@ const distDir = path.join(resDir, 'dist');
 let hub = null;
 let win = null;
 
-function freePort() {
-  return new Promise((resolve, reject) => {
+function canListen(port) {
+  return new Promise((resolve) => {
     const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
+    srv.once('error', () => resolve(0));
+    srv.listen(port, '0.0.0.0', () => {
+      const actual = srv.address().port;
+      srv.close(() => resolve(actual));
     });
   });
+}
+
+/**
+ * 端口尽量固定：手机端只填一次地址，重启后不该变。
+ * 先试上次的端口，再试 3000 起的常见端口，全被占才随机。
+ */
+async function pickPort() {
+  const fs = require('node:fs');
+  const file = path.join(app.getPath('userData'), 'hub-port.json');
+  let saved = 0;
+  try {
+    saved = JSON.parse(fs.readFileSync(file, 'utf8')).port || 0;
+  } catch {
+    // first run
+  }
+  const candidates = [saved, 3000, 3001, 3002, 3100];
+  for (const port of candidates) {
+    if (!port) continue;
+    const ok = await canListen(port);
+    if (ok) {
+      try {
+        fs.writeFileSync(file, JSON.stringify({ port: ok }));
+      } catch {
+        // not fatal
+      }
+      return ok;
+    }
+  }
+  return canListen(0);
 }
 
 function waitForHub(port, deadline = Date.now() + 20000) {
@@ -43,7 +72,7 @@ function waitForHub(port, deadline = Date.now() + 20000) {
 }
 
 async function startHub() {
-  const port = await freePort();
+  const port = await pickPort();
   const env = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',

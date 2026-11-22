@@ -45,7 +45,7 @@ import type {
   VaultKind,
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
-import { getHubBase } from '../utils/apiClient';
+import { apiFetch, getHubBase } from '../utils/apiClient';
 
 export interface ManualHostInput {
   name: string;
@@ -133,6 +133,48 @@ function mockFingerprint() {
   }
   return `SHA256:${segs.join(':')}`;
 }
+
+
+/** hub 所在的局域网地址：手机第一次连接要填这个。 */
+const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = ({ en, onToast }) => {
+  const [urls, setUrls] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    let active = true;
+    void apiFetch<{ urls: string[] }>('/api/system/addresses')
+      .then((r) => {
+        if (active) setUrls(r.urls || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!urls.length) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard?.writeText(urls[0]);
+        onToast(en ? 'Address copied' : '地址已复制');
+      }}
+      className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+    >
+      <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+          {en ? 'Phone connection address' : '手机连接地址'}
+        </div>
+        <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+          {urls[0]}
+        </div>
+      </div>
+      <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
+        {en ? 'Copy' : '复制'}
+      </span>
+      <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+    </button>
+  );
+};
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   lang,
@@ -2109,6 +2151,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {en ? 'Network' : '通道'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+          <HubAddressRow en={en} onToast={onToast} />
           {getHubBase() && (
             <button
               type="button"
