@@ -2775,11 +2775,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         onClose={() => setJoinSheetOpen(false)}
       >
         <div className="space-y-3 pb-2">
-          <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'Let the Sinan on another computer control this one. Enter that computer\'s address and a pairing code from its Devices page.'
-              : '让另一台电脑上的司南可以控制这台电脑。填那台电脑的地址，再到它的「设备」页拿一个配对码填进来。'}
-          </div>
           {joinStatus.joined && (
             <div className="rounded-xl px-3 py-2 text-[12px] font-mono-tabular break-all" style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}>
               {en ? 'Joined: ' : '已接入：'}{joinStatus.hub}
@@ -2813,11 +2808,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           >
             {joinBusy ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}
           </button>
-          <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-            {en
-              ? 'This computer connects out, so no port is opened. It starts automatically and comes back after a reboot.'
-              : '这台电脑会主动连过去，不用开放端口；连上后会自动启动，重启也不用再设置。'}
-          </div>
         </div>
       </BottomSheet>
 

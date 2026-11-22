@@ -83,6 +83,8 @@ export interface Device {
   keyId: string;
   keyPath?: string;
   remoteHostname?: string;
+  tunnelPort?: number;
+  agentRemote?: boolean;
   workdirs: string[];
   manual?: boolean;
   isReal?: boolean;

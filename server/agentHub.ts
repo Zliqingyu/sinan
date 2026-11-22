@@ -327,6 +327,8 @@ export function attachAgentSocket(
         keyId: sshHost?.keyId || 'sinan-wss',
         keyPath: sshHost?.keyPath,
         remoteHostname: hostname,
+        tunnelPort: sshHost?.tunnelPort,
+        agentRemote: sshHost?.agentRemote,
         manual: sshHost?.manual,
         authType: sshHost?.authType,
         workdirs,

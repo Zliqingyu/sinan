@@ -705,14 +705,14 @@ export function deleteKeychainByIndex(idx: number): void {
 /* ---------------- Pairing ---------------- */
 export function issuePairingCode(
   baseUrl: string,
-  opts: { ttlDays?: number; reusable?: boolean } = {},
+  opts: { ttlDays?: number; reusable?: boolean; replace?: boolean } = {},
 ): PairingInfo {
   const ttlDays = Math.min(30, Math.max(1, Math.round(opts.ttlDays || 1)));
   const maxUses = opts.reusable ? 9999 : 1;
   const code = generatePairingCode();
   const now = Date.now();
-  // 同一时间只保留一个有效配对码，刷新即作废旧的
-  db.prepare('DELETE FROM pairing_codes').run();
+  // 默认同一时间只保留一个有效配对码；内部安装用的码不动用户的
+  if (opts.replace !== false) db.prepare('DELETE FROM pairing_codes').run();
   db.prepare(
     'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
   ).run(code, now, now + ttlDays * 24 * 60 * 60 * 1000, maxUses);

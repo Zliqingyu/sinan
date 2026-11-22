@@ -244,6 +244,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [agentsScanBusy, setAgentsScanBusy] = useState(false);
   const [installingAgent, setInstallingAgent] = useState('');
   const [installAgent, setInstallAgent] = useState<{ id: string; name: string } | null>(null);
+  const [joiningAgent, setJoiningAgent] = useState(false);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -342,6 +343,19 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       active = false;
     };
   }, [agentSessModal, agentSessAgentId]);
+
+  const joinAgentOverSsh = async () => {
+    if (!currentDevice) return;
+    setJoiningAgent(true);
+    try {
+      await apiFetch(`/api/devices/${encodeURIComponent(currentDevice.id)}/join-agent`, { method: 'POST' });
+      onToast(en ? 'Connected. It will show up in a few seconds.' : '已接入，几秒后就会出现在列表里');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'join failed', 'err');
+    } finally {
+      setJoiningAgent(false);
+    }
+  };
 
   const scanAgentsOnDevice = async () => {
     if (!currentDevice) return;
@@ -664,6 +678,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 <Terminal className="w-4 h-4" />
                 <span>{en ? 'Terminal' : 'SSH 终端'}</span>
               </button>
+              {!dev.agentConnected && (
+                <button
+                  type="button"
+                  disabled={off || joiningAgent}
+                  onClick={() => void joinAgentOverSsh()}
+                  className="min-h-[44px] px-3.5 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{joiningAgent ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}</span>
+                </button>
+              )}
               {dev.agentConnected && (
                 <button
                   type="button"

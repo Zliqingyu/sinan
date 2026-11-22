@@ -29,6 +29,8 @@ import { discoverSshConfig } from './server/sshConfig.ts';
 import { discoverNetwork } from './server/discovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
+import { installAgentOverSsh } from './server/agentInstall.ts';
+import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -632,6 +634,7 @@ app.put('/api/devices/:id', requireAuth, (req, res) => {
 
 app.delete('/api/devices/:id', requireAuth, (req, res) => {
   if (req.params.id.startsWith('auto-')) dismissAutoDevice(req.params.id);
+  closeRemoteTunnel(req.params.id);
   disconnectAgent(req.params.id);
   deleteDevice(req.params.id);
   res.json({ ok: true });
@@ -728,6 +731,19 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
     res.json(await requestAgentSession(req.params.id, agent, file));
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Read failed' });
+  }
+});
+
+app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
+  try {
+    const result = await installAgentOverSsh(req.params.id, listeningPort);
+    const updated = getDevicePublic(req.params.id);
+    if (updated) broadcast({ type: 'device:updated', payload: updated });
+    appendAudit({ t: '刚刚', dev: updated?.name || req.params.id, act: 'SSH 接入远程智能体', res: 'ok' });
+    res.json(result);
+  } catch (err) {
+    closeRemoteTunnel(req.params.id);
+    res.status(502).json({ error: err instanceof Error ? err.message : '接入失败' });
   }
 });
 
@@ -1468,6 +1484,16 @@ async function startServer() {
         .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));
     };
     setTimeout(runAutoImport, 1500);
+    // hub 重启后把上次接入时建的反向隧道补回来
+    setTimeout(() => {
+      for (const d of listDevices()) {
+        if (d.tunnelPort) {
+          void ensureRemoteTunnel(d.id, d.tunnelPort, listeningPort).catch(() => {
+            // agent 自己会重试连接，隧道下次启动再补
+          });
+        }
+      }
+    }, 2500);
   });
 }
 
