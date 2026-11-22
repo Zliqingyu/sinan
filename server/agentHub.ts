@@ -1211,8 +1211,32 @@ fi
 mkdir -p "$HOME/.sinan-agent"
 curl -fsSL "${origin}/api/agent/agent.mjs" -o "$HOME/.sinan-agent/agent.mjs"
 chmod +x "$HOME/.sinan-agent/agent.mjs"
-echo "[sinan-agent] Starting agent against ${wsUrl}"
-exec node "$HOME/.sinan-agent/agent.mjs" --hub "${wsUrl}" --code "${code}"
+NODE_BIN="$(command -v node)"
+SERVICE_OK=0
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/sinan-agent.service" <<UNIT
+[Unit]
+Description=Sinan Agent
+After=network-online.target
+[Service]
+ExecStart=$NODE_BIN $HOME/.sinan-agent/agent.mjs --hub "${wsUrl}" --code "${code}"
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target
+UNIT
+  if systemctl --user daemon-reload && systemctl --user enable --now sinan-agent; then
+    SERVICE_OK=1
+  fi
+fi
+if [ "$SERVICE_OK" = "1" ]; then
+  loginctl enable-linger "$USER" >/dev/null 2>&1 || echo "[sinan-agent] tip: run 'sudo loginctl enable-linger $USER' to keep the agent after logout"
+  echo "[sinan-agent] installed as a systemd user service"
+else
+  nohup "$NODE_BIN" "$HOME/.sinan-agent/agent.mjs" --hub "${wsUrl}" --code "${code}" >> "$HOME/.sinan-agent/agent.log" 2>&1 &
+  echo "[sinan-agent] started in background; log: $HOME/.sinan-agent/agent.log"
+fi
 `;
 }
 
@@ -1226,6 +1250,11 @@ $dir = Join-Path $env:USERPROFILE ".sinan-agent"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $script = Join-Path $dir "agent.mjs"
 Invoke-WebRequest -Uri "${origin}/api/agent/agent.mjs" -OutFile $script
-node $script --hub "${wsUrl}" --code "${code}"
+$node = (Get-Command node).Source
+$action = New-ScheduledTaskAction -Execute $node -Argument ('"' + $script + '" --hub "${wsUrl}" --code "${code}"')
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+Register-ScheduledTask -TaskName "SinanAgent" -Action $action -Trigger $trigger -Force | Out-Null
+Start-ScheduledTask -TaskName "SinanAgent"
+Write-Host "[sinan-agent] installed as a logon task; it keeps running after this window closes"
 `;
 }

@@ -172,6 +172,26 @@ function runSimulatedStream(
   timer = window.setTimeout(step, 120);
 }
 
+async function attachmentForSend(a: ChatAttachment): Promise<ChatAttachment> {
+  if (a.kind !== 'image' || !a.previewUrl || a.previewUrl.startsWith('data:')) return a;
+  try {
+    const blob = await fetch(a.previewUrl).then((r) => r.blob());
+    if (blob.size > 2_500_000) {
+      // base64 会膨胀 1/3，超过服务端 4MB 限制前主动降级为文字说明
+      return { ...a, previewUrl: undefined, textSnippet: a.textSnippet || '(图片过大，未发送原图)' };
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.readAsDataURL(blob);
+    });
+    return { ...a, previewUrl: dataUrl };
+  } catch {
+    return a;
+  }
+}
+
 async function runCompanionPreview(params: {
   userText: string;
   provider: ApiProviderConfig;
@@ -293,7 +313,6 @@ export async function streamStandaloneChat(params: {
   companionMode?: boolean;
   targetDeviceId?: string;
   temperature?: number;
-  contextLimit?: number;
   lang?: 'zh' | 'en';
   attachments?: ChatAttachment[];
   history: StandaloneMessage[];
@@ -312,7 +331,6 @@ export async function streamStandaloneChat(params: {
     companionMode = true,
     targetDeviceId,
     temperature = 0.7,
-    contextLimit = 12,
     lang = 'zh',
     attachments = [],
     history,
@@ -345,6 +363,7 @@ export async function streamStandaloneChat(params: {
   const en = lang === 'en';
   try {
     const token = getAuthToken();
+    const sendAttachments = await Promise.all((attachments || []).map(attachmentForSend));
     const resp = await fetch('/api/chat/stream', {
       method: 'POST',
       signal,
@@ -361,8 +380,7 @@ export async function streamStandaloneChat(params: {
         companionMode,
         targetDeviceId,
         temperature,
-        contextLimit,
-        attachments,
+        attachments: sendAttachments,
         history,
         sessionId,
         lang,

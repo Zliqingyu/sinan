@@ -87,6 +87,16 @@ interface BootstrapPayload {
   pairing: PairingInfo;
 }
 
+function notifyHidden(title: string, body: string) {
+  if (typeof Notification === 'undefined') return;
+  if (!document.hidden || Notification.permission !== 'granted') return;
+  try {
+    new Notification(title, { body });
+  } catch {
+    // some browsers require a service worker; ignore
+  }
+}
+
 export default function App() {
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
   const [authStatus, setAuthStatus] = useState<{ configured: boolean; envManaged: boolean }>({
@@ -282,6 +292,10 @@ export default function App() {
         toast(`${dev.name} connected`);
       } else if (evt.type === 'device:updated') {
         const dev = evt.payload as Device;
+        const before = devicesRef.current.find((d) => d.id === dev.id);
+        if (before && before.status === 'online' && dev.status === 'offline') {
+          notifyHidden(en ? 'Computer offline' : '电脑离线', dev.name);
+        }
         setDevices((prev) => prev.map((d) => (d.id === dev.id ? dev : d)));
       } else if (evt.type === 'sinan:session') {
         const ses = evt.payload as SinanSession;
@@ -827,6 +841,9 @@ export default function App() {
     ) => {
       const ses = standaloneRef.current.find((s) => s.id === sessionId);
       if (!ses) return;
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        void Notification.requestPermission().catch(() => {});
+      }
 
       const provider =
         providersRef.current.find((p) => p.id === ses.providerId && p.enabled) ||
@@ -910,7 +927,6 @@ export default function App() {
         companionMode: ses.companionMode !== false,
         targetDeviceId: ses.targetDeviceId,
         temperature: ses.temperature ?? 0.7,
-        contextLimit: ses.contextLimit ?? 12,
         attachments: effectiveAttachments,
         history: baseMessages,
         sessionId,
@@ -979,6 +995,12 @@ export default function App() {
             );
           },
           onDeviceAction: (action) => {
+            if (action.status === 'pending') {
+              notifyHidden(
+                en ? 'Approval needed' : '需要确认',
+                `${action.deviceName} · ${action.command || action.path || ''}`.slice(0, 120),
+              );
+            }
             setStandaloneSessions((prev) =>
               prev.map((s) => {
                 if (s.id !== sessionId) return s;
@@ -995,6 +1017,10 @@ export default function App() {
             );
           },
           onDone: (final) => {
+            notifyHidden(
+              en ? 'Reply ready' : '回复好了',
+              (final.content || '').replace(/\s+/g, ' ').slice(0, 100) || '...',
+            );
             setStandaloneStreamingId((cur) => (cur === sessionId ? null : cur));
             setStandaloneSessions((prev) =>
               prev.map((s) => {
@@ -1519,7 +1545,6 @@ export default function App() {
                 webSearch: false,
                 companionMode: true,
                 temperature: 0.7,
-                contextLimit: 12,
                 updatedAt: '刚刚',
                 messages: [],
               };

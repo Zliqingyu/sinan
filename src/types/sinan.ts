@@ -331,7 +331,6 @@ export interface StandaloneSession {
   companionMode?: boolean;
   targetDeviceId?: string;
   temperature?: number;
-  contextLimit?: number;
   updatedAt: string;
   messages: StandaloneMessage[];
 }

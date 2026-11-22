@@ -19,6 +19,7 @@ import {
 } from './computerTools.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
 import { getKv, getProviderInternal, getStandaloneSession, upsertProvider, upsertStandaloneSession } from './db.ts';
+import { estimateTokens, modelContextTokens, parseImageAttachments } from './textUtils.ts';
 import {
   getAgentContext,
   getAgentGitStatus,
@@ -45,11 +46,24 @@ interface TokenUsage {
   estimated?: boolean;
 }
 
-function estimateTokens(text: string): number {
-  // CJK 约 1 字 1 token，其余约 4 字 1 token
-  const cjk = (text.match(/[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/g) || []).length;
-  const rest = text.length - cjk;
-  return Math.max(0, Math.round(cjk + rest / 4));
+// 429/5xx/网络错误重试两次；不切换供应商（跨协议形状不同，留给以后）
+async function fetchUpstream(url: string, init: RequestInit, tries = 3): Promise<globalThis.Response> {
+  let lastErr: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const resp = await fetch(url, init);
+      if ((resp.status === 429 || resp.status >= 500) && i < tries - 1) {
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+        continue;
+      }
+      return resp;
+    } catch (err) {
+      if (init.signal?.aborted) throw err;
+      lastErr = err;
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('upstream failed');
 }
 
 function noteUsage(usage: TokenUsage, evt: Record<string, unknown>): void {
@@ -371,7 +385,7 @@ function buildMessagesPayload(
   computerSummaryBlock: string,
   deepThinking: boolean,
   webSearch: boolean,
-  contextLimit: number,
+  modelId: string,
   attachments: ChatAttachment[],
 ) {
   let lastSysIdx = -1;
@@ -382,9 +396,17 @@ function buildMessagesPayload(
     }
   }
   const activeSlice = lastSysIdx >= 0 ? history.slice(lastSysIdx + 1) : history;
-  const recent = (contextLimit > 0 ? activeSlice.slice(-contextLimit) : activeSlice).filter(
-    (m) => m.role === 'user' || m.role === 'assistant',
-  );
+  const recentAll = activeSlice.filter((m) => m.role === 'user' || m.role === 'assistant');
+  // 用模型自己的上下文窗口，能放多少放多少；只有真的超了才丢最早的
+  const budget = Math.max(8000, Math.floor(modelContextTokens(modelId) * 0.5));
+  let used = 0;
+  const recent: typeof recentAll = [];
+  for (let i = recentAll.length - 1; i >= 0; i--) {
+    const cost = estimateTokens(recentAll[i].content) + 8;
+    if (recent.length && used + cost > budget) break;
+    used += cost;
+    recent.unshift(recentAll[i]);
+  }
 
   const msgs = recent.map((m, idx) => {
     const isLastUser = idx === recent.length - 1 && m.role === 'user';
@@ -800,7 +822,6 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     companionMode = true,
     targetDeviceId,
     temperature = 0.7,
-    contextLimit = 12,
     attachments = [],
     history = [],
     sessionId = '',
@@ -814,7 +835,6 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     companionMode?: boolean;
     targetDeviceId?: string;
     temperature?: number;
-    contextLimit?: number;
     attachments?: ChatAttachment[];
     history?: StandaloneMessage[];
     sessionId?: string;
@@ -871,7 +891,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     computerSummaryBlock,
     deepThinking,
     webSearch,
-    contextLimit,
+    modelId,
     attachments,
   );
   const clampedTemp = Math.max(0, Math.min(2, Number(temperature) || 0.7));
@@ -922,7 +942,6 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         companionMode: Boolean(companionMode),
         targetDeviceId,
         temperature,
-        contextLimit,
         updatedAt: '刚刚',
         messages: [],
       };
@@ -1003,6 +1022,16 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         ...(sysNotes ? [{ role: 'system', content: sysNotes }] : []),
         ...msgs,
       ];
+      {
+        const images = parseImageAttachments(attachments);
+        const last = loopMessages[loopMessages.length - 1];
+        if (images.length && last && last.role === 'user') {
+          last.content = [
+            { type: 'text', text: String(last.content || '') },
+            ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.data}` } })),
+          ];
+        }
+      }
       let useTools = toolSpecs.length > 0;
 
       for (let step = 0; step < 6; step++) {
@@ -1023,7 +1052,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             : {}),
         };
 
-        const upstream = await fetch(url, {
+        const upstream = await fetchUpstream(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1189,6 +1218,19 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         role: m.role,
         content: m.content,
       }));
+      {
+        const images = parseImageAttachments(attachments);
+        const last = loopMessages[loopMessages.length - 1];
+        if (images.length && last && last.role === 'user') {
+          last.content = [
+            { type: 'text', text: String(last.content || '') },
+            ...images.map((img) => ({
+              type: 'image',
+              source: { type: 'base64', media_type: img.mime, data: img.data },
+            })),
+          ];
+        }
+      }
       let useTools = toolSpecs.length > 0;
 
       for (let step = 0; step < 6; step++) {
@@ -1211,7 +1253,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             : {}),
         };
 
-        const upstream = await fetch(url, {
+        const upstream = await fetchUpstream(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1363,6 +1405,16 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         role: m.role,
         content: m.content,
       }));
+      {
+        const images = parseImageAttachments(attachments);
+        const last = inputItems[inputItems.length - 1];
+        if (images.length && last && last.role === 'user') {
+          last.content = [
+            { type: 'input_text', text: String(last.content || '') },
+            ...images.map((img) => ({ type: 'input_image', image_url: `data:${img.mime};base64,${img.data}` })),
+          ];
+        }
+      }
       let useTools = toolSpecs.length > 0;
 
       for (let step = 0; step < 6; step++) {
@@ -1383,7 +1435,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             : {}),
         };
 
-        const upstream = await fetch(url, {
+        const upstream = await fetchUpstream(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1507,6 +1559,17 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
     }));
+    {
+      const images = parseImageAttachments(attachments);
+      const last = contents[contents.length - 1];
+      if (images.length && last && last.role === 'user') {
+        const text = String((last.parts[0] as { text?: string })?.text || '');
+        last.parts = [
+          { text },
+          ...images.map((img) => ({ inline_data: { mime_type: img.mime, data: img.data } })),
+        ];
+      }
+    }
     let useTools = toolSpecs.length > 0;
 
     for (let step = 0; step < 6; step++) {
@@ -1529,7 +1592,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           : {}),
       };
 
-      const upstream = await fetch(url, {
+      const upstream = await fetchUpstream(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyObj),

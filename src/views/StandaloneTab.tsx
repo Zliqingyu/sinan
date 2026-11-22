@@ -169,8 +169,6 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgText, setEditingMsgText] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
-  const [customCtxInput, setCustomCtxInput] = useState('');
-  const [customCtxMode, setCustomCtxMode] = useState(false);
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
@@ -393,7 +391,6 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
 
   const canSend = Boolean(inputText.trim() || pendingAttachments.length > 0);
   const currentTemp = activeSession.temperature ?? 0.7;
-  const currentCtxLimit = activeSession.contextLimit ?? 12;
 
   return (
     <div className="flex-1 min-h-0 flex relative" style={{ background: 'var(--bg)' }}>
@@ -580,10 +577,6 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           type="button"
           onClick={() => {
             setTitleDraft(lz(lang, activeSession.title));
-            const cur = activeSession.contextLimit ?? 12;
-            const isCustom = ![0, 4, 8, 12].includes(cur);
-            setCustomCtxMode(isCustom);
-            setCustomCtxInput(isCustom ? String(cur) : '');
             setSessionConfigOpen(true);
           }}
           aria-label={en ? 'Session Settings' : '会话设置'}
@@ -1706,84 +1699,10 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             />
           </div>
 
-          <div>
-            <div className="flex items-center justify-between text-[12px] font-medium mb-1.5" style={{ color: 'var(--fg-2)' }}>
-              <span>{en ? 'Context Messages' : '携带上下文消息数'}</span>
-              <span className="font-mono-tabular" style={{ color: 'var(--accent)' }}>
-                {currentCtxLimit === 0 ? (en ? 'Unlimited' : '不限') : en ? `${currentCtxLimit}` : `${currentCtxLimit} 条`}
-              </span>
-            </div>
-            <div className="grid grid-cols-5 gap-1.5">
-              {[
-                { val: 4, label: '4' },
-                { val: 8, label: '8' },
-                { val: 12, label: '12' },
-                { val: 0, label: en ? 'All' : '不限' },
-              ].map((opt) => {
-                const active = !customCtxMode && currentCtxLimit === opt.val;
-                return (
-                  <button
-                    key={opt.val}
-                    type="button"
-                    onClick={() => {
-                      setCustomCtxMode(false);
-                      onUpdateSession(activeSession.id, { contextLimit: opt.val });
-                    }}
-                    className="min-h-[36px] rounded-xl border text-[12.5px] font-medium cursor-pointer"
-                    style={{
-                      borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                      background: active ? 'var(--accent-weak)' : 'var(--input)',
-                      color: active ? 'var(--accent)' : 'var(--fg-2)',
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomCtxMode(true);
-                  setCustomCtxInput(currentCtxLimit > 0 ? String(currentCtxLimit) : '20');
-                }}
-                className="min-h-[36px] rounded-xl border text-[12px] font-medium cursor-pointer"
-                style={{
-                  borderColor: customCtxMode ? 'var(--accent)' : 'var(--divider)',
-                  background: customCtxMode ? 'var(--accent-weak)' : 'var(--input)',
-                  color: customCtxMode ? 'var(--accent)' : 'var(--fg-2)',
-                }}
-              >
-                {en ? 'Custom' : '自定义'}
-              </button>
-            </div>
-
-            {customCtxMode && (
-              <div className="mt-2 flex gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={customCtxInput}
-                  onChange={(e) => setCustomCtxInput(e.target.value)}
-                  placeholder={en ? 'Count (1-200)' : '输入条数 (1-200)'}
-                  className="flex-1 min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none"
-                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const parsed = Math.max(1, Math.min(200, Math.round(Number(customCtxInput) || 20)));
-                    setCustomCtxInput(String(parsed));
-                    onUpdateSession(activeSession.id, { contextLimit: parsed });
-                    onToast(en ? `Context limit: ${parsed}` : `上下文限制已设为 ${parsed} 条`);
-                  }}
-                  className="px-3.5 rounded-xl text-[12.5px] font-semibold cursor-pointer"
-                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-                >
-                  {en ? 'Apply' : '应用'}
-                </button>
-              </div>
-            )}
+          <div className="text-[11.5px] leading-4 px-1" style={{ color: 'var(--fg-3)' }}>
+            {en
+              ? 'Context: automatic — the chat keeps as much history as the model window allows.'
+              : '上下文：自动——按模型自己的上下文窗口尽量多带，超了才丢最早的。'}
           </div>
 
           <div
