@@ -5,7 +5,8 @@ import {
   ArrowLeft,
   ArrowUp,
   BookHeart,
-  Brain,
+  Gauge,
+  ListTree,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -32,7 +33,8 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
-  Sparkles,
+  ScrollText,
+  Wrench,
   Square,
   Terminal,
   Trash2,
@@ -104,13 +106,13 @@ interface StandaloneTabProps {
 const STARTER_PROMPTS_ZH = [
   '记住我的习惯：回答简明直击要点，优先给可执行方案',
   '帮我看看已连接的电脑目录和运行状态',
-  '联网搜索最近好用的开源终端与 AI 工具动态',
+  '联网搜索最近好用的开源终端工具',
 ];
 
 const STARTER_PROMPTS_EN = [
   'Remember my preference: concise answers with runnable steps',
   'Check my connected computer files and system status',
-  'Search the web for recent AI agent memory architectures',
+  'Search the web for recent open-source terminal tools',
 ];
 
 function formatBytes(bytes: number): string {
@@ -920,7 +922,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                           {m.toolEvents.some((t) => t.status === 'running') ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
                           ) : (
-                            <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <Wrench className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
                           )}
                           <span className="truncate">
                             {en
@@ -973,7 +975,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                         style={{ color: 'var(--fg-2)' }}
                       >
                         <span className="inline-flex items-center gap-1.5">
-                          <Brain className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                          <ListTree className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                           <span>
                             {isStreaming && isLastAssistant && !m.content
                               ? en
@@ -1363,7 +1365,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               color: activeSession.deepThinking ? 'var(--accent)' : 'var(--fg-2)',
             }}
           >
-            <Brain className="w-3.5 h-3.5" />
+            <Gauge className="w-3.5 h-3.5" />
             <span>{en ? 'Deep Think' : '深度思考'}</span>
           </button>
 
@@ -1721,7 +1723,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               className="w-full min-h-[48px] px-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
             >
               <span className="inline-flex items-center gap-2 text-[13.5px]" style={{ color: 'var(--fg)' }}>
-                <Sparkles className="w-4 h-4" style={{ color: 'var(--fg-2)' }} />
+                <ScrollText className="w-4 h-4" style={{ color: 'var(--fg-2)' }} />
                 <span>{en ? 'Presets (or type /)' : '对话预设（支持输入 /）'}</span>
               </span>
               <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>

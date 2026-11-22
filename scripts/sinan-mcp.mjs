@@ -26,6 +26,7 @@ async function api(path, init = {}) {
   if (!token) await login();
   const res = await fetch(`${HUB}${path}`, {
     ...init,
+    signal: AbortSignal.timeout(60_000),
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${token}`,

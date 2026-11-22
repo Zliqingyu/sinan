@@ -15,7 +15,7 @@ import {
   RefreshCw,
   Shield,
   Sliders,
-  Sparkles,
+  ScrollText,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -2182,7 +2182,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             onClick={() => setPresetsSheetOpen(true)}
             className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
           >
-            <Sparkles className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <ScrollText className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
             <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'Presets' : '预设'}
             </div>

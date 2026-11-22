@@ -7,7 +7,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
+  Moon,
   X,
 } from 'lucide-react';
 import type { Lang } from '../i18n/translations';
@@ -650,7 +650,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                 className="px-3 min-h-[36px] rounded-xl text-[12.5px] font-semibold shrink-0 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Moon className="w-3.5 h-3.5" />
                 <span>{dreaming ? (en ? 'Dreaming…' : '整理中…') : en ? 'Dream Now' : '立即整理'}</span>
               </button>
             </div>

@@ -443,8 +443,26 @@ app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
     const result = isAgentConnected(deviceId)
       ? await requestAgentExec(deviceId, command, cwd, timeoutMs)
       : await sshExecCommand(deviceId, command, cwd, timeoutMs);
+    broadcast({
+      type: 'audits:updated',
+      payload: appendAudit({
+        t: '刚刚',
+        dev: device.name,
+        act: `远程执行：${command.slice(0, 80)}`,
+        res: result.exitCode ? 'warn' : 'ok',
+      }),
+    });
     res.json({ device: device.name, ...result });
   } catch (err) {
+    broadcast({
+      type: 'audits:updated',
+      payload: appendAudit({
+        t: '刚刚',
+        dev: device.name,
+        act: `远程执行失败：${command.slice(0, 80)}`,
+        res: 'err',
+      }),
+    });
     res.status(502).json({ error: err instanceof Error ? err.message : 'Run failed' });
   }
 });

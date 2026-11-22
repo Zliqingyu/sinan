@@ -257,8 +257,19 @@ export default function App() {
         setSessions(data.sinanSessions || []);
         setAudits(data.audits || []);
         setKeychain(data.keychain || []);
-        // 转发是运行时状态：重启后一律显示为关闭，避免开关说谎
         setPfRules((data.pfRules || []).map((r) => ({ ...r, enabled: false })));
+        // 转发是运行时状态：以服务端实际在跑的为准，刷新页面也说实话
+        void apiFetch<{ forwards: { listening: string }[] }>('/api/pf/status')
+          .then((res) => {
+            const live = new Set((res.forwards || []).map((f) => f.listening));
+            setPfRules((cur) =>
+              cur.map((r) => ({
+                ...r,
+                enabled: live.has(`${r.bindHost || '127.0.0.1'}:${r.bindPort || ''}`),
+              })),
+            );
+          })
+          .catch(() => {});
         setSnippets(data.snippets || []);
         setKnownHosts(data.knownHosts || []);
         setConnLogs(data.connLogs || []);

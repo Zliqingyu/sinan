@@ -18,7 +18,7 @@ import {
   Search,
   Square,
   Terminal,
-  Zap,
+  Activity,
 } from 'lucide-react';
 import { MarkdownLite } from '../components/MarkdownLite';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
@@ -784,7 +784,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
               className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
               style={{ color: 'var(--running)' }}
             >
-              <Zap className="w-[20px] h-[20px]" />
+              <Activity className="w-[20px] h-[20px]" />
               {runningCount > 0 && (
                 <span
                   className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"

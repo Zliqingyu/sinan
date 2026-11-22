@@ -1,4 +1,4 @@
-# 让电脑上的 AI 操作司南
+# 让 Claude Code / Codex 操作司南
 
 目标：Claude Code / Codex 这类 agent 直接"帮我把某台电脑连上""在那台机器上跑个命令""开个端口转发"，不用人手点界面。
 
