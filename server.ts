@@ -16,7 +16,7 @@ import {
   isAgentConnected,
   requestAgentFs,
   requestAgentExec,
-  requestClaudeSessions,
+  requestAgentSessions,
 } from './server/agentHub.ts';
 import {
   signSessionToken,
@@ -476,9 +476,14 @@ app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/devices/:id/claude-sessions', requireAuth, async (req, res) => {
+app.get('/api/devices/:id/agent-sessions', requireAuth, async (req, res) => {
+  const agent = typeof req.query.agent === 'string' ? req.query.agent : 'claude';
+  if (!['claude', 'pi', 'codex', 'gemini'].includes(agent)) {
+    res.status(400).json({ error: 'Unknown agent' });
+    return;
+  }
   try {
-    res.json({ sessions: await requestClaudeSessions(req.params.id) });
+    res.json({ sessions: await requestAgentSessions(req.params.id, agent) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'List failed' });
   }

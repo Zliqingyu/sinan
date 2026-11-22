@@ -310,6 +310,24 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.view, route.view === 'detail' ? route.section : '', currentDevice?.id]);
 
+  useEffect(() => {
+    if (!agentSessModal) return;
+    if (agentSessAgentId !== 'claude' && agentSessAgentId !== 'pi') return;
+    let active = true;
+    void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number; preview?: string }> }>(
+      `/api/devices/${encodeURIComponent(agentSessModal.devId)}/agent-sessions?agent=${agentSessAgentId}`,
+    )
+      .then((r) => {
+        if (active) setClaudeSessList(r.sessions || []);
+      })
+      .catch(() => {
+        if (active) setClaudeSessList([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [agentSessModal, agentSessAgentId]);
+
   const openAgentSessionModal = (dev: Device, agentName?: string) => {
     if (dev.status === 'offline') {
       onToast(en ? 'Device offline' : '设备离线', 'err');
@@ -332,11 +350,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     setAgentSessAgentId(defaultAgentId);
     setAgentSessResumeId('');
     setClaudeSessList([]);
-    void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number; preview?: string }> }>(
-      `/api/devices/${encodeURIComponent(dev.id)}/claude-sessions`,
-    )
-      .then((r) => setClaudeSessList(r.sessions || []))
-      .catch(() => setClaudeSessList([]));
     setAgentSessModal({ devId: dev.id });
   };
 
@@ -1396,7 +1409,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               </label>
               <select
                 value={agentSessAgentId}
-                onChange={(e) => setAgentSessAgentId(e.target.value)}
+                onChange={(e) => {
+                  setAgentSessAgentId(e.target.value);
+                  setAgentSessResumeId('');
+                  setClaudeSessList([]);
+                }}
                 className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
                 style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               >
@@ -1414,10 +1431,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 ))}
               </select>
             </div>
-            {agentSessAgentId === 'claude' && claudeSessList.length > 0 && (
+            {(agentSessAgentId === 'claude' || agentSessAgentId === 'pi') && claudeSessList.length > 0 && (
               <div>
                 <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Resume an existing Claude session' : '继续已有的 Claude 会话（可选）'}
+                  {en ? 'Resume an existing session' : '继续已有的会话（可选）'}
                 </label>
                 <select
                   value={agentSessResumeId}

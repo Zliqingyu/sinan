@@ -410,7 +410,7 @@ export function attachAgentSocket(
       return;
     }
 
-    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res' || type === 'claude:sessions:res') {
+    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res' || type === 'agent:sessions:res') {
       const reqId = String(msg.reqId || '');
       const pending = conn?.pendingFs.get(reqId);
       if (pending) {
@@ -576,10 +576,11 @@ export async function requestAgentExec(
   });
 }
 
-export async function requestClaudeSessions(
+export async function requestAgentSessions(
   deviceId: string,
-  timeoutMs = 8000,
-): Promise<Array<{ id: string; project: string; mtime: number; size: number }>> {
+  agent: string,
+  timeoutMs = 12000,
+): Promise<Array<{ id: string; agent: string; project: string; mtime: number; size: number; preview?: string }>> {
   const conn = activeAgents.get(deviceId);
   if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
     throw new Error('Agent is offline');
@@ -591,7 +592,7 @@ export async function requestClaudeSessions(
       reject(new Error('List sessions timeout'));
     }, timeoutMs);
     conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
-    conn.ws.send(JSON.stringify({ type: 'claude:sessions', reqId }));
+    conn.ws.send(JSON.stringify({ type: 'agent:sessions', agent, reqId }));
   });
 }
 
@@ -1156,8 +1157,13 @@ async function startLink(hub) {
       if (binPath) {
         const cliArgs = bin === 'claude'
           ? ['-p', clean, '--output-format', 'stream-json', '--include-partial-messages', '--verbose']
-          : [clean];
-        if (bin === 'claude' && msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
+          : bin === 'pi'
+            ? ['-p', clean]
+            : [clean];
+        if (msg.resumeId) {
+          if (bin === 'claude') cliArgs.push('--resume', String(msg.resumeId));
+          else if (bin === 'pi') cliArgs.push('--session', String(msg.resumeId));
+        }
         ws.sendJson({
           type: 'sinan:event',
           sessionId,
@@ -1254,52 +1260,117 @@ async function startLink(hub) {
         ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_start', toolId, name: 'Shell', cmd: clean });
         runShellCommand(ws, sessionId, toolId, clean, cwd, agentTag || 'Shell');
       }
-    } else if (msg.type === 'claude:sessions') {
+    } else if (msg.type === 'agent:sessions') {
       try {
-        const baseDir = path.join(os.homedir(), '.claude', 'projects');
-        const sessions = [];
-        for (const proj of fs.readdirSync(baseDir)) {
-          const dir = path.join(baseDir, proj);
-          let names = [];
-          try { names = fs.readdirSync(dir); } catch { continue; }
-          for (const n of names) {
-            if (!n.endsWith('.jsonl')) continue;
-            const full = path.join(dir, n);
-            let st = null;
-            try { st = fs.statSync(full); } catch { st = null; }
-            if (!st) continue;
-            let preview = '';
-            try {
-              const fd = fs.openSync(full, 'r');
-              const buf = Buffer.alloc(8192);
-              const read = fs.readSync(fd, buf, 0, buf.length, 0);
-              fs.closeSync(fd);
-              for (const line of buf.subarray(0, read).toString('utf8').split('\\n')) {
-                if (!line.trim()) continue;
-                try {
-                  const d = JSON.parse(line);
-                  if (d.type === 'queue-operation' && d.content) { preview = String(d.content); break; }
-                  if (d.type === 'user' && d.message) {
-                    const c = d.message.content;
-                    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && x.text) || '').join(' ') : '';
-                    if (text.trim()) { preview = text; break; }
-                  }
-                } catch {}
+        const wanted = String(msg.agent || 'claude');
+        const out = [];
+        const textOf = (c) => {
+          if (typeof c === 'string') return c;
+          if (Array.isArray(c)) return c.map((x) => (x && (x.text || x.thinking)) || '').join(' ');
+          return '';
+        };
+        const previewOf = (file, agent) => {
+          try {
+            if (agent === 'gemini') {
+              const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+              const msgs = Array.isArray(data.messages) ? data.messages : [];
+              const first = msgs.find((m) => m && m.type === 'user');
+              return String((first && (first.content || first.text)) || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+            }
+            const buf = fs.readFileSync(file).subarray(0, 262144).toString('utf8');
+            for (const line of buf.split('\\n')) {
+              if (!line.trim()) continue;
+              let d;
+              try { d = JSON.parse(line); } catch { continue; }
+              if (agent === 'claude') {
+                if (d.type === 'queue-operation' && d.content) return String(d.content).replace(/\\s+/g, ' ').trim().slice(0, 200);
+                if (d.type === 'user' && d.message) {
+                  const t = textOf(d.message.content);
+                  if (t.trim()) return t.replace(/\\s+/g, ' ').trim().slice(0, 200);
+                }
+              } else if (agent === 'pi') {
+                if (d.type === 'message' && d.message && d.message.role === 'user') {
+                  const t = textOf(d.message.content);
+                  if (t.trim()) return t.replace(/\\s+/g, ' ').trim().slice(0, 200);
+                }
+              } else if (agent === 'codex') {
+                if (d.type === 'event_msg' && d.payload && d.payload.type === 'user_message') {
+                  return String(d.payload.message || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+                }
+                if (d.type === 'response_item' && d.payload && d.payload.role === 'user') {
+                  const t = textOf(d.payload.content);
+                  if (t.trim()) return t.replace(/\\s+/g, ' ').trim().slice(0, 200);
+                }
               }
-            } catch {}
-            sessions.push({
-              id: n.slice(0, -6),
-              project: proj,
-              mtime: st.mtimeMs,
-              size: st.size,
-              preview: preview.replace(/\\s+/g, ' ').trim().slice(0, 80),
-            });
+            }
+          } catch {}
+          return '';
+        };
+        const listDir = (dir) => {
+          try { return fs.readdirSync(dir); } catch { return []; }
+        };
+        const add = (file, project, id) => {
+          let st = null;
+          try { st = fs.statSync(file); } catch { st = null; }
+          if (!st) return;
+          out.push({ id, agent: wanted, project, mtime: st.mtimeMs, size: st.size, preview: previewOf(file, wanted) });
+        };
+        if (wanted === 'claude') {
+          const base = path.join(os.homedir(), '.claude', 'projects');
+          for (const proj of listDir(base)) {
+            const dir = path.join(base, proj);
+            const names = listDir(dir);
+            for (const n of names) {
+              if (n.endsWith('.jsonl')) add(path.join(dir, n), proj, n.slice(0, -6));
+            }
+          }
+        } else if (wanted === 'pi') {
+          const base = path.join(os.homedir(), '.pi', 'agent', 'sessions');
+          for (const proj of listDir(base)) {
+            const dir = path.join(base, proj);
+            const names = listDir(dir);
+            for (const n of names) {
+              if (!n.endsWith('.jsonl') || n.endsWith('.acp.json')) continue;
+              const full = path.join(dir, n);
+              let id = n.replace(/\.jsonl$/, '');
+              try {
+                const first = fs.readFileSync(full, 'utf8').split('\\n')[0];
+                const d = JSON.parse(first);
+                if (d && d.id) id = String(d.id);
+              } catch {}
+              add(full, proj, id);
+            }
+          }
+        } else if (wanted === 'codex') {
+          const base = path.join(os.homedir(), '.codex', 'sessions');
+          const walk = (dir, depth) => {
+            if (depth > 4) return;
+            let names = [];
+            try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const e of names) {
+              const full = path.join(dir, e.name);
+              if (e.isDirectory()) walk(full, depth + 1);
+              else if (e.name.endsWith('.jsonl')) {
+                const m = e.name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+                add(full, path.basename(base), m ? m[1] : e.name.replace(/\.jsonl$/, ''));
+              }
+            }
+          };
+          walk(base, 0);
+        } else if (wanted === 'gemini') {
+          const base = path.join(os.homedir(), '.gemini', 'tmp');
+          for (const proj of listDir(base)) {
+            const dir = path.join(base, proj, 'chats');
+            const names = listDir(dir);
+            for (const n of names) {
+              if (n.endsWith('.json')) add(path.join(dir, n), proj, n.replace(/\.json$/, ''));
+            }
           }
         }
-        sessions.sort((a, b) => b.mtime - a.mtime);
-        ws.sendJson({ type: 'claude:sessions:res', reqId: msg.reqId, data: sessions.slice(0, 30) });
+        out.sort((a, b) => b.mtime - a.mtime);
+        ws.sendJson({ type: 'agent:sessions:res', reqId: msg.reqId, data: out.slice(0, 500) });
       } catch (err) {
-        ws.sendJson({ type: 'claude:sessions:res', reqId: msg.reqId, error: err.message });
+        ws.sendJson({ type: 'agent:sessions:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'sinan:approve') {
       const pending = Array.from(pendingApprovals.entries()).find(([, v]) => v.sessionId === msg.sessionId);
