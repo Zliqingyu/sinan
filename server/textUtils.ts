@@ -1,10 +1,13 @@
 import type { ChatAttachment } from '../src/types/sinan.ts';
 
-export function modelContextTokens(modelId: string): number {
+export function modelContextTokens(modelId: string, override?: number): number {
+  if (override && override > 0) return Math.floor(override);
   const id = (modelId || '').toLowerCase();
   if (id.includes('gemini')) return 1_000_000;
+  if (id.includes('gpt-6') || id.includes('gpt-5.6') || id.includes('-1m')) return 1_000_000;
   if (id.includes('claude')) return 200_000;
-  if (id.includes('gpt-5') || id.includes('gpt-6')) return 400_000;
+  if (id.includes('gpt-5')) return 400_000;
+  if (id.includes('glm-5')) return 200_000;
   if (id.includes('glm')) return 128_000;
   if (id.includes('deepseek')) return 128_000;
   if (id.includes('qwen')) return 128_000;

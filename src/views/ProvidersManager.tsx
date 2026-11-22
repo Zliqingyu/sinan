@@ -567,6 +567,24 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
                       {m.id}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min={1}
+                        value={m.contextWindow ? Math.round(m.contextWindow / 1000) : ''}
+                        onChange={(e) => {
+                          const k = Number(e.target.value);
+                          const next = editingProvider.models.map((item, i) =>
+                            i === idx
+                              ? { ...item, contextWindow: k > 0 ? Math.round(k * 1000) : undefined }
+                              : item,
+                          );
+                          onUpdateProvider(editingProvider.id, { models: next });
+                        }}
+                        placeholder="ctx k"
+                        title={en ? 'Context window in thousands (blank = auto)' : '上下文窗口（千 tokens，留空自动）'}
+                        className="w-16 min-h-[28px] px-1.5 rounded-lg border font-mono-tabular text-[11px] outline-none"
+                        style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                      />
                       <button
                         type="button"
                         onClick={() => {

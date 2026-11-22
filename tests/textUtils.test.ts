@@ -9,8 +9,14 @@ test('estimateTokens counts CJK near one per char', () => {
 
 test('modelContextTokens knows the common families', () => {
   assert.equal(modelContextTokens('gemini-2.5-flash'), 1_000_000);
-  assert.equal(modelContextTokens('glm-5.3-flash'), 128_000);
+  assert.equal(modelContextTokens('gpt-6-luna'), 1_000_000);
+  assert.equal(modelContextTokens('glm-5.3-flash'), 200_000);
+  assert.equal(modelContextTokens('glm-4.5'), 128_000);
   assert.equal(modelContextTokens('deepseek-v4.1-flash'), 128_000);
+});
+
+test('modelContextTokens honours the per-model override', () => {
+  assert.equal(modelContextTokens('whatever-model', 1_000_000), 1_000_000);
 });
 
 test('parseImageAttachments keeps only data-url images, capped at 4', () => {

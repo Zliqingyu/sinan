@@ -197,6 +197,7 @@ export type ApiProtocol =
 export interface ApiModelConfig {
   id: string;
   supportsReasoning?: boolean;
+  contextWindow?: number;
 }
 
 export interface ApiProviderConfig {
@@ -322,6 +323,7 @@ export interface StandaloneMessage {
 
 export interface StandaloneSession {
   id: string;
+  contextSummary?: { text: string; uptoMessageId: string };
   title: string;
   providerId: string;
   modelId: string;

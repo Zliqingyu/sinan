@@ -378,6 +378,39 @@ function buildToolSpecs(opts: {
   return specs;
 }
 
+async function summarizeForContext(
+  provider: ApiProviderConfig,
+  modelId: string,
+  messages: StandaloneMessage[],
+): Promise<string> {
+  const base = (await assertSafeExternalUrl(provider.baseUrl)).toString().replace(/\/+$/, '');
+  const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+  const transcript = messages
+    .map((m) => `${m.role}: ${m.content}`)
+    .join('\n')
+    .slice(-24000);
+  const resp = await fetchUpstream(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+    body: JSON.stringify({
+      model: modelId,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content:
+            '把下面的对话压缩成一段简洁的中文摘要，保留：用户偏好、已定决定、未完成事项、重要事实。只输出摘要，不要客套。',
+        },
+        { role: 'user', content: transcript },
+      ],
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!resp.ok) return '';
+  const data = (await resp.json()) as { choices?: { message?: { content?: string } }[] };
+  return (data.choices?.[0]?.message?.content || '').trim();
+}
+
 function buildMessagesPayload(
   history: StandaloneMessage[],
   systemPrompt: string,
@@ -386,6 +419,8 @@ function buildMessagesPayload(
   deepThinking: boolean,
   webSearch: boolean,
   modelId: string,
+  contextWindow: number | undefined,
+  contextSummary: string,
   attachments: ChatAttachment[],
 ) {
   let lastSysIdx = -1;
@@ -398,7 +433,7 @@ function buildMessagesPayload(
   const activeSlice = lastSysIdx >= 0 ? history.slice(lastSysIdx + 1) : history;
   const recentAll = activeSlice.filter((m) => m.role === 'user' || m.role === 'assistant');
   // 用模型自己的上下文窗口，能放多少放多少；只有真的超了才丢最早的
-  const budget = Math.max(8000, Math.floor(modelContextTokens(modelId) * 0.5));
+  const budget = Math.max(8000, Math.floor(modelContextTokens(modelId, contextWindow) * 0.5));
   let used = 0;
   const recent: typeof recentAll = [];
   for (let i = recentAll.length - 1; i >= 0; i--) {
@@ -427,6 +462,7 @@ function buildMessagesPayload(
     companionBlock,
     systemPrompt ? `## 会话预设指令\n${systemPrompt}` : '',
     computerSummaryBlock,
+    contextSummary ? `## 更早对话摘要（已压缩）\n${contextSummary}` : '',
     deepThinking ? '思考策略：先仔细推理关键约束与依据，再给出清晰可执行的结论。' : '',
     webSearch
       ? '联网能力：已开启联网检索。涉及实时新闻、版本更新、未知网址或外部文档时，主动调用 web_search / web_fetch 核实并引用来源。'
@@ -884,14 +920,65 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         .join('\n')
     : '';
 
+  const contextOverride = provider.models.find((m) => m.id === modelId)?.contextWindow;
+  let historyForModel: StandaloneMessage[] = history;
+  let contextSummaryBlock = '';
+  if (sessionId) {
+    const existing = getStandaloneSession(sessionId);
+    const summary = existing?.contextSummary;
+    if (summary?.text && summary.uptoMessageId) {
+      const idx = history.findIndex((m) => m.id === summary.uptoMessageId);
+      if (idx >= 0) {
+        historyForModel = history.slice(idx + 1);
+        contextSummaryBlock = summary.text;
+      }
+    }
+    const budget = Math.max(8000, Math.floor(modelContextTokens(modelId, contextOverride) * 0.5));
+    const used = historyForModel.reduce((n, m) => n + estimateTokens(m.content), 0);
+    if (used > budget && provider.protocol === 'openai-chat' && historyForModel.length > 8) {
+      const keep = 6;
+      const older = historyForModel.slice(0, -keep);
+      const newer = historyForModel.slice(-keep);
+      try {
+        const summaryText = await summarizeForContext(provider, modelId, older);
+        if (summaryText) {
+          contextSummaryBlock = summaryText;
+          historyForModel = newer;
+          const target: StandaloneSession = existing || {
+            id: sessionId,
+            title: (history.find((m) => m.role === 'user')?.content || '新会话').slice(0, 40),
+            providerId,
+            modelId,
+            presetId: '',
+            deepThinking: Boolean(deepThinking),
+            webSearch: Boolean(webSearch),
+            companionMode: Boolean(companionMode),
+            targetDeviceId,
+            temperature,
+            updatedAt: '刚刚',
+            messages: [],
+          };
+          upsertStandaloneSession({
+            ...target,
+            contextSummary: { text: summaryText, uptoMessageId: older[older.length - 1].id },
+          });
+        }
+      } catch {
+        // compaction is best-effort; trimming below still applies
+      }
+    }
+  }
+
   const { sysNotes, msgs } = buildMessagesPayload(
-    history,
+    historyForModel,
     systemPrompt,
     companionBlock,
     computerSummaryBlock,
     deepThinking,
     webSearch,
     modelId,
+    contextOverride,
+    contextSummaryBlock,
     attachments,
   );
   const clampedTemp = Math.max(0, Math.min(2, Number(temperature) || 0.7));
