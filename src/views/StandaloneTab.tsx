@@ -89,6 +89,7 @@ interface StandaloneTabProps {
   onImportSession: (data: unknown) => void;
   autoRotateChat: boolean;
   onToggleAutoRotateChat: (next: boolean) => void;
+  onStartRotatedSession: (summary: string, title: string, from: StandaloneSession) => void;
   onResolveDeviceAction: (
     sessionId: string,
     messageId: string,
@@ -152,6 +153,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onImportSession,
   autoRotateChat,
   onToggleAutoRotateChat,
+  onStartRotatedSession,
   chatControlMode,
   onChangeChatControlMode,
   onBack,
@@ -682,6 +684,42 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             </div>
           ) : (
             activeSession.messages.map((m: StandaloneMessage, idx: number) => {
+              if (m.notice?.kind === 'context-limit') {
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-xl border p-3 space-y-2"
+                    style={{ borderColor: 'var(--accent)', background: 'var(--accent-weak)' }}
+                  >
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                      {en ? 'This conversation reached the context limit' : '这个会话的上下文已经到上限'}
+                    </div>
+                    <div className="text-[11.5px] leading-4" style={{ color: 'var(--fg-2)' }}>
+                      {en
+                        ? 'Start a new chat that continues from the summary below.'
+                        : '开一个新会话，从下面的摘要继续聊。'}
+                    </div>
+                    <details className="text-[11.5px]" style={{ color: 'var(--fg-2)' }}>
+                      <summary className="cursor-pointer">{en ? 'Show summary' : '查看摘要'}</summary>
+                      <pre
+                        className="whitespace-pre-wrap mt-1.5 max-h-48 overflow-auto font-sans"
+                        style={{ color: 'var(--fg-3)' }}
+                      >
+                        {m.notice.summary}
+                      </pre>
+                    </details>
+                    <button
+                      type="button"
+                      onClick={() => onStartRotatedSession(m.notice!.summary, m.notice!.title, activeSession)}
+                      className="min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold cursor-pointer"
+                      style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                    >
+                      {en ? 'Start new chat with summary' : '开始新会话（带摘要）'}
+                    </button>
+                  </div>
+                );
+              }
+
               if (m.role === 'system') {
                 return (
                   <div key={m.id} className="flex items-center gap-3 py-1">
@@ -1810,8 +1848,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   </span>
                   <span className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                     {en
-                      ? 'After 3 context compactions, summarise and start a new chat that continues from the summary.'
-                      : '上下文累计压缩 3 次后，自动总结并开一个新对话，从摘要接着聊。'}
+                      ? 'When the context fills (3 compactions), show a card offering to continue in a new chat from a summary.'
+                      : '上下文达到上限（累计压缩 3 次）时，弹卡片提示你开新会话，并从摘要继续。'}
                   </span>
                 </span>
                 <input

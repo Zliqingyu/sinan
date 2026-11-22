@@ -317,6 +317,7 @@ export interface StandaloneMessage {
   modelId?: string;
   durationMs?: number;
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
+  notice?: { kind: 'context-limit'; summary: string; title: string };
   error?: string;
   createdAt: string;
 }

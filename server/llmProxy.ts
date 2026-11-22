@@ -1016,7 +1016,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   const contextOverride = provider.models.find((m) => m.id === modelId)?.contextWindow;
   let historyForModel: StandaloneMessage[] = history;
   let contextSummaryBlock = '';
-  let rotatedTo: StandaloneSession | null = null;
+  let contextLimitNotice: { summary: string; title: string } | null = null;
   if (sessionId) {
     const existing = getStandaloneSession(sessionId);
     const summary = existing?.contextSummary;
@@ -1071,25 +1071,12 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
               compactionCount: nextCount,
             });
             const prefs = getKv<{ autoRotateChat?: boolean }>('prefs');
-            if (prefs?.autoRotateChat && nextCount >= 3) {
-              const newId = `s-${Date.now().toString(36)}`;
-              rotatedTo = {
-                id: newId,
-                title: `${target.title.replace(/\s*\(续\)$/, '')} (续)`.slice(0, 60),
-                providerId,
-                modelId,
-                presetId: '',
-                deepThinking: Boolean(deepThinking),
-                webSearch: Boolean(webSearch),
-                companionMode: Boolean(companionMode),
-                targetDeviceId,
-                temperature,
-                updatedAt: '刚刚',
-                contextSummary: { text: summaryText, uptoMessageId: '' },
-                compactionCount: 0,
-                messages: [],
+            if (prefs?.autoRotateChat && nextCount === 3) {
+              // ChatGPT 式提示：不自动切走，交给前端弹卡片，用户点按钮才开新会话
+              contextLimitNotice = {
+                summary: summaryText,
+                title: target.title.replace(/\s*\(续\)$/, ''),
               };
-              upsertStandaloneSession(rotatedTo);
             }
           }
         } catch {
@@ -1215,7 +1202,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       memoryProposals: collectedProposals.length ? collectedProposals : undefined,
       deviceActions: collectedActions.length ? collectedActions : undefined,
       durationMs: Math.round(performance.now() - start),
-      ...(rotatedTo ? { rotatedTo } : {}),
+      ...(contextLimitNotice ? { contextLimitReached: contextLimitNotice } : {}),
       usage: usage.totalTokens
         ? usage
         : {

@@ -1018,13 +1018,29 @@ export default function App() {
             );
           },
           onDone: (final) => {
-            if (final.rotatedTo) {
-              const next = final.rotatedTo;
+            if (final.contextLimitReached) {
+              const notice = final.contextLimitReached;
               setStandaloneSessions((prev) =>
-                prev.some((s) => s.id === next.id) ? prev : [next, ...prev],
+                prev.map((s) => {
+                  if (s.id !== sessionId) return s;
+                  if (s.messages.some((m) => m.notice?.kind === 'context-limit')) return s;
+                  const upd: StandaloneSession = {
+                    ...s,
+                    messages: [
+                      ...s.messages,
+                      {
+                        id: `notice-${Date.now().toString(36)}`,
+                        role: 'system',
+                        content: '',
+                        notice: { kind: 'context-limit', summary: notice.summary, title: notice.title },
+                        createdAt: new Date().toISOString(),
+                      },
+                    ],
+                  };
+                  persistStandaloneSession(upd);
+                  return upd;
+                }),
               );
-              setActiveStandaloneId(next.id);
-              toast(en ? 'Context compacted 3×, started a new chat' : '已压缩 3 次，自动开启新对话');
             }
             notifyHidden(
               en ? 'Reply ready' : '回复好了',
@@ -1150,6 +1166,33 @@ export default function App() {
       })();
     },
     [en, persistStandaloneSession, toast],
+  );
+
+  const handleStartRotatedSession = useCallback(
+    (summary: string, title: string, from: StandaloneSession) => {
+      const id = `s-${Date.now().toString(36)}`;
+      const ses: StandaloneSession = {
+        id,
+        title: `${title.replace(/\s*\(续\)$/, '')} (续)`.slice(0, 60),
+        providerId: from.providerId,
+        modelId: from.modelId,
+        presetId: from.presetId,
+        deepThinking: from.deepThinking,
+        webSearch: from.webSearch,
+        companionMode: from.companionMode !== false,
+        targetDeviceId: from.targetDeviceId,
+        temperature: from.temperature,
+        updatedAt: '刚刚',
+        messages: [],
+        contextSummary: { text: summary, uptoMessageId: '' },
+        compactionCount: 0,
+      };
+      setStandaloneSessions((prev) => [ses, ...prev]);
+      setActiveStandaloneId(id);
+      persistStandaloneSession(ses);
+      toast(en ? 'New chat started from the summary' : '已从摘要开启新会话');
+    },
+    [en, persistStandaloneSession],
   );
 
   const handleImportStandaloneSession = useCallback(
@@ -1641,6 +1684,7 @@ export default function App() {
             onImportSession={handleImportStandaloneSession}
             autoRotateChat={Boolean(prefs.autoRotateChat)}
             onToggleAutoRotateChat={(next) => updatePrefs({ autoRotateChat: next })}
+            onStartRotatedSession={handleStartRotatedSession}
             onResolveDeviceAction={handleResolveDeviceAction}
             onCopy={copyText}
             onToast={toast}
