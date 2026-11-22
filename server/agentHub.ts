@@ -615,16 +615,31 @@ function getArg(name) {
   return idx >= 0 && args[idx + 1] ? args[idx + 1] : '';
 }
 
-const HUB_URL = getArg('hub') || process.env.SINAN_HUB || '';
+const HUB_URLS = args.reduce((acc, a, i) => (a === '--hub' && args[i + 1] ? acc.concat(args[i + 1]) : acc), []);
+if (!HUB_URLS.length && process.env.SINAN_HUB) HUB_URLS.push(process.env.SINAN_HUB);
+const HUB_URL = HUB_URLS[0] || '';
 const PAIR_CODE = getArg('code') || process.env.SINAN_CODE || '';
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
 
+function normalizeCfg(raw) {
+  if (raw && Array.isArray(raw.hubs)) return raw;
+  if (raw && raw.hub) return { hubs: [{ hub: raw.hub, deviceId: raw.deviceId, deviceToken: raw.deviceToken }] };
+  return { hubs: [] };
+}
+
+function upsertHub(cfg, entry) {
+  const hubs = (cfg.hubs || []).filter((h) => h.hub !== entry.hub);
+  hubs.push({ ...(cfg.hubs || []).find((h) => h.hub === entry.hub), ...entry });
+  cfg.hubs = hubs;
+  return cfg;
+}
+
 function loadCfg() {
   try {
-    return JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+    return normalizeCfg(JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')));
   } catch {
-    return {};
+    return { hubs: [] };
   }
 }
 
@@ -634,8 +649,6 @@ function saveCfg(cfg) {
 }
 
 // 断线期间的结果只放内存，重连后补发；进程重启就丢（不落盘）
-const pendingEvents = [];
-let eventSeq = 0;
 
 function detectBin(bin) {
   return new Promise((resolve) => {
@@ -663,7 +676,7 @@ async function detectAgents() {
 }
 
 // Lightweight RFC6455 WebSocket client using Node core http/https (no npm install needed)
-function connectWs(urlStr) {
+function connectWs(urlStr, outbox) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr);
     const isSecure = u.protocol === 'wss:';
@@ -716,15 +729,15 @@ function connectWs(urlStr) {
       const api = {
         setSessionKey: (k) => { sessionKey = k; },
         flushOutbox: () => {
-          for (const ev of pendingEvents) api.sendJson(ev);
+          for (const ev of outbox.events) api.sendJson(ev);
         },
         sendJson: (obj) => {
           try {
             let payload = obj;
             if (obj && obj.type === 'sinan:event' && !obj.id) {
-              obj.id = 'ev-' + Date.now().toString(36) + '-' + (++eventSeq);
-              pendingEvents.push(obj);
-              if (pendingEvents.length > 500) pendingEvents.shift();
+              obj.id = 'ev-' + Date.now().toString(36) + '-' + (++outbox.seq);
+              outbox.events.push(obj);
+              if (outbox.events.length > 500) outbox.events.shift();
             }
             if (sessionKey) {
               const iv = crypto.randomBytes(12);
@@ -803,8 +816,8 @@ function connectWs(urlStr) {
             try {
               const peek = JSON.parse(text);
               if (peek && peek.type === 'ack' && typeof peek.id === 'string') {
-                for (let i = pendingEvents.length - 1; i >= 0; i--) {
-                  if (pendingEvents[i].id === peek.id) pendingEvents.splice(i, 1);
+                for (let i = outbox.events.length - 1; i >= 0; i--) {
+                  if (outbox.events[i].id === peek.id) outbox.events.splice(i, 1);
                 }
               }
             } catch {}
@@ -902,35 +915,34 @@ async function handleFs(action, msg) {
   throw new Error('Unknown FS action');
 }
 
-function scheduleRetry(delayMs) {
+function scheduleRetry(hubUrl, delayMs) {
   setTimeout(() => {
-    void start().catch((err) => {
+    void startLink(hubUrl).catch((err) => {
       console.error('[sinan-agent] retry failed:', err && err.message ? err.message : err);
-      scheduleRetry(5000);
+      scheduleRetry(hubUrl, 5000);
     });
   }, delayMs);
 }
 
-async function start() {
+async function startLink(hub) {
   const cfg = loadCfg();
-  const hub = HUB_URL || cfg.hub;
-  if (!hub) {
-    console.error('Missing --hub wss://<host>/ws/agent');
-    process.exit(1);
-  }
+  const entry = (cfg.hubs || []).find((h) => h.hub === hub) || {};
   const agents = await detectAgents();
   const workdirs = [process.cwd(), os.homedir()].filter((v, i, a) => a.indexOf(v) === i);
 
   console.log('[sinan-agent] Connecting to', hub);
-  const ws = await connectWs(hub);
+  const outbox = { events: [], seq: 0 };
+  const ws = await connectWs(hub, outbox);
   let hbTimer = null;
   let livenessTimer = null;
   let lastMsgAt = Date.now();
   const devKeys = crypto.generateKeyPairSync('x25519');
   const devPub = devKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   let pendingKey = null;
+  let noCreds = false;
+  let authFailed = false;
 
-  if (PAIR_CODE && (!cfg.deviceToken || cfg.hub !== hub)) {
+  if (PAIR_CODE && !entry.deviceToken) {
     ws.sendJson({
       type: 'pair',
       code: PAIR_CODE,
@@ -944,18 +956,20 @@ async function start() {
       agentVer: 'sinan-agent-mjs 1.0.0',
       uptime: Math.floor(os.uptime() / 60) + 'm',
     });
-  } else if (cfg.deviceToken) {
-    console.log('[sinan-agent] Using saved device token for', cfg.deviceId || '(unknown)');
+  } else if (entry.deviceToken) {
+    console.log('[sinan-agent] Using saved device token for', entry.deviceId || '(unknown)');
     ws.sendJson({
       type: 'hello',
-      deviceToken: cfg.deviceToken,
+      deviceToken: entry.deviceToken,
       workdirs,
       agents,
       uptime: Math.floor(os.uptime() / 60) + 'm',
     });
   } else {
-    console.error('Provide --code SN-XXXX-XXXX for initial pairing.');
-    process.exit(1);
+    console.error('[sinan-agent] No token for', hub, '— provide --code to pair it');
+    noCreds = true;
+    ws.close();
+    return;
   }
 
   ws.onMessage(async (raw) => {
@@ -965,7 +979,9 @@ async function start() {
 
     if (msg.type === 'paired' || msg.type === 'welcome') {
       if (msg.type === 'paired') {
-        saveCfg({ hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
+        const next = loadCfg();
+        upsertHub(next, { hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
+        saveCfg(next);
         console.log('[sinan-agent] Paired as', msg.deviceId);
       } else {
         console.log('[sinan-agent] Online as', msg.deviceId);
@@ -981,7 +997,7 @@ async function start() {
           const shared = crypto.diffieHellman({ privateKey: devKeys.privateKey, publicKey: peer });
           const binding = crypto
             .createHash('sha256')
-            .update(String(msg.deviceToken || (cfg && cfg.deviceToken) || ''))
+            .update(String(msg.deviceToken || entry.deviceToken || ''))
             .digest('hex');
           pendingKey = Buffer.from(
             crypto.hkdfSync(
@@ -1007,6 +1023,9 @@ async function start() {
       console.log('[sinan-agent] hub rejected session key, staying on TLS only');
     } else if (msg.type === 'error') {
       console.error('[sinan-agent] Error:', msg.message);
+      if (/Unauthorized|Invalid or expired|already active/i.test(String(msg.message || ''))) {
+        authFailed = true;
+      }
     } else if (msg.type === 'fs:req') {
       try {
         const data = await handleFs(msg.action, msg);
@@ -1253,15 +1272,27 @@ async function start() {
   ws.onClose(() => {
     if (hbTimer) clearInterval(hbTimer);
     if (livenessTimer) clearInterval(livenessTimer);
-    console.log('[sinan-agent] Disconnected, retrying in 5s...');
-    scheduleRetry(5000);
+    if (noCreds || authFailed) {
+      if (authFailed) console.error('[sinan-agent] Stopped retrying', hub, '— token/code problem, re-pair or revoke check');
+      return;
+    }
+    console.log('[sinan-agent] Disconnected from', hub, '— retrying in 5s...');
+    scheduleRetry(hub, 5000);
   });
 }
 
-void start().catch((err) => {
-  console.error('[sinan-agent] Fatal:', err.message);
-  scheduleRetry(5000);
-});
+const BOOT_CFG = loadCfg();
+const TARGET_HUBS = HUB_URLS.length ? HUB_URLS : (BOOT_CFG.hubs || []).map((h) => h.hub);
+if (!TARGET_HUBS.length) {
+  console.error('Missing --hub wss://<host>/ws/agent');
+  process.exit(1);
+}
+for (const hub of TARGET_HUBS) {
+  void startLink(hub).catch((err) => {
+    console.error('[sinan-agent] Fatal for', hub, ':', err.message);
+    scheduleRetry(hub, 5000);
+  });
+}
 `;
 }
 

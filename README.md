@@ -49,6 +49,14 @@ Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
 
 配对码在控制台「设备 → 添加设备」生成，一次性。用 Claude Code 的话仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
 
+### 一台电脑同时连多个 hub
+
+```bash
+node ~/.sinan-agent/agent.mjs   --hub ws://hub-a:3000/ws/agent   --hub ws://hub-b:3000/ws/agent
+```
+
+每个 hub 各有一份 device token，存在 `~/.sinan-agent/config.json` 的 `hubs` 数组里。第一次用 `--code` 配对：一次配一个，配对完再带另一个 hub 的码跑一次即可（已有 token 的 hub 会自动复用）。同一个 hub 上重复启动会被拒绝，不会互相顶掉。
+
 ### 体检
 
 ```bash
