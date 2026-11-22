@@ -70,6 +70,17 @@ export interface ManualHostInput {
   channel?: DeviceChannel;
 }
 
+interface NetworkDiscovery {
+  localUser: string;
+  tailscale: {
+    available: boolean;
+    error?: string;
+    peers: Array<{ name: string; dnsName?: string; ip: string; online: boolean; os?: string }>;
+  };
+  zerotier: { available: boolean; error?: string; networks: Array<{ name: string; subnets: string[] }> };
+  lan: { scanned: boolean; hosts: Array<{ ip: string; sshOpen: boolean }> };
+}
+
 interface SettingsTabProps {
   appVersion?: string;
   lang: Lang;
@@ -275,6 +286,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [sshHostsBusy, setSshHostsBusy] = useState(false);
   const [sshHostsLoaded, setSshHostsLoaded] = useState(false);
   const [sshHostsError, setSshHostsError] = useState('');
+  const [netDiscovery, setNetDiscovery] = useState<NetworkDiscovery | null>(null);
+  const [netScanBusy, setNetScanBusy] = useState(false);
+  const [netScanError, setNetScanError] = useState('');
   const [hostPassword, setHostPassword] = useState('');
   const [hostJump, setHostJump] = useState('');
   const [hostAgentFwd, setHostAgentFwd] = useState(false);
@@ -378,6 +392,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHostChan('SSH');
     setHostErr('');
     void loadSshDiscovery();
+    void loadNetwork(false);
   };
 
   async function loadSshDiscovery() {
@@ -398,6 +413,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       setSshHostsLoaded(true);
     }
   }
+
+  async function loadNetwork(lan: boolean) {
+    setNetScanBusy(true);
+    setNetScanError('');
+    try {
+      const res = await apiFetch<NetworkDiscovery>(`/api/system/discover-hosts${lan ? '?lan=1' : ''}`);
+      setNetDiscovery(res);
+    } catch (err) {
+      setNetScanError(err instanceof Error ? err.message : 'failed');
+    } finally {
+      setNetScanBusy(false);
+    }
+  }
+
+  const applyNetworkHost = (name: string, ip: string) => {
+    setHostLabel(name);
+    setHostIp(ip);
+    setHostUser(netDiscovery?.localUser || 'root');
+    setHostPort('22');
+    setHostAuthType('key');
+    setHostKeyId(keychain[0]?.name || 'sinan-ed25519');
+    setHostKeyPath('');
+    setHostErr('');
+  };
 
   const applyDiscoveredHost = (h: (typeof sshHosts)[number]) => {
     setHostLabel(h.alias);
@@ -1413,21 +1452,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="px-3 py-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[12px] font-semibold" style={{ color: 'var(--fg)' }}>
-                      {en ? 'Discovered in ~/.ssh/config' : '从 ~/.ssh/config 发现'}
+                      {en ? 'Discover hosts' : '发现主机'}
                     </div>
                     <div className="text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                      {en ? 'Click one to fill the form; its IdentityFile is used as-is' : '点一个直接填入，密钥沿用 IdentityFile'}
+                      {en ? 'SSH config, Tailscale or LAN — click one to fill' : '从 SSH 配置、Tailscale 或局域网选一台填入'}
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void loadSshDiscovery()}
-                    disabled={sshHostsBusy}
+                    onClick={() => {
+                      void loadSshDiscovery();
+                      void loadNetwork(false);
+                    }}
+                    disabled={sshHostsBusy || netScanBusy}
                     className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] shrink-0 cursor-pointer disabled:opacity-50"
                     style={{ background: 'var(--input)', color: 'var(--accent)' }}
                   >
-                    {sshHostsBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Rescan' : '重新扫描')}
+                    {sshHostsBusy || netScanBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Rescan' : '重新扫描')}
                   </button>
+                </div>
+
+                <div
+                  className="px-3 py-1.5 text-[10.5px] font-mono-tabular border-t"
+                  style={{ borderColor: 'var(--divider)', color: 'var(--fg-3)' }}
+                >
+                  ~/.ssh/config
                 </div>
                 {sshHosts.length > 0 ? (
                   <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
@@ -1457,7 +1506,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     })}
                   </div>
                 ) : (
-                  <div className="px-3 pb-2.5 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                  <div className="px-3 pb-2 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
                     {sshHostsBusy
                       ? (en ? 'Scanning…' : '扫描中…')
                       : sshHostsError === 'not-found'
@@ -1467,6 +1516,113 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           : sshHostsLoaded
                             ? (en ? 'No concrete hosts in the file' : '文件里没有可导入的具体主机')
                             : ''}
+                  </div>
+                )}
+
+                <div
+                  className="px-3 py-1.5 text-[10.5px] font-mono-tabular border-t flex items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--divider)', color: 'var(--fg-3)' }}
+                >
+                  <span>Tailscale</span>
+                  {netDiscovery?.tailscale.available && (
+                    <span>{netDiscovery.tailscale.peers.filter((p) => p.online).length} online</span>
+                  )}
+                </div>
+                {netDiscovery?.tailscale.available ? (
+                  netDiscovery.tailscale.peers.length > 0 ? (
+                    <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                      {netDiscovery.tailscale.peers.map((peer) => {
+                        const added = devices.some((d) => d.ip === peer.ip);
+                        return (
+                          <button
+                            key={peer.ip}
+                            type="button"
+                            disabled={added}
+                            onClick={() => applyNetworkHost(peer.name, peer.ip)}
+                            className="w-full min-h-[42px] px-3 py-2 text-left flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            <span className="font-mono-tabular text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--fg)' }}>
+                              {peer.name}
+                            </span>
+                            <span className="flex-1 min-w-0 truncate font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                              {peer.ip}
+                              {peer.os ? ` · ${peer.os}` : ''}
+                            </span>
+                            <span className="text-[10.5px] shrink-0" style={{ color: added ? 'var(--fg-3)' : 'var(--accent)' }}>
+                              {added ? (en ? 'Added' : '已添加') : peer.online ? (en ? 'Use' : '填入') : (en ? 'Offline' : '离线')}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="px-3 pb-2 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                      {en ? 'No Tailscale peers' : '没有 Tailscale 设备'}
+                    </div>
+                  )
+                ) : (
+                  <div className="px-3 pb-2 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                    {netDiscovery
+                      ? (en ? 'tailscale is not installed here' : '这台电脑没装 tailscale')
+                      : netScanBusy
+                        ? (en ? 'Checking…' : '检测中…')
+                        : ''}
+                  </div>
+                )}
+
+                <div
+                  className="px-3 py-1.5 text-[10.5px] font-mono-tabular border-t flex items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--divider)', color: 'var(--fg-3)' }}
+                >
+                  <span>
+                    {en ? 'LAN / ZeroTier' : '局域网 / ZeroTier'}
+                    {netDiscovery?.zerotier.available && netDiscovery.zerotier.networks.length > 0
+                      ? ` · ${netDiscovery.zerotier.networks.map((n) => n.name).join(', ')}`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadNetwork(true)}
+                    disabled={netScanBusy}
+                    className="min-h-[26px] px-2 rounded-lg text-[11px] cursor-pointer disabled:opacity-50"
+                    style={{ background: 'var(--input)', color: 'var(--accent)' }}
+                  >
+                    {netScanBusy ? (en ? 'Scanning…' : '扫描中…') : (en ? 'Scan' : '扫描')}
+                  </button>
+                </div>
+                {(netDiscovery?.lan.hosts.length ?? 0) > 0 ? (
+                  <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+                    {netDiscovery!.lan.hosts.map((lh) => {
+                      const added = devices.some((d) => d.ip === lh.ip);
+                      return (
+                        <button
+                          key={lh.ip}
+                          type="button"
+                          disabled={added}
+                          onClick={() => applyNetworkHost(lh.ip, lh.ip)}
+                          className="w-full min-h-[42px] px-3 py-2 text-left flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="font-mono-tabular text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--fg)' }}>
+                            {lh.ip}
+                          </span>
+                          <span className="flex-1 min-w-0 truncate font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                            SSH 22
+                          </span>
+                          <span className="text-[10.5px] shrink-0" style={{ color: added ? 'var(--fg-3)' : 'var(--accent)' }}>
+                            {added ? (en ? 'Added' : '已添加') : (en ? 'Use' : '填入')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-3 pb-2.5 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                    {netScanBusy
+                      ? (en ? 'Scanning…' : '扫描中…')
+                      : netDiscovery?.lan.scanned
+                        ? (en ? 'No SSH hosts found' : '没有扫到开 SSH 的主机')
+                        : (en ? 'Only private subnets are scanned' : '只扫描内网网段，点「扫描」开始')}
+                    {netScanError ? ` · ${netScanError}` : ''}
                   </div>
                 )}
               </div>

@@ -24,6 +24,7 @@ import {
   verifySessionToken,
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
+import { discoverNetwork } from './server/discovery.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -288,6 +289,15 @@ const SINAN_VERSION = process.env.SINAN_VERSION || (() => {
     return '0.0.0';
   }
 })();
+app.get('/api/system/discover-hosts', requireAuth, async (req, res) => {
+  const sweep = req.query.lan === '1' || req.query.lan === 'true';
+  try {
+    res.json(await discoverNetwork({ sweep }));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'discovery failed' });
+  }
+});
+
 app.get('/api/system/ssh-config', requireAuth, (_req, res) => {
   res.json(discoverSshConfig());
 });
