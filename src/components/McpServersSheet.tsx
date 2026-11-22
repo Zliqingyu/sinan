@@ -119,8 +119,8 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
       <div className="p-4 space-y-3">
         <p className="text-[11.5px] leading-4" style={{ color: 'var(--fg-3)' }}>
           {en
-            ? 'MCP servers run on the hub computer, not on the phone. Chat can call their tools; the phone just drives them remotely. Only add servers you trust.'
-            : 'MCP 服务器跑在 hub 那台电脑上（不是手机上），Chat 里模型可以调用它们暴露的工具；手机端只是远程操作。只添加你信任的服务。'}
+            ? 'MCP servers run on the hub computer and expose tools to Chat. Only add ones you trust.'
+            : 'MCP 服务器运行在 hub 电脑上，聊天时模型可以调用它们的工具。只添加你信任的服务。'}
         </p>
 
         <div className="space-y-2">

@@ -430,8 +430,8 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
               </div>
               <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                 {en
-                  ? 'Reuses the API key you already use for Chat. The model must be an embedding model (it outputs vectors, not chat). Leave the model empty to auto-pick. Without a usable API, recall stays keyword-based.'
-                  : '直接复用 Chat 那家 API 的 key；这里只填 embedding 模型名（它输出向量，不是聊天模型），留空就按接口自动挑。没有可用 API 时，记忆检索仍走关键词。'}
+                  ? 'Reuses your Chat API key to embed memory. Leaves the model on auto if blank; falls back to keyword search without a usable API.'
+                  : '复用 Chat 的 API key 把记忆转成向量。留空就自动选模型；没有可用 API 时退回关键词检索。'}
               </p>
               <div className="flex gap-2">
                 <select

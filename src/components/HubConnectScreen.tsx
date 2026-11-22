@@ -75,8 +75,8 @@ export const HubConnectScreen: React.FC<HubConnectScreenProps> = ({ lang, onConn
         </h1>
         <p className="text-[13px] mt-2 leading-relaxed" style={{ color: 'var(--fg-3)' }}>
           {en
-            ? 'Sinan runs on your computer. Enter that computer’s address — LAN IP, Tailscale name or tunnel URL. No domain needed.'
-            : '司南运行在你的电脑上，这里是手机/桌面客户端。填电脑的地址即可：局域网 IP、Tailscale 名字或隧道地址都行，不需要域名。'}
+            ? 'Enter the hub address on your computer — LAN IP, Tailscale name or tunnel URL. No domain needed.'
+            : '填电脑上的 hub 地址：局域网 IP、Tailscale 名字或隧道地址。不需要域名。'}
         </p>
 
         <label className="block mt-7 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--fg-3)' }}>

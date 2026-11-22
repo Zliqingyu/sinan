@@ -1452,7 +1452,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           description={
             en
               ? 'Agents on this device will be able to edit whitelisted files and execute commands. All actions are audited.'
-              : '开启后，这台机器上的 Agent 可以修改白名单内的文件并执行命令。每条工具指令都会落入审计日志。'
+              : '开启后，Agent 可修改白名单文件、执行命令，并记录审计日志。'
           }
           confirmLabel={en ? 'Enable' : '确认开启'}
           lang={lang}

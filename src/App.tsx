@@ -1686,7 +1686,7 @@ export default function App() {
                 ? 'bypassPermissions'
                 : prefs.chatControlMode === 'readonly'
                   ? 'plan'
-                  : prefs.chatControlMode || (prefs.allowChatDeviceControl === false ? 'off' : 'bypassPermissions')
+                  : prefs.chatControlMode || (prefs.allowChatDeviceControl === false ? 'off' : 'default')
             }
             onChangeChatControlMode={(next) => updatePrefs({ chatControlMode: next })}
             onImportSession={handleImportStandaloneSession}

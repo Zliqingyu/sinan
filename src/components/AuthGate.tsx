@@ -118,7 +118,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   : '输入密码以访问设备控制、SSH 终端与密钥库。'
               : en
                 ? 'First-run setup: create an admin passcode (min 4 chars) to protect SSH, API keys, and paired nodes.'
-                : '首次启动：请设置管理员密码（至少 4 位），用于保护 SSH 凭据、API Key 与已配对设备。'}
+                : '首次启动，设一个管理密码（至少 4 位），保护 SSH 凭据与 API Key。'}
           </p>
         </div>
 

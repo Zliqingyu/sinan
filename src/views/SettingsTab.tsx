@@ -572,7 +572,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="text-[11.5px] leading-4 max-w-sm mx-auto" style={{ color: 'var(--fg-3)' }}>
                   {en
                     ? 'LAN, relay, Tailscale or a self-hosted tunnel (frp / ssh -R / cloudflared) are added here.'
-                    : '局域网、中继、Tailscale、自建隧道（frp / ssh -R / cloudflared）都在这里添加。'}
+                    : '局域网、中继、Tailscale、自建隧道都在这里配置。'}
                 </div>
                 <button
                   type="button"

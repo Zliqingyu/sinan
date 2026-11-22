@@ -1808,7 +1808,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           <div className="text-[11.5px] leading-4 px-1" style={{ color: 'var(--fg-3)' }}>
             {en
               ? 'Context: automatic — the chat keeps as much history as the model window allows.'
-              : '上下文：自动——按模型自己的上下文窗口尽量多带，超了才丢最早的。'}
+              : '自动：按模型窗口尽量多带，超了从最早的开始丢。'}
           </div>
 
           <div
@@ -1865,17 +1865,29 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                     className="min-h-[32px] px-2 rounded-lg border text-[12px]"
                     style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
                   >
-                    <option value="plan">{en ? 'Plan (read-only)' : '计划（只读）'}</option>
-                    <option value="default">{en ? 'Default (ask before acting)' : '默认（执行前确认）'}</option>
-                    <option value="acceptEdits">{en ? 'Accept edits (commands still ask)' : '自动接受编辑（命令仍确认）'}</option>
+                    <option value="plan">{en ? 'Plan' : '计划'}</option>
+                    <option value="default">{en ? 'Default' : '默认'}</option>
+                    <option value="acceptEdits">{en ? 'Accept edits' : '自动接受编辑'}</option>
                     <option value="bypassPermissions">{en ? 'Full access' : '完全放行'}</option>
                     <option value="off">{en ? 'Off' : '关闭'}</option>
                   </select>
                 </div>
                 <p className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                   {en
-                    ? 'Same modes as pi / Claude Code: Plan reads only; Default asks before commands, writes and agents; Accept edits lets file writes through but still asks for commands; Full access runs everything; Off refuses computer tools.'
-                    : '沿用 pi / Claude Code 的权限模式：计划只读；默认在执行命令/写文件/跑 agent 前确认；自动接受编辑放行写文件但命令仍确认；完全放行全部直接执行；关闭则拒绝电脑工具。'}
+                    ? {
+                        plan: 'Read-only. Nothing changes.',
+                        default: 'Asks before commands and edits.',
+                        acceptEdits: 'Edits go through; commands still ask.',
+                        bypassPermissions: 'Runs everything without asking.',
+                        off: 'Computer tools are disabled.',
+                      }[chatControlMode]
+                    : {
+                        plan: '只读，不修改任何东西',
+                        default: '执行命令或改文件前先问你',
+                        acceptEdits: '改文件自动通过，执行命令仍会问',
+                        bypassPermissions: '不再询问，全部直接执行',
+                        off: '不调用电脑上的工具',
+                      }[chatControlMode]}
                 </p>
               </div>
 
@@ -1886,8 +1898,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   </span>
                   <span className="text-[11px] leading-4" style={{ color: 'var(--fg-3)' }}>
                     {en
-                      ? 'When the context fills (3 compactions), show a card offering to continue in a new chat from a summary.'
-                      : '上下文达到上限（累计压缩 3 次）时，弹卡片提示你开新会话，并从摘要继续。'}
+                      ? 'Offers a fresh chat with a summary when context fills up.'
+                      : '上下文填满时提示开新会话，并带上摘要。'}
                   </span>
                 </span>
                 <input
