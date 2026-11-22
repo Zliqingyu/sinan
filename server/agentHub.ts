@@ -37,6 +37,7 @@ interface ConnectedAgent {
 }
 
 const activeAgents = new Map<string, ConnectedAgent>();
+const termClients = new Map<string, { ws: WebSocket; deviceId: string }>();
 
 const watchdogs = new Map<string, NodeJS.Timeout>();
 
@@ -165,6 +166,16 @@ export function attachAgentSocket(
         p.reject(new Error('Agent disconnected'));
       }
       activeAgents.delete(boundDeviceId);
+      for (const [termId, client] of termClients) {
+        if (client.deviceId === boundDeviceId) {
+          try {
+            client.ws.send(JSON.stringify({ type: 'ssh:exit' }));
+          } catch {
+            // client gone
+          }
+          termClients.delete(termId);
+        }
+      }
       const dev = getDevicePublic(boundDeviceId);
       if (dev) {
         const updated = upsertDevice({
@@ -449,6 +460,22 @@ export function attachAgentSocket(
       return;
     }
 
+    if (type === 'term:data' || type === 'term:ready' || type === 'term:exit') {
+      const id = String(msg.id || '');
+      const client = termClients.get(id);
+      if (client) {
+        try {
+          if (type === 'term:data') client.ws.send(JSON.stringify({ type: 'ssh:data', data: String(msg.data || '') }));
+          else if (type === 'term:ready') client.ws.send(JSON.stringify({ type: 'ssh:ready', banner: 'sinan-agent' }));
+          else client.ws.send(JSON.stringify({ type: 'ssh:exit' }));
+        } catch {
+          // client gone
+        }
+        if (type === 'term:exit') termClients.delete(id);
+      }
+      return;
+    }
+
     if (type === 'sinan:event') {
       const eventId = typeof msg.id === 'string' ? msg.id : '';
       if (eventId) {
@@ -543,6 +570,36 @@ export function dispatchSinanToAgent(
   const conn = activeAgents.get(deviceId);
   if (!conn || conn.ws.readyState !== conn.ws.OPEN) return false;
   conn.ws.send(JSON.stringify(payload));
+  return true;
+}
+
+/** 没有 SSH 时的终端：走已连接的 agent，由它在本机开一个 shell。 */
+export function attachAgentTerminalSocket(ws: WebSocket, deviceId: string, cols = 80, rows = 24): boolean {
+  const conn = activeAgents.get(deviceId);
+  if (!conn) return false;
+  const id = crypto.randomUUID();
+  termClients.set(id, { ws, deviceId });
+  const sendTerm = (obj: unknown) => {
+    try {
+      conn.ws.send(JSON.stringify(obj));
+    } catch {
+      // agent gone
+    }
+  };
+  sendTerm({ type: 'term:open', id, cols, rows });
+  ws.on('message', (raw: Buffer) => {
+    try {
+      const msg = JSON.parse(raw.toString('utf8')) as { type?: string; data?: string };
+      if (msg.type === 'ssh:input' && typeof msg.data === 'string') sendTerm({ type: 'term:input', id, data: msg.data });
+      else if (msg.type === 'ssh:close') sendTerm({ type: 'term:close', id });
+    } catch {
+      // ignore
+    }
+  });
+  ws.on('close', () => {
+    termClients.delete(id);
+    sendTerm({ type: 'term:close', id });
+  });
   return true;
 }
 
@@ -676,6 +733,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 const args = process.argv.slice(2);
 function getArg(name) {
@@ -903,6 +961,7 @@ function connectWs(urlStr, outbox) {
 
 const pendingApprovals = new Map();
 const runningChildren = new Map();
+const termSessions = new Map();
 
 function runShellCommand(ws, sessionId, toolId, cmd, cwd, tag) {
   const start = Date.now();
@@ -1203,6 +1262,52 @@ async function startLink(hub) {
         clearTimeout(timer);
         ws.sendJson({ type: 'agent:res', reqId: msg.reqId, data: { output: out.slice(0, 32000), exitCode: code } });
       });
+    } else if (msg.type === 'term:open') {
+      const id = String(msg.id || '');
+      if (!id) return;
+      const cols = Math.max(20, Math.min(300, Number(msg.cols) || 80));
+      const rows = Math.max(8, Math.min(120, Number(msg.rows) || 24));
+      try {
+        const env = { ...process.env, TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows) };
+        const home = os.homedir();
+        let child;
+        if (process.platform === 'win32') {
+          child = spawn('powershell.exe', ['-NoLogo', '-NoProfile'], { env, cwd: home });
+        } else {
+          const shell = process.env.SHELL || '/bin/bash';
+          const hasScript = fs.existsSync('/usr/bin/script') || fs.existsSync('/bin/script');
+          if (hasScript && process.platform === 'darwin') {
+            child = spawn('script', ['-q', '/dev/null', shell, '-l'], { env, cwd: home });
+          } else if (hasScript) {
+            child = spawn('script', ['-qfec', shell + ' -l', '/dev/null'], { env, cwd: home });
+          } else {
+            child = spawn(shell, ['-l'], { env, cwd: home });
+          }
+        }
+        const decoder = new StringDecoder('utf8');
+        const sendOut = (d) => ws.sendJson({ type: 'term:data', id, data: decoder.write(d) });
+        child.stdout.on('data', sendOut);
+        child.stderr.on('data', sendOut);
+        child.on('error', (err) => ws.sendJson({ type: 'term:data', id, data: '\\r\\n' + err.message + '\\r\\n' }));
+        child.on('close', () => {
+          termSessions.delete(id);
+          try { ws.sendJson({ type: 'term:exit', id }); } catch {}
+        });
+        termSessions.set(id, child);
+        ws.sendJson({ type: 'term:ready', id });
+      } catch (err) {
+        ws.sendJson({ type: 'term:data', id, data: '\\r\\n' + err.message + '\\r\\n' });
+        ws.sendJson({ type: 'term:exit', id });
+      }
+    } else if (msg.type === 'term:input') {
+      const child = termSessions.get(String(msg.id || ''));
+      if (child && child.stdin.writable && typeof msg.data === 'string') child.stdin.write(msg.data);
+    } else if (msg.type === 'term:close') {
+      const id = String(msg.id || '');
+      const child = termSessions.get(id);
+      if (child) { try { child.kill('SIGHUP'); } catch {} }
+      termSessions.delete(id);
+      try { ws.sendJson({ type: 'term:exit', id }); } catch {}
     } else if (msg.type === 'sinan:exec') {
       const { sessionId, prompt, cwd, agentId, agentTag } = msg;
       const toolId = 't-' + Date.now().toString(36);

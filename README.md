@@ -90,7 +90,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **聊天即 agent**：Claude Code / Codex / Gemini CLI / pi 都能通过聊天调用，支持计划/默认/自动接受/全权限几种控制模式。
 - **文件与终端**：列目录、读文件、上传下载、开 shell，都在手机上调。
 - **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
-- **接入另一台司南**：设置里填对方 hub 地址 + 配对码，本机就以 Agent 身份连过去，不用开端口。如果本机的 SSH 也在对方配置里，设备列表会合并成一条：agent、SSH 终端、Chat 都在同一个设备上。
+- **接入另一台司南**：设置里填对方 hub 地址 + 配对码，本机就以 Agent 身份连过去，不用开端口，并装成开机自启（Linux systemd / macOS launchd / Windows 计划任务）。如果本机的 SSH 也在对方配置里，设备列表会合并成一条：agent、SSH 终端、Chat 都在同一个设备上；对方连不到 SSH 时，终端自动走 agent 的本地 shell。
 - **远程 Agent 探测**：SSH 主机自动读取它装了哪些 CLI（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
 - **端口转发**：本地监听（`127.0.0.1:8080 → 10.8.0.34:5000`）或 SOCKS5，经任意已配对电脑出去；远端转发暂不支持。
 - **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。

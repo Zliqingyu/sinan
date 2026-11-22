@@ -3,12 +3,13 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import http from 'node:http';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   attachAgentSocket,
+  attachAgentTerminalSocket,
   buildAgentMjsScript,
   buildInstallPs1,
   buildInstallSh,
@@ -252,11 +253,109 @@ app.post('/api/auth/auto', (_req, res) => {
   res.json({ token, testMode: true });
 });
 
+function joinUserEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (!env.XDG_RUNTIME_DIR) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+    if (fs.existsSync(`/run/user/${uid}`)) env.XDG_RUNTIME_DIR = `/run/user/${uid}`;
+  }
+  if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+  return env;
+}
+
+/** 把 join 的 agent 装成开机自启的服务；失败时退回独立进程。 */
+function installJoinAgent(
+  wsUrl: string,
+  code: string,
+  agentPath: string,
+): { mode: 'systemd' | 'launchd' | 'scheduled' | 'detached'; pid?: number; error?: string } {
+  const nodeBin = process.execPath;
+  const env = joinUserEnv();
+  const args = [agentPath, '--hub', wsUrl, '--code', code];
+  const home = os.homedir();
+
+  if (process.platform === 'linux') {
+    const unitDir = path.join(home, '.config', 'systemd', 'user');
+    const unitPath = path.join(unitDir, 'sinan-agent-join.service');
+    fs.mkdirSync(unitDir, { recursive: true });
+    fs.writeFileSync(
+      unitPath,
+      `[Unit]
+Description=Sinan Agent (joined hub)
+After=network-online.target
+[Service]
+ExecStart=${nodeBin} ${args.map((a) => `"${a}"`).join(' ')}
+Environment=ELECTRON_RUN_AS_NODE=${process.versions.electron ? '1' : '0'}
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target
+`,
+    );
+    const reload = spawnSync('systemctl', ['--user', 'daemon-reload'], { env });
+    const enable = spawnSync('systemctl', ['--user', 'enable', '--now', 'sinan-agent-join'], { env });
+    if (reload.status === 0 && enable.status === 0) {
+      spawnSync('loginctl', ['enable-linger', os.userInfo().username], { env });
+      return { mode: 'systemd' };
+    }
+    return { mode: 'detached', error: enable.stderr?.toString().slice(0, 200) };
+  }
+
+  if (process.platform === 'darwin') {
+    const dir = path.join(home, 'Library', 'LaunchAgents');
+    const plistPath = path.join(dir, 'app.sinan.agent-join.plist');
+    fs.mkdirSync(dir, { recursive: true });
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    fs.writeFileSync(
+      plistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>app.sinan.agent-join</string>
+<key>ProgramArguments</key><array>
+${args.map((a) => `<string>${esc(a)}</string>`).join('')}
+</array>
+<key>EnvironmentVariables</key><dict>
+<key>ELECTRON_RUN_AS_NODE</key><string>${process.versions.electron ? '1' : '0'}</string>
+</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+</dict></plist>
+`,
+    );
+    spawnSync('launchctl', ['unload', plistPath], { env });
+    const load = spawnSync('launchctl', ['load', '-w', plistPath], { env });
+    if (load.status === 0) return { mode: 'launchd' };
+    return { mode: 'detached', error: load.stderr?.toString().slice(0, 200) };
+  }
+
+  if (process.platform === 'win32') {
+    const cmdPath = path.join(home, '.sinan-agent', 'join.cmd');
+    fs.writeFileSync(
+      cmdPath,
+      `@echo off
+set ELECTRON_RUN_AS_NODE=${process.versions.electron ? '1' : '0'}
+"${nodeBin}" "${agentPath}" --hub "${wsUrl}" --code "${code}"
+`,
+    );
+    const create = spawnSync('schtasks', ['/Create', '/TN', 'SinanAgentJoin', '/TR', cmdPath, '/SC', 'ONLOGON', '/F'], {
+      env,
+    });
+    if (create.status === 0) {
+      spawnSync('schtasks', ['/Run', '/TN', 'SinanAgentJoin'], { env });
+      return { mode: 'scheduled' };
+    }
+    return { mode: 'detached', error: create.stderr?.toString().slice(0, 200) };
+  }
+
+  return { mode: 'detached' };
+}
+
 function joinStatePath(): string {
   return path.join(os.homedir(), '.sinan-agent', 'join.json');
 }
 
-function readJoinState(): { hub?: string; pid?: number; at?: number } | null {
+function readJoinState(): { hub?: string; pid?: number; mode?: string; at?: number } | null {
   try {
     return JSON.parse(fs.readFileSync(joinStatePath(), 'utf8'));
   } catch {
@@ -276,7 +375,19 @@ function pidAlive(pid?: number): boolean {
 
 app.get('/api/agent/join', requireAuth, (_req, res) => {
   const state = readJoinState();
-  res.json({ joined: Boolean(state?.hub && pidAlive(state.pid)), hub: state?.hub || '', pid: state?.pid || 0 });
+  let serviceAlive = false;
+  if (state?.mode === 'systemd') {
+    const r = spawnSync('systemctl', ['--user', 'is-active', 'sinan-agent-join'], { env: joinUserEnv() });
+    serviceAlive = r.stdout?.toString().trim() === 'active';
+  } else if (state?.mode === 'launchd' || state?.mode === 'scheduled') {
+    serviceAlive = true;
+  }
+  res.json({
+    joined: Boolean(state?.hub && (serviceAlive || pidAlive(state.pid))),
+    hub: state?.hub || '',
+    pid: state?.pid || 0,
+    mode: state?.mode || '',
+  });
 });
 
 app.post('/api/agent/join', requireAuth, (req, res) => {
@@ -306,19 +417,36 @@ app.post('/api/agent/join', requireAuth, (req, res) => {
     return;
   }
 
+  if (state?.pid && pidAlive(state.pid) && state.hub !== wsUrl) {
+    try {
+      process.kill(state.pid);
+    } catch {
+      // ignore stale pid
+    }
+  }
+
   const dir = path.join(os.homedir(), '.sinan-agent');
   fs.mkdirSync(dir, { recursive: true });
   const agentPath = path.join(dir, 'agent.mjs');
   fs.writeFileSync(agentPath, buildAgentMjsScript());
-  const logFd = fs.openSync(path.join(dir, 'join.log'), 'a');
-  const child = spawn(process.execPath, [agentPath, '--hub', wsUrl, '--code', code], {
-    detached: true,
-    stdio: ['ignore', logFd, logFd],
-    cwd: os.homedir(),
-  });
-  child.unref();
-  fs.writeFileSync(joinStatePath(), JSON.stringify({ hub: wsUrl, pid: child.pid, at: Date.now() }));
-  res.json({ ok: true, pid: child.pid, hub: wsUrl });
+  const installed = installJoinAgent(wsUrl, code, agentPath);
+  let pid = 0;
+  if (installed.mode === 'detached') {
+    const logFd = fs.openSync(path.join(dir, 'join.log'), 'a');
+    const child = spawn(process.execPath, [agentPath, '--hub', wsUrl, '--code', code], {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      cwd: os.homedir(),
+      env: joinUserEnv(),
+    });
+    child.unref();
+    pid = child.pid || 0;
+  } else {
+    // 服务模式没有直接的 pid，用一个标记让状态接口知道已接入
+    pid = -1;
+  }
+  fs.writeFileSync(joinStatePath(), JSON.stringify({ hub: wsUrl, pid, mode: installed.mode, at: Date.now() }));
+  res.json({ ok: true, pid, hub: wsUrl, mode: installed.mode, warning: installed.error });
 });
 
 app.get('/api/agent/agent.mjs', (_req, res) => {
@@ -1277,13 +1405,17 @@ async function startServer() {
               return;
             }
             initialized = true;
-            attachSshTerminalSocket(
-              ws,
-              msg.deviceId,
-              Math.max(20, Math.min(300, Number(msg.cols) || 80)),
-              Math.max(8, Math.min(120, Number(msg.rows) || 24)),
-              broadcast,
-            );
+            const cols = Math.max(20, Math.min(300, Number(msg.cols) || 80));
+            const rows = Math.max(8, Math.min(120, Number(msg.rows) || 24));
+            const dev = getDevicePublic(msg.deviceId);
+            // 有 agent、又没有可用的 SSH 地址（例如 NAT 后面）时，终端走 agent 的本地 shell
+            if (dev?.agentConnected && !dev.keyPath) {
+              if (!attachAgentTerminalSocket(ws, msg.deviceId, cols, rows)) {
+                ws.send(JSON.stringify({ type: 'ssh:error', message: 'agent unavailable' }));
+              }
+            } else {
+              attachSshTerminalSocket(ws, msg.deviceId, cols, rows, broadcast);
+            }
           } catch {
             ws.close(4003, 'Bad handshake');
           }

@@ -2816,7 +2816,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
             {en
               ? 'The agent connects out to that hub, so no port needs to be open here. It keeps running independently of this window.'
-              : 'agent 会主动连到那台司南，本机不需要开放端口；接入后独立运行，不依赖这个窗口。'}
+              : 'agent 会主动连到那台司南，本机不需要开放端口，并装成开机自启服务。'}
           </div>
         </div>
       </BottomSheet>
