@@ -56,7 +56,7 @@ interface DevicesTabProps {
   onRevokeDevice: (id: string) => void;
   onAddAudit: (devName: string, act: string, res?: 'ok' | 'warn' | 'err') => void;
   onAddConnLog?: (line: string) => void;
-  onCreateSession: (devId: string, agentId: string, task: string, cwd?: string) => void;
+  onCreateSession: (devId: string, agentId: string, task: string, cwd?: string, resumeId?: string) => void;
   onOpenSessionChat: (sessionId: string) => void;
 }
 
@@ -227,6 +227,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   // Agent -> New Session dialog state
   const [agentSessModal, setAgentSessModal] = useState<{ devId: string } | null>(null);
   const [agentSessCwd, setAgentSessCwd] = useState('');
+  const [agentSessResumeId, setAgentSessResumeId] = useState('');
+  const [claudeSessList, setClaudeSessList] = useState<Array<{ id: string; project: string; mtime: number }>>([]);
   const [agentSessAgentId, setAgentSessAgentId] = useState('claude');
 
   const currentDevice = useMemo(() => {
@@ -328,6 +330,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     const defaultAgentId = agentName ? nameMap[agentName] || 'claude' : nameMap[dev.agents[0]?.name || ''] || 'claude';
     setAgentSessCwd(defaultWorkdir);
     setAgentSessAgentId(defaultAgentId);
+    setAgentSessResumeId('');
+    setClaudeSessList([]);
+    void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number }> }>(
+      `/api/devices/${encodeURIComponent(dev.id)}/claude-sessions`,
+    )
+      .then((r) => setClaudeSessList(r.sessions || []))
+      .catch(() => setClaudeSessList([]));
     setAgentSessModal({ devId: dev.id });
   };
 
@@ -1357,7 +1366,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           onConfirm={() => {
             if (!agentSessModal) return;
             setAgentSessModal(null);
-            onCreateSession(dev.id, agentSessAgentId, '', agentSessCwd);
+            onCreateSession(dev.id, agentSessAgentId, '', agentSessCwd, agentSessResumeId || undefined);
           }}
         >
           <div className="space-y-3">
@@ -1405,6 +1414,26 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 ))}
               </select>
             </div>
+            {agentSessAgentId === 'claude' && claudeSessList.length > 0 && (
+              <div>
+                <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Resume an existing Claude session' : '继续已有的 Claude 会话（可选）'}
+                </label>
+                <select
+                  value={agentSessResumeId}
+                  onChange={(e) => setAgentSessResumeId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[12.5px]"
+                  style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                >
+                  <option value="">{en ? 'New session' : '新会话'}</option>
+                  {claudeSessList.map((cs) => (
+                    <option key={cs.id} value={cs.id}>
+                      {cs.id.slice(0, 8)} · {cs.project.replace(/^-/, '')} · {new Date(cs.mtime).toLocaleString()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         </ConfirmDialog>
 

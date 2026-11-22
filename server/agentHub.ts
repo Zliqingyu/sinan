@@ -410,7 +410,7 @@ export function attachAgentSocket(
       return;
     }
 
-    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res') {
+    if (type === 'fs:res' || type === 'exec:res' || type === 'agent:res' || type === 'claude:sessions:res') {
       const reqId = String(msg.reqId || '');
       const pending = conn?.pendingFs.get(reqId);
       if (pending) {
@@ -573,6 +573,25 @@ export async function requestAgentExec(
       timer,
     });
     conn.ws.send(JSON.stringify({ type: 'exec:req', reqId, command, cwd, timeoutMs }));
+  });
+}
+
+export async function requestClaudeSessions(
+  deviceId: string,
+  timeoutMs = 8000,
+): Promise<Array<{ id: string; project: string; mtime: number; size: number }>> {
+  const conn = activeAgents.get(deviceId);
+  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
+    throw new Error('Agent is offline');
+  }
+  const reqId = `cs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      conn.pendingFs.delete(reqId);
+      reject(new Error('List sessions timeout'));
+    }, timeoutMs);
+    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
+    conn.ws.send(JSON.stringify({ type: 'claude:sessions', reqId }));
   });
 }
 
@@ -1138,6 +1157,7 @@ async function startLink(hub) {
         const cliArgs = bin === 'claude'
           ? ['-p', clean, '--output-format', 'stream-json', '--include-partial-messages', '--verbose']
           : [clean];
+        if (bin === 'claude' && msg.resumeId) cliArgs.push('--resume', String(msg.resumeId));
         ws.sendJson({
           type: 'sinan:event',
           sessionId,
@@ -1233,6 +1253,28 @@ async function startLink(hub) {
         // Run directly as command if user typed shell-like command or show hint
         ws.sendJson({ type: 'sinan:event', sessionId, kind: 'tool_start', toolId, name: 'Shell', cmd: clean });
         runShellCommand(ws, sessionId, toolId, clean, cwd, agentTag || 'Shell');
+      }
+    } else if (msg.type === 'claude:sessions') {
+      try {
+        const baseDir = path.join(os.homedir(), '.claude', 'projects');
+        const sessions = [];
+        for (const proj of fs.readdirSync(baseDir)) {
+          const dir = path.join(baseDir, proj);
+          let names = [];
+          try { names = fs.readdirSync(dir); } catch { continue; }
+          for (const n of names) {
+            if (!n.endsWith('.jsonl')) continue;
+            const full = path.join(dir, n);
+            let st = null;
+            try { st = fs.statSync(full); } catch { st = null; }
+            if (!st) continue;
+            sessions.push({ id: n.slice(0, -6), project: proj, mtime: st.mtimeMs, size: st.size });
+          }
+        }
+        sessions.sort((a, b) => b.mtime - a.mtime);
+        ws.sendJson({ type: 'claude:sessions:res', reqId: msg.reqId, data: sessions.slice(0, 30) });
+      } catch (err) {
+        ws.sendJson({ type: 'claude:sessions:res', reqId: msg.reqId, error: err.message });
       }
     } else if (msg.type === 'sinan:approve') {
       const pending = Array.from(pendingApprovals.entries()).find(([, v]) => v.sessionId === msg.sessionId);

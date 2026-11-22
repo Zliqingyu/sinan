@@ -655,7 +655,7 @@ export default function App() {
   );
 
   const handleCreateSinanSession = useCallback(
-    (devId: string, agentId: string, task: string, cwd?: string) => {
+    (devId: string, agentId: string, task: string, cwd?: string, resumeId?: string) => {
       const dev = devicesRef.current.find((d) => d.id === devId);
       const ag = INITIAL_AGENTS.find((a) => a.id === agentId);
       const id = `s-${Date.now().toString(36)}`;
@@ -677,6 +677,7 @@ export default function App() {
         device: devId,
         agent: agentId,
         cwd,
+        resumeId,
         status: 'running',
         unread: 0,
         updated: '刚刚',
@@ -1452,7 +1453,7 @@ export default function App() {
     },
     {
       id: 'sinan',
-      label: 'Sinan',
+      label: en ? 'Remote agents' : '远程智能体',
       badge: runningSessionsCount > 0 ? runningSessionsCount : undefined,
       icon: Compass,
     },

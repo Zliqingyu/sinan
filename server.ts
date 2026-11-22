@@ -16,6 +16,7 @@ import {
   isAgentConnected,
   requestAgentFs,
   requestAgentExec,
+  requestClaudeSessions,
 } from './server/agentHub.ts';
 import {
   signSessionToken,
@@ -475,6 +476,14 @@ app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/devices/:id/claude-sessions', requireAuth, async (req, res) => {
+  try {
+    res.json({ sessions: await requestClaudeSessions(req.params.id) });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'List failed' });
+  }
+});
+
 app.post('/api/devices/:id/probe', requireAuth, async (req, res) => {
   const dev = getDevicePublic(req.params.id);
   if (!dev) {
@@ -896,6 +905,7 @@ app.post('/api/sinan/sessions/:id/exec', requireAuth, (req, res) => {
     cwd: ses.cwd,
     agentId: ses.agent,
     agentTag: agentTag || ses.agent,
+    resumeId: ses.resumeId,
   });
   res.json({ dispatched });
 });

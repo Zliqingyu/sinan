@@ -129,7 +129,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   if (route.view === 'chat' && !activeSession) {
     return (
       <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
-        <AppHeader title="Sinan" lang={lang} onBack={onBack} />
+        <AppHeader title={lang === 'en' ? 'Remote agents' : '远程智能体'} lang={lang} onBack={onBack} />
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <div className="text-[14px] font-medium" style={{ color: 'var(--fg-2)' }}>
             {en ? 'Session not found' : '会话不存在'}

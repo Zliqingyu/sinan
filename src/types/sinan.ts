@@ -137,6 +137,7 @@ export interface SinanSession {
   device: string;
   agent: string;
   cwd?: string;
+  resumeId?: string;
   status: SessionStatus;
   unread: number;
   updated: string;
