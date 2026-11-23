@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { trustedHost } from './server/hostGuard.ts';
 import http from 'node:http';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -68,8 +69,48 @@ import {
   upsertStandaloneSession,
   getDbHandle,
 } from './server/db.ts';
-import { resolveDevice } from './server/machine/identity.ts';
+import { backfillUnboundDevices, keepSeparate, machineExists, resolveDevice } from './server/machine/identity.ts';
+import { collectSshFingerprint } from './server/machine/fingerprints.ts';
 import { getMachineInitStatus, isMachineLayerEnabled } from './server/machine/migrations.ts';
+import { buildMachineBrief } from './server/machine/context.ts';
+import {
+  getMachineDossier,
+  getMachineInbox,
+  listMachineConflicts,
+  listMachines,
+  purgeMachine,
+  updateMachine,
+} from './server/machine/registry.ts';
+import {
+  KnowledgeError,
+  KnowledgePathError,
+  approveKnowledge,
+  archiveKnowledge,
+  deleteKnowledge,
+  knowledgeErrorStatus,
+  listKnowledge,
+  readKnowledge,
+  rebuildKnowledgeIndex,
+  startKnowledgeMaintenance,
+  writeKnowledge,
+} from './server/machine/knowledge.ts';
+import {
+  allSections,
+  collectFacts,
+  factsLayerReady,
+  getFact,
+  getFactHistory,
+  listFacts,
+  startFactsScheduler,
+  type FactSection,
+} from './server/machine/facts/index.ts';
+import {
+  clearMachineEvents,
+  createSingleOutcomeTracker,
+  listMachineEvents,
+  recordMachineEvent,
+  startEventMaintenance,
+} from './server/machine/events.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
 import { listForwards, startForward, stopForward } from './server/portForward.ts';
 import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
@@ -101,6 +142,7 @@ import {
   applyMemoryProposal,
   getLivingConfig,
   getLivingMemoryOverview,
+  initLivingMemory,
   noteToday,
   recallMemory,
   rejectMemoryProposal,
@@ -141,6 +183,34 @@ import type {
   StandaloneSession,
 } from './src/types/sinan.ts';
 
+function recordFileEvent(
+  deviceId: string,
+  kind: string,
+  detail: Record<string, unknown>,
+  result: 'success' | 'failed' = 'success',
+): void {
+  try {
+    const riskLevel = kind === 'file.deleted' ? 'medium' : kind === 'file.chmod' ? 'medium' : 'low';
+    recordMachineEvent(getDbHandle(), {
+      deviceId,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind,
+      riskLevel,
+      executionResult: result,
+      severity: result === 'failed' ? 'warning' : 'info',
+      summary:
+        result === 'failed'
+          ? 'File operation failed'
+          : `File operation ${kind.replace('file.', '')}`,
+      detail,
+    });
+  } catch (err) {
+    console.warn('[machine-events] file hook failed:', err instanceof Error ? err.message : err);
+  }
+}
+
 const app = express();
 // 默认只信任本机反代；部署在 Caddy/Nginx 后面时用 SINAN_TRUST_PROXY 显式放行
 const trustProxyEnv = (process.env.SINAN_TRUST_PROXY || '').trim();
@@ -154,6 +224,21 @@ app.set(
         ? true
         : trustProxyEnv,
 );
+// 公开 JSON 端点不需要 32MB body；在解析前挡住超大请求
+app.use((req, res, next) => {
+  const publicJson =
+    req.path === '/api/auth/claim' ||
+    req.path === '/api/auth/login' ||
+    req.path === '/api/auth/auto' ||
+    req.path === '/api/invite/redeem';
+  const length = Number(req.headers['content-length'] || 0);
+  if (publicJson && Number.isFinite(length) && length > 16 * 1024) {
+    res.status(413).json({ error: 'Payload too large' });
+    return;
+  }
+  next();
+});
+
 // 长消息 + base64 附件都可能很大；真正的文件走 /api/chat/attachments 流式上传
 app.use(express.json({ limit: '32mb' }));
 
@@ -175,12 +260,28 @@ const APP_ORIGIN_RE = [
   /^https?:\/\/tauri\.localhost(:\d+)?$/,
   /^tauri:\/\/localhost$/,
 ];
+
 app.use((req, res, next) => {
   const origin = req.headers.origin || '';
-  if (origin && (APP_ORIGIN_RE.some((re) => re.test(origin)) || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`)) {
+  // DNS rebinding：浏览器同源请求的 Host 必须是 IP/localhost/Tailscale/.local 或显式白名单。
+  // 非浏览器 CLI（无 Origin）不受影响；打包 App 的 capacitor:// 源也不受影响。
+  if (origin && !origin.startsWith('capacitor://') && !origin.startsWith('tauri://')) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase();
+      const requestHost = String(req.headers.host || '');
+      if (originHost === new URL(`http://${requestHost}`).hostname.toLowerCase() && !trustedHost(requestHost)) {
+        res.status(403).json({ error: 'Untrusted Host' });
+        return;
+      }
+    } catch {
+      // malformed Origin/Host: let normal auth/CORS handle it
+    }
+  }
+  // 只放行固定 App 源；同源 Web 不需要 CORS。不能反射任意 Host，否则 DNS rebinding 可绕过
+  if (origin && APP_ORIGIN_RE.some((re) => re.test(origin))) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-sinan-platform');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
   }
@@ -843,7 +944,23 @@ app.post('/api/devices', requireAuth, (req, res) => {
     password: body.password,
     isReal: body.isReal ?? true,
   });
-  res.json(saved);
+  try {
+    backfillUnboundDevices(getDbHandle());
+  } catch (err) {
+    console.warn('[machine-events] device link backfill failed:', err instanceof Error ? err.message : err);
+  }
+  const updated = getDevicePublic(saved.id) || saved;
+  recordMachineEvent(getDbHandle(), {
+    deviceId: saved.id,
+    actorType: 'user',
+    actorId: 'owner',
+    source: 'server',
+    kind: 'identity.connection_linked',
+    summary: 'Device connection added',
+    detail: { linkSource: 'manual', hostname: saved.remoteHostname || saved.name },
+    dedupeKey: `link:${saved.id}:manual`,
+  });
+  res.json(updated);
 });
 
 app.put('/api/devices/:id', requireAuth, (req, res) => {
@@ -859,12 +976,56 @@ app.put('/api/devices/:id', requireAuth, (req, res) => {
 });
 
 app.delete('/api/devices/:id', requireAuth, (req, res) => {
+  recordMachineEvent(getDbHandle(), {
+    deviceId: req.params.id,
+    actorType: 'user',
+    actorId: 'owner',
+    source: 'user',
+    kind: 'identity.revoked',
+    summary: 'Device removed',
+    detail: { reason: 'removed' },
+    dedupeKey: `revoked:${req.params.id}:removed:${Date.now()}`,
+  });
   if (req.params.id.startsWith('auto-')) dismissAutoDevice(req.params.id);
   closeRemoteTunnel(req.params.id);
   stopStdioAgent(req.params.id);
   disconnectAgent(req.params.id);
   deleteDevice(req.params.id);
   res.json({ ok: true });
+});
+
+app.post('/api/devices/:id/machine', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const device = getDevicePublic(req.params.id);
+  if (!device) {
+    res.status(404).json({ error: 'device_not_found' });
+    return;
+  }
+  const machineId = String(req.body?.machineId || '').trim();
+  if (!machineId || !machineExists(getDbHandle(), machineId)) {
+    res.status(400).json({ error: 'machine_not_found' });
+    return;
+  }
+  if (device.machineId && machineExists(getDbHandle(), device.machineId)) {
+    res.status(409).json({ error: 'device_already_bound' });
+    return;
+  }
+  getDbHandle()
+    .prepare('UPDATE devices SET machine_id = ? WHERE id = ?')
+    .run(machineId, device.id);
+  const updated = getDevicePublic(device.id);
+  recordMachineEvent(getDbHandle(), {
+    deviceId: device.id,
+    actorType: 'user',
+    actorId: 'owner',
+    source: 'user',
+    kind: 'identity.connection_linked',
+    summary: 'Device manually bound to machine',
+    detail: { linkSource: 'manual', machineId },
+    dedupeKey: `link:${device.id}:manual:${machineId}`,
+  });
+  if (updated) broadcast({ type: 'device:updated', payload: updated });
+  res.json({ ok: true, device: updated });
 });
 
 app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
@@ -887,6 +1048,16 @@ app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
     },
     { agentTokenHash: '' },
   );
+  recordMachineEvent(getDbHandle(), {
+    deviceId: updated.id,
+    actorType: 'user',
+    actorId: 'owner',
+    source: 'user',
+    kind: 'identity.revoked',
+    summary: 'Device token revoked',
+    detail: { reason: 'revoked' },
+    dedupeKey: `revoked:${updated.id}:revoked:${Date.now()}`,
+  });
   broadcast({ type: 'device:updated', payload: updated });
   res.json(updated);
 });
@@ -1040,6 +1211,11 @@ app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
 app.post('/api/devices/:id/scan-agents', requireAuth, async (req, res) => {
   try {
     const agents = await scanAgentsForDevice(req.params.id);
+    try {
+      await collectSshFingerprint(req.params.id);
+    } catch {
+      // 指纹采集失败不影响扫描结果
+    }
     const updated = getDevicePublic(req.params.id);
     if (updated) broadcast({ type: 'device:updated', payload: updated });
     res.json({ agents });
@@ -1213,6 +1389,16 @@ app.get(
       res.status(400).json({ error: 'Missing path' });
       return;
     }
+    let downloadSize: number | undefined;
+    let downloadTransport = isAgentConnected(req.params.id) ? 'wss' : 'sftp';
+    const downloadOutcome = createSingleOutcomeTracker((ok) => {
+      recordFileEvent(
+        req.params.id,
+        'file.downloaded',
+        { path: filePath, size: downloadSize, transport: downloadTransport },
+        ok ? 'success' : 'failed',
+      );
+    });
     try {
       const filename = path.posix.basename(filePath.replace(/\\/g, '/')) || 'file.txt';
       const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
@@ -1221,6 +1407,10 @@ app.get(
         `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       );
       res.setHeader('Content-Type', 'application/octet-stream');
+      res.once('finish', () => downloadOutcome.success());
+      res.once('close', () => {
+        if (!res.writableFinished) downloadOutcome.fail();
+      });
       if (isAgentConnected(req.params.id)) {
         const data = await requestAgentFs<{
           content?: string;
@@ -1230,19 +1420,23 @@ app.get(
         }>(req.params.id, 'read', { path: filePath, encoding: 'base64' });
         if (typeof data.contentBase64 === 'string') {
           const buf = Buffer.from(data.contentBase64, 'base64');
+          downloadSize = buf.length;
           res.setHeader('Content-Length', String(buf.length));
           if (data.truncated) res.setHeader('X-Truncated', '1');
           res.end(buf);
           return;
         }
         // 旧版 agent 不认识 encoding，只能退回文本
+        downloadTransport = 'wss-text';
         res.send(data.content || '');
         return;
       }
       const size = await sftpStatSize(req.params.id, filePath);
+      downloadSize = size;
       res.setHeader('Content-Length', String(size));
       await sftpDownloadStream(req.params.id, filePath, res);
     } catch (err) {
+      downloadOutcome.fail();
       if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
       else res.end();
     }
@@ -1261,8 +1455,13 @@ app.post('/api/devices/:id/files/mkdir', requireAuth, async (req, res) => {
     } else {
       await sftpMkdir(req.params.id, dirPath);
     }
+    recordFileEvent(req.params.id, 'file.mkdir', {
+      path: dirPath,
+      transport: isAgentConnected(req.params.id) ? 'wss' : 'sftp',
+    });
     res.json({ ok: true });
   } catch (err) {
+    recordFileEvent(req.params.id, 'file.mkdir', { path: dirPath, transport: 'unknown' }, 'failed');
     res.status(502).json({ error: err instanceof Error ? err.message : 'Mkdir failed' });
   }
 });
@@ -1291,8 +1490,26 @@ app.post('/api/devices/:id/files/op', requireAuth, async (req, res) => {
     } else {
       await sftpChmod(req.params.id, target, Number.isInteger(mode) ? mode : 0o644);
     }
+    const transport = isAgentConnected(req.params.id) ? 'wss' : 'sftp';
+    if (op === 'rename') {
+      recordFileEvent(req.params.id, 'file.renamed', { from: target, to, transport });
+    } else if (op === 'remove') {
+      recordFileEvent(req.params.id, 'file.deleted', { path: target, transport });
+    } else {
+      recordFileEvent(req.params.id, 'file.chmod', { path: target, mode, transport });
+    }
     res.json({ ok: true });
   } catch (err) {
+    if (op === 'rename') {
+      recordFileEvent(req.params.id, 'file.renamed', { from: target, to, transport: 'unknown' }, 'failed');
+    } else {
+      recordFileEvent(
+        req.params.id,
+        op === 'remove' ? 'file.deleted' : 'file.chmod',
+        { path: target, transport: 'unknown' },
+        'failed',
+      );
+    }
     res.status(502).json({ error: err instanceof Error ? err.message : 'File operation failed' });
   }
 });
@@ -1309,8 +1526,10 @@ app.post('/api/devices/:id/files/upload-stream', requireAuth, async (req, res) =
   }
   try {
     await sftpUploadStream(req.params.id, target, req);
+    recordFileEvent(req.params.id, 'file.uploaded', { path: target, transport: 'sftp-stream' });
     res.json({ ok: true });
   } catch (err) {
+    recordFileEvent(req.params.id, 'file.uploaded', { path: target, transport: 'sftp-stream' }, 'failed');
     if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Upload failed' });
   }
 });
@@ -1328,8 +1547,14 @@ app.post('/api/devices/:id/files/upload', requireAuth, async (req, res) => {
     } else {
       await sftpWriteFile(req.params.id, filePath, Buffer.from(contentBase64, 'base64'));
     }
+    recordFileEvent(req.params.id, 'file.uploaded', {
+      path: filePath,
+      size: contentBase64 ? Math.floor((contentBase64.length * 3) / 4) : 0,
+      transport: isAgentConnected(req.params.id) ? 'wss' : 'sftp',
+    });
     res.json({ ok: true });
   } catch (err) {
+    recordFileEvent(req.params.id, 'file.uploaded', { path: filePath, transport: 'unknown' }, 'failed');
     res.status(502).json({ error: err instanceof Error ? err.message : 'Upload failed' });
   }
 });
@@ -1400,6 +1625,374 @@ app.get('/api/machines/resolve', requireAuth, (req, res) => {
     return;
   }
   res.json(resolveDevice(db, deviceId));
+});
+
+function machineApiPrecondition(res: Response): boolean {
+  if (getMachineInitStatus().status !== 'ok') {
+    res.status(503).json({ error: 'machine_layer_unavailable' });
+    return false;
+  }
+  if (!isMachineLayerEnabled(getDbHandle())) {
+    res.status(404).json({ error: 'machine_layer_disabled' });
+    return false;
+  }
+  return true;
+}
+
+app.get('/api/machines', requireAuth, (_req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  res.json({ machines: listMachines(getDbHandle()) });
+});
+
+app.get('/api/machines/inbox', requireAuth, (_req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  res.json(getMachineInbox(getDbHandle()));
+});
+
+app.get('/api/machines/conflicts', requireAuth, (_req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  res.json({ conflicts: listMachineConflicts(getDbHandle()) });
+});
+
+app.post('/api/machines/conflicts/:id/resolve', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const resolution = String(req.body?.resolution || 'keep_separate');
+  if (resolution !== 'keep_separate') {
+    res.status(400).json({ error: 'unsupported_resolution' });
+    return;
+  }
+  const ok = keepSeparate(getDbHandle(), req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: 'conflict_not_found_or_resolved' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/machines/:id/purge', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  if (req.body?.confirm !== true) {
+    res.status(400).json({ error: 'Missing confirm:true' });
+    return;
+  }
+  try {
+    const result = purgeMachine(getDbHandle(), req.params.id, req.body?.deleteDevices === true);
+    broadcast({ type: 'devices:updated', payload: listDevices() });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'purge_failed';
+    res.status(message === 'machine_not_found' ? 404 : 500).json({ error: message });
+  }
+});
+
+app.get('/api/machines/:id/brief', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const query = typeof req.query.q === 'string' ? req.query.q : '';
+  const lang = req.query.lang === 'en' ? 'en' : 'zh';
+  res.json({ text: buildMachineBrief(getDbHandle(), req.params.id, query, lang) });
+});
+
+app.get('/api/machines/:id/dossier', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const dossier = getMachineDossier(getDbHandle(), req.params.id);
+  if (!dossier) {
+    res.status(404).json({ error: 'machine_not_found' });
+    return;
+  }
+  res.json(dossier);
+});
+
+app.patch('/api/machines/:id', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const patch = req.body as Record<string, unknown>;
+  if (patch.policy && (typeof patch.policy !== 'object' || Array.isArray(patch.policy))) {
+    res.status(400).json({ error: 'invalid_policy' });
+    return;
+  }
+  if (
+    patch.policy &&
+    typeof patch.policy === 'object' &&
+    JSON.stringify(patch.policy).length > 16 * 1024
+  ) {
+    res.status(400).json({ error: 'policy_too_large' });
+    return;
+  }
+  const ok = updateMachine(getDbHandle(), req.params.id, {
+    role: typeof patch.role === 'string' ? patch.role : undefined,
+    tags: Array.isArray(patch.tags)
+      ? patch.tags.filter((t): t is string => typeof t === 'string')
+      : undefined,
+    env: typeof patch.env === 'string' ? patch.env : undefined,
+    policy:
+      patch.policy && typeof patch.policy === 'object'
+        ? (patch.policy as Record<string, unknown>)
+        : undefined,
+  });
+  if (!ok) {
+    res.status(404).json({ error: 'machine_not_found' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/machines/:id/events', requireAuth, (req, res) => {
+  const db = getDbHandle();
+  const init = getMachineInitStatus();
+  if (init.status !== 'ok') {
+    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
+    return;
+  }
+  if (!isMachineLayerEnabled(db)) {
+    res.status(404).json({ error: 'machine_layer_disabled' });
+    return;
+  }
+  const numberParam = (value: unknown): number | undefined => {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  try {
+    const result = listMachineEvents(db, req.params.id, {
+      limit: numberParam(req.query.limit),
+      beforeTs: numberParam(req.query.beforeTs),
+      beforeId: typeof req.query.beforeId === 'string' ? req.query.beforeId : undefined,
+      category: typeof req.query.category === 'string' ? req.query.category : undefined,
+      kind: typeof req.query.kind === 'string' ? req.query.kind : undefined,
+      actorType: typeof req.query.actorType === 'string' ? req.query.actorType : undefined,
+      sinceMs: numberParam(req.query.sinceMs),
+      untilMs: numberParam(req.query.untilMs),
+    });
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'query_failed';
+    if (message === 'events_unavailable') {
+      res.status(503).json({ error: message });
+    } else if (message === 'machine_not_found') {
+      res.status(404).json({ error: message });
+    } else {
+      res.status(400).json({ error: message });
+    }
+  }
+});
+
+app.post('/api/machines/:id/events/clear', requireAuth, (req, res) => {
+  const db = getDbHandle();
+  const init = getMachineInitStatus();
+  if (init.status !== 'ok') {
+    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
+    return;
+  }
+  if (!isMachineLayerEnabled(db)) {
+    res.status(404).json({ error: 'machine_layer_disabled' });
+    return;
+  }
+  if (clientPlatformFromReq(req) === 'mobile') {
+    res.status(403).json({ error: '仅 PC 端允许清理机器事件' });
+    return;
+  }
+  if (req.body?.confirm !== true) {
+    res.status(400).json({ error: 'Missing confirm:true' });
+    return;
+  }
+  const beforeMs = Number(req.body?.beforeMs);
+  try {
+    const deleted = clearMachineEvents(
+      db,
+      req.params.id,
+      Number.isFinite(beforeMs) ? beforeMs : undefined,
+    );
+    res.json({ deleted });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'clear_failed';
+    const status =
+      message === 'machine_not_found'
+        ? 404
+        : message === 'events_unavailable'
+          ? 503
+          : message === 'clear_failed'
+            ? 500
+            : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+function sendKnowledgeFailure(res: Response, err: unknown): void {
+  const code =
+    err instanceof KnowledgeError || err instanceof KnowledgePathError
+      ? err.code
+      : 'knowledge_failed';
+  res
+    .status(knowledgeErrorStatus(code))
+    .json({ error: code, detail: err instanceof Error ? err.message : undefined });
+}
+
+app.get('/api/machines/:id/knowledge', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const db = getDbHandle();
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit) ? rawLimit : undefined;
+  try {
+    const docs = listKnowledge(db, req.params.id, {
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      limit,
+    });
+    res.json({ docs });
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.get('/api/machines/:id/knowledge/content', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  try {
+    const doc = readKnowledge(getDbHandle(), req.params.id, req.query.path);
+    res.json(doc);
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.post('/api/machines/:id/knowledge', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const db = getDbHandle();
+  try {
+    const doc = writeKnowledge(db, req.params.id, {
+      path: req.body?.path,
+      content: String(req.body?.content ?? ''),
+      title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+      origin: req.body?.origin,
+      risk: req.body?.risk,
+      baseHash: typeof req.body?.baseHash === 'string' ? req.body.baseHash : undefined,
+      actor: 'user',
+    });
+    res.status(201).json(doc);
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.post('/api/machines/:id/knowledge/:path(*)/approve', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const db = getDbHandle();
+  try {
+    const doc = approveKnowledge(
+      db,
+      req.params.id,
+      req.params.path || req.body?.path,
+      'owner',
+      typeof req.body?.baseHash === 'string' ? req.body.baseHash : undefined,
+    );
+    res.json(doc);
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.post('/api/machines/:id/knowledge/:path(*)/archive', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  try {
+    const doc = archiveKnowledge(
+      getDbHandle(),
+      req.params.id,
+      req.params.path || req.body?.path,
+      typeof req.body?.baseHash === 'string' ? req.body.baseHash : undefined,
+    );
+    res.json(doc);
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.delete('/api/machines/:id/knowledge/:path(*)', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  try {
+    res.json(deleteKnowledge(getDbHandle(), req.params.id, req.params.path));
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+app.post('/api/machines/:id/knowledge/rebuild', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
+  const db = getDbHandle();
+  try {
+    res.json(rebuildKnowledgeIndex(db, req.params.id));
+  } catch (err) {
+    sendKnowledgeFailure(res, err);
+  }
+});
+
+function sendFactsFailure(res: Response, err: unknown): void {
+  const message = err instanceof Error ? err.message : 'facts_failed';
+  const status =
+    message === 'facts_unavailable'
+      ? 503
+      : message === 'machine_not_found'
+        ? 404
+        : message === 'unsupported_section' ||
+            message === 'machine_layer_disabled' ||
+            message === 'machine_layer_unavailable'
+          ? 400
+          : 500;
+  res.status(status).json({ error: message });
+}
+
+function factsPrecondition(res: Response): boolean {
+  if (!machineApiPrecondition(res)) return false;
+  if (!factsLayerReady(getDbHandle())) {
+    res.status(503).json({ error: 'facts_unavailable' });
+    return false;
+  }
+  return true;
+}
+
+app.get('/api/machines/:id/facts', requireAuth, (req, res) => {
+  if (!factsPrecondition(res)) return;
+  try {
+    const section = typeof req.query.section === 'string' ? req.query.section : '';
+    if (section) {
+      if (!allSections().includes(section as FactSection)) {
+        res.status(400).json({ error: 'unsupported_section' });
+        return;
+      }
+      if (req.query.history === '1' || req.query.history === 'true') {
+        const rawLimit = Number(req.query.limit);
+        res.json({
+          history: getFactHistory(
+            getDbHandle(),
+            req.params.id,
+            section as FactSection,
+            Number.isFinite(rawLimit) ? rawLimit : 20,
+          ),
+        });
+        return;
+      }
+      res.json(getFact(getDbHandle(), req.params.id, section as FactSection));
+      return;
+    }
+    res.json({ sections: listFacts(getDbHandle(), req.params.id) });
+  } catch (err) {
+    sendFactsFailure(res, err);
+  }
+});
+
+app.post('/api/machines/:id/collect', requireAuth, async (req, res) => {
+  if (!factsPrecondition(res)) return;
+  const section = typeof req.body?.section === 'string' ? req.body.section : '';
+  if (section && !allSections().includes(section as FactSection)) {
+    res.status(400).json({ error: 'unsupported_section' });
+    return;
+  }
+  try {
+    const snapshots = await collectFacts(
+      getDbHandle(),
+      req.params.id,
+      section ? [section as FactSection] : undefined,
+    );
+    res.json({ collected: snapshots });
+  } catch (err) {
+    sendFactsFailure(res, err);
+  }
 });
 
 /* ---------------- MCP servers & Skills ---------------- */
@@ -1772,7 +2365,10 @@ app.post('/api/chat/device-action', requireAuth, async (req, res) => {
     const updated = await resolvePendingDeviceAction(actionId, approve, allowLocalHost);
     res.json(updated);
   } catch (err) {
-    res.status(404).json({ error: err instanceof Error ? err.message : 'Action failed' });
+    const message = err instanceof Error ? err.message : 'Action failed';
+    res
+      .status(/already in progress/i.test(message) ? 409 : 404)
+      .json({ error: message });
   }
 });
 
@@ -1850,6 +2446,17 @@ app.post('/api/sinan/sessions', requireAuth, (req, res) => {
     return;
   }
   upsertSinanSession(ses);
+  recordMachineEvent(getDbHandle(), {
+    deviceId: ses.device,
+    actorType: 'user',
+    actorId: 'owner',
+    source: 'user',
+    kind: 'session.created',
+    summary: 'Agent session created',
+    detail: { sessionId: ses.id, agent: ses.agent, cwd: ses.cwd || '' },
+    correlationId: ses.id,
+    dedupeKey: `session:${ses.id}:created`,
+  });
   res.json(ses);
 });
 
@@ -1880,6 +2487,20 @@ app.post('/api/sinan/sessions/:id/exec', requireAuth, (req, res) => {
     agentTag: agentTag || ses.agent,
     resumeId: ses.resumeId,
   });
+  if (dispatched) {
+    recordMachineEvent(getDbHandle(), {
+      deviceId: ses.device,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind: 'session.started',
+      summary: 'Agent session started',
+      detail: { sessionId: ses.id, agent: ses.agent, cwd: ses.cwd || '' },
+      correlationId: ses.id,
+      // 一个会话只记一次真正启动；后续 prompt 复用同一 dedupe key
+      dedupeKey: `session:${ses.id}:started`,
+    });
+  }
   res.json({ dispatched });
 });
 
@@ -1895,6 +2516,19 @@ app.post('/api/sinan/sessions/:id/approve', requireAuth, (req, res) => {
     sessionId: ses.id,
     approve,
   });
+  if (dispatched) {
+    recordMachineEvent(getDbHandle(), {
+      deviceId: ses.device,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind: 'approval.answered',
+      summary: approve ? 'Agent approval granted' : 'Agent approval rejected',
+      detail: { approve },
+      correlationId: ses.id,
+      dedupeKey: `approval:${ses.id}:${approve}:${Date.now()}`,
+    });
+  }
   res.json({ dispatched });
 });
 
@@ -1908,6 +2542,19 @@ app.post('/api/sinan/sessions/:id/stop', requireAuth, (req, res) => {
     type: 'sinan:stop',
     sessionId: ses.id,
   });
+  if (dispatched) {
+    recordMachineEvent(getDbHandle(), {
+      deviceId: ses.device,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind: 'session.stop_requested',
+      summary: 'Agent session stop requested',
+      detail: { sessionId: ses.id, reason: 'user' },
+      correlationId: ses.id,
+      dedupeKey: `session:${ses.id}:stop-requested:${Date.now()}`,
+    });
+  }
   res.json({ dispatched });
 });
 
@@ -1960,8 +2607,44 @@ app.post('/api/pf/start', requireAuth, async (req, res) => {
     return;
   }
   try {
-    res.json(await startForward(deviceId, rule));
+    // 只有真正新建转发时才写 started；重复 start 已存在规则不应产生重复事件
+    const status = await startForward(deviceId, rule, () => {
+      recordMachineEvent(getDbHandle(), {
+        deviceId,
+        actorType: 'user',
+        actorId: 'owner',
+        source: 'user',
+        kind: 'tunnel.forward.started',
+        riskLevel: 'medium',
+        summary: 'Port forward started',
+        detail: {
+          kind: rule.kind,
+          bindHost: rule.bindHost,
+          bindPort: rule.bindPort,
+          destHost: rule.destHost,
+          destPort: rule.destPort,
+          via: rule.via || '',
+        },
+      });
+    });
+    res.json(status);
   } catch (err) {
+    recordMachineEvent(getDbHandle(), {
+      deviceId,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind: 'tunnel.forward.error',
+      summary: 'Port forward failed',
+      detail: {
+        kind: rule.kind,
+        bindHost: rule.bindHost,
+        bindPort: rule.bindPort,
+        destHost: rule.destHost,
+        destPort: rule.destPort,
+        error: err instanceof Error ? err.message : 'Start failed',
+      },
+    });
     res.status(400).json({ error: err instanceof Error ? err.message : 'Start failed' });
   }
 });
@@ -1972,7 +2655,26 @@ app.post('/api/pf/stop', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Missing deviceId or rule' });
     return;
   }
-  res.json({ ok: stopForward(deviceId, rule) });
+  const stopped = stopForward(deviceId, rule);
+  if (stopped) {
+    recordMachineEvent(getDbHandle(), {
+      deviceId,
+      actorType: 'user',
+      actorId: 'owner',
+      source: 'user',
+      kind: 'tunnel.forward.stopped',
+      summary: 'Port forward stopped',
+      detail: {
+        kind: rule.kind,
+        bindHost: rule.bindHost,
+        bindPort: rule.bindPort,
+        destHost: rule.destHost,
+        destPort: rule.destPort,
+        via: rule.via || '',
+      },
+    });
+  }
+  res.json({ ok: stopped });
 });
 
 app.put('/api/snippets', requireAuth, (req, res) => {
@@ -2041,10 +2743,16 @@ app.post('/api/channels/:id/probe', requireAuth, async (req, res) => {
 
 /* ---------------- HTTP + WebSocket Server + Vite Integration ---------------- */
 async function startServer() {
+  try {
+    initLivingMemory();
+  } catch (err) {
+    console.warn('[living-memory] init failed:', err instanceof Error ? err.message : err);
+  }
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
+    try {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     const pathname = reqUrl.pathname;
     if (pathname !== '/ws/client' && pathname !== '/ws/ssh' && pathname !== '/ws/agent') {
@@ -2111,20 +2819,75 @@ async function startServer() {
             const cols = Math.max(20, Math.min(300, Number(msg.cols) || 80));
             const rows = Math.max(8, Math.min(120, Number(msg.rows) || 24));
             const dev = getDevicePublic(msg.deviceId);
+            const termId = `term_${crypto.randomBytes(6).toString('hex')}`;
+            const termStarted = Date.now();
+            let termOpened = false;
+            const markTerminalOpened = (transport: 'agent' | 'ssh') => {
+              if (termOpened || ws.readyState !== ws.OPEN) return;
+              termOpened = true;
+              recordMachineEvent(getDbHandle(), {
+                deviceId: msg.deviceId,
+                actorType: 'user',
+                actorId: 'owner',
+                source: 'user',
+                kind: 'terminal.opened',
+                summary: 'Terminal opened',
+                detail: { transport, connectionId: termId, cols, rows },
+                correlationId: termId,
+              });
+            };
             // 有 agent、又没有可用的 SSH 地址（例如 NAT 后面）时，终端走 agent 的本地 shell
             if (dev?.agentConnected && !dev.keyPath) {
-              if (!attachAgentTerminalSocket(ws, msg.deviceId, cols, rows)) {
+              if (
+                !attachAgentTerminalSocket(ws, msg.deviceId, cols, rows, () =>
+                  markTerminalOpened('agent'),
+                )
+              ) {
+                recordMachineEvent(getDbHandle(), {
+                  deviceId: msg.deviceId,
+                  actorType: 'system',
+                  actorId: 'terminal',
+                  source: 'server',
+                  kind: 'connection.error',
+                  summary: 'Terminal agent unavailable',
+                  detail: { transport: 'agent', code: 'agent_unavailable', message: 'agent unavailable' },
+                });
                 ws.send(JSON.stringify({ type: 'ssh:error', message: 'agent unavailable' }));
               }
             } else {
-              attachSshTerminalSocket(ws, msg.deviceId, cols, rows, broadcast);
+              // SSH 连接成功并分配 PTY 后才算真正 opened；连接失败只有 ssh:error
+              attachSshTerminalSocket(ws, msg.deviceId, cols, rows, broadcast, () =>
+                markTerminalOpened('ssh'),
+              );
             }
+            ws.once('close', () => {
+              if (!termOpened) return;
+              recordMachineEvent(getDbHandle(), {
+                deviceId: msg.deviceId,
+                actorType: 'system',
+                actorId: 'terminal',
+                source: 'server',
+                kind: 'terminal.closed',
+                summary: 'Terminal closed',
+                detail: { connectionId: termId, durationMs: Date.now() - termStarted },
+                correlationId: termId,
+                dedupeKey: `terminal:${msg.deviceId}:${termId}:closed`,
+              });
+            });
           } catch {
             ws.close(4003, 'Bad handshake');
           }
         });
       }
     });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  // 未匹配的 /api/* 返回 JSON 404，不能被 SPA 的 index.html 吞掉
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
   });
 
   if (process.env.NODE_ENV === 'production') {
@@ -2170,7 +2933,10 @@ async function startServer() {
         })
         .catch((err) => console.warn('[auto-import] failed:', err instanceof Error ? err.message : err));
     };
-    setTimeout(runAutoImport, 1500);
+    if (process.env.SINAN_DISABLE_AUTO_IMPORT !== '1') setTimeout(runAutoImport, 1500);
+    startEventMaintenance(getDbHandle());
+    startFactsScheduler(getDbHandle());
+    startKnowledgeMaintenance(getDbHandle());
     // hub 重启后重新拉起走 SSH stdio 的 agent
     setTimeout(() => {
       for (const d of listDevices()) {

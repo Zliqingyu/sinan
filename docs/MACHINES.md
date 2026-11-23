@@ -27,7 +27,7 @@
 5. **Facts / Knowledge / Events 严格分离。**
 6. **Agent 只能提议知识，不能写 approved。** 服务端强制，不能只靠前端隐藏按钮。
 7. **记录事件，不监视用户。** 不保存终端完整输出/屏幕内容。
-8. **不自动合并连接。** 歧义由用户确认；合并/拆分在服务层预留。
+8. **不自动合并连接。** 歧义由用户确认；v1 只支持保持分开（keep_separate），不做合并/拆分。
 
 ## 3. 身份模型
 
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS machines (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'unknown',
+  identity_strength TEXT NOT NULL DEFAULT 'unknown', -- strong | weak | unknown
   tags_json TEXT NOT NULL DEFAULT '[]',
   env TEXT NOT NULL DEFAULT '',
   policy_json TEXT NOT NULL DEFAULT '{}',
@@ -66,7 +67,7 @@ CREATE TABLE IF NOT EXISTS machine_identity_conflicts (
   candidate_machine_ids_json TEXT NOT NULL,
   detected_ms INTEGER NOT NULL,
   resolved_ms INTEGER,
-  resolution TEXT                       -- merge | keep_separate | dismissed
+  resolution TEXT                       -- keep_separate | dismissed（v1 不产生 merge）
 );
 
 ALTER TABLE devices ADD COLUMN machine_id TEXT NOT NULL DEFAULT '';
@@ -130,16 +131,11 @@ resolveDevice(deviceId: string): ResolveResult
 - 多候选或冲突进入 `needs_review`；
 - 不修改 `devices.data`；不改变普通 `resolveDevice` 的 weak-only 规则。
 
-### 3.4 合并与拆分（服务层预留，v1 不做 UI）
+### 3.4 身份冲突处理（v1 不合并/拆分）
 
-```ts
-mergeMachines(sourceId, targetId, opts)
-splitMachine(machineId, connectionIds, opts)
-```
+v1 **不提供** `mergeMachines` / `splitMachine`，也不预留实现代码。`machine_id` 一旦创建就不合并、不拆分；同一物理机被识别成两台机器时，产品选择“保持分开”，而不是自动改写历史。
 
-合并：更新 `devices.machine_id`；迁移 Facts/Knowledge/Events；`origin_machine_id` 保留原始归属；知识冲突不覆盖。拆分：按连接/标识重建；历史默认不改写，需用户显式确认。两者都事务化、可审计。
-
-`keep_separate` 不是“什么都不做”：它要把引起歧义的标识置为 `ambiguous`，记录原因和时间，并在机器详情里提示“该机器有一条身份标识存在歧义”。
+`keep_separate` 不是“什么都不做”：它把引起歧义的标识置为 `ambiguous`，记录原因和时间，并在机器详情/冲突列表中提示“该机器有一条身份标识存在歧义”。若未来确实需要合并，必须另立迁移、备份、人工确认和审计，不能作为普通 API 偷偷做。
 
 ## 4. Facts
 
@@ -221,6 +217,9 @@ CREATE TABLE IF NOT EXISTS machine_knowledge_index (
   status TEXT NOT NULL,
   risk TEXT NOT NULL,
   verified_ms INTEGER,
+  verified_by TEXT,
+  content_hash TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL,
   PRIMARY KEY (machine_id, path)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS machine_knowledge_fts USING fts5(
@@ -258,36 +257,56 @@ CREATE TABLE IF NOT EXISTS machine_events (
   id TEXT PRIMARY KEY,
   machine_id TEXT NOT NULL,
   origin_machine_id TEXT NOT NULL,
-  ts_ms INTEGER NOT NULL,
+  device_id TEXT NOT NULL DEFAULT '',
+  actor_type TEXT NOT NULL,             -- user | agent | system
+  actor_id TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,                 -- server | agent | user
+  trust TEXT NOT NULL,                  -- verified | reported
   kind TEXT NOT NULL,
-  source TEXT NOT NULL,
-  summary TEXT NOT NULL,
+  category TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info',
   risk_level TEXT NOT NULL DEFAULT 'low',
   approval_id TEXT,
   approved_by TEXT,
-  execution_result TEXT,
+  execution_result TEXT,                -- success | failed | denied | unknown
+  summary TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  correlation_id TEXT NOT NULL DEFAULT '',
+  occurred_ms INTEGER NOT NULL,
+  recorded_ms INTEGER NOT NULL,
+  time_source TEXT NOT NULL DEFAULT 'server',
+  dedupe_key TEXT NOT NULL DEFAULT '',
   retention_days INTEGER NOT NULL DEFAULT 90,
-  retain_until_ms INTEGER,              -- 用户显式延长保留时写入
-  meta_json TEXT NOT NULL DEFAULT '{}'
+  retain_until_ms INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_events_machine ON machine_events(machine_id, ts_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_machine_events_timeline
+  ON machine_events(machine_id, occurred_ms DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_machine_events_category
+  ON machine_events(machine_id, category, occurred_ms DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_machine_events_dedupe
+  ON machine_events(machine_id, dedupe_key) WHERE dedupe_key <> '';
 ```
 
 - 风险等级由可信执行上下文传入（`PendingDeviceAction` 携带 `riskLevel / approvalId / approvedBy / executionResult`），不从命令字符串猜。
 - 被拒绝的危险操作也记录审计（`denied`）。
 - 脱敏两道：结构化字段白名单 + 文本正则兜底（password/token/secret/api_key/authorization → `***`）。
 - env dump、文件内容、私钥、终端全文永不落库。
-- 保留：普通事件 90 天；high/critical 审计 365 天，用户可延长；手动清空需询问是否包含审计。
+- 保留：普通事件 90 天；high/critical 审计 365 天（`retain_until_ms` 可延长，Step 2 暂无 UI/API）；手动清空只删普通事件，high/critical 始终保留，当前没有“包含审计”选项。
 - 清理条件**必须用事件时间 + 保留期限**，不能只按写入时间：
 
 ```sql
 DELETE FROM machine_events
-WHERE ts_ms < :now_ms - retention_days * 86400000
+WHERE occurred_ms < :now_ms - retention_days * 86400000
   AND (retain_until_ms IS NULL OR retain_until_ms < :now_ms);
 ```
 
 - 用户显式延长（`retain_until_ms`）的记录在期限内不删。
-- **清理操作自身要留审计**：写一条 `kind='maintenance', source='system', retention_days=365` 的事件，记录清理时间、删除条数、是否包含审计记录；审计系统不能无法解释自己的数据变化。
+- **清理操作自身要留审计**：写一条 `kind='system.events_cleared', actor_type='system', retention_days=365` 的事件，记录清理时间与删除条数。
+- Step 2 实现：启动后 5 秒与每 6 小时清理一次；手动清理 `POST /api/machines/:id/events/clear` 需要 `confirm:true`，仅 PC 端；只删普通 Machine Events，high/critical 审计保留至 365 天；不碰旧 audits / connLogs。手动清理同样尊重未到期的 `retain_until_ms`。
+- 审批事件语义：`approval.proposed` 只由 Agent 上报（reported）；`approval.requested` 只在服务端真正创建审批记录后写（verified）；`approval.answered` 在用户/策略实际处置后写。`execution.*.requested` 表示执行意图，不等同于审批记录。
+- 会话事件：`session.created` 在创建会话时写；`session.started` 只在 `/exec` 成功派发给 Agent 后写，且同一会话只记一次，避免“创建了但没启动”被记成已启动，也避免多轮 prompt 重复记 started。
+- Agent 事件限流：每台机器每分钟最多写入 600 条、每天最多 50,000 条 Agent 来源事件，超出部分丢弃并告警；普通服务端事件不受此限制。
+- 不记录完整命令文本；只记录操作类型、工具名、风险、审批关系、结果、退出码和耗时。
 
 ## 7. 迁移与回滚
 
@@ -302,6 +321,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 - 回填只写新列，不覆盖 `devices.data`。
 - **Schema Migration 与功能开关分离**：`machineLayerEnabled` 只控制运行时行为，不影响迁移执行。
 - **迁移失败时旧功能必须可用**：迁移与回填整体回滚后 `devices.machine_id` 列不存在；`upsertDevice()` 通过显式 schema 能力探测回退到旧版 `INSERT OR REPLACE`，设备配对、重连、更新不受影响。不使用“捕获所有 SQL 异常后重试”的方式掩盖问题。
+- **事件迁移独立事务**：`2026-11-machine-03` 在 Step 1 事务提交后单独执行；事件表建表/校验失败只关闭事件层，Step 1 的身份解析与回填保持可用。
 - 状态写入与 Schema/回填在同一事务内提交，避免出现“已经提交但状态标 failed”的不一致。
 
 | 操作 | 开关关闭时 |
@@ -313,6 +333,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 | Knowledge 修改 | 停止（读取可用） |
 | 旧 Devices 系统 | 完全正常 |
 
+- **单实例约束**：一个 `SINAN_DATA_DIR` 只允许一个 Hub 进程。启动时获取 `.sinan.lock`（PID + 时间），第二个进程直接拒绝启动；崩溃留下的 stale lock 在确认 PID 不存在后回收。不同 `SINAN_DATA_DIR`（开发/生产）可以并行。
 - 物理清理作为以后单独的维护脚本，执行前备份。
 
 迁移清单：
@@ -321,8 +342,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 |---|---|
 | `2026-11-machine-01` | machines / machine_identifiers / schema_migrations；devices.machine_id 列与索引 |
 | `2026-11-machine-02` | 身份回填（幂等，事务） |
-| `2026-11-machine-03` | machine_facts / machine_events / knowledge index / FTS |
-| `2026-11-machine-04` | 事件写入点接入 |
+| `2026-11-machine-03` | machine_events / 索引 / 事件写入点接入（Step 2 已实现） |
+| `2026-11-machine-04` | machine_facts（Step 4 已实现） |
+| `2026-11-machine-05` | knowledge index / FTS / dirty（Step 3 已实现） |
 
 ## 8. API
 
@@ -334,13 +356,19 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 | POST | `/api/machines/:id/collect` | 手动采集 |
 | GET | `/api/machines/:id/facts?section=` | 最新有效事实 |
 | GET | `/api/machines/:id/events` | 时间线 |
-| POST | `/api/machines/:id/events/clear` | 清理（可含审计） |
+| POST | `/api/machines/:id/events/clear` | 清理 Machine Events（confirm，仅 PC） |
+| POST | `/api/machines/:id/purge` | 显式删除机器及知识/Facts/Events/身份（confirm） |
 | GET | `/api/machines/:id/knowledge?q=` | 知识检索 |
+| GET | `/api/machines/:id/knowledge/content?path=` | 读取知识正文（审核/预览） |
 | POST | `/api/machines/:id/knowledge` | 创建/更新（只到 proposed，需 `base_hash`） |
 | POST | `/api/machines/:id/knowledge/:path/approve` | 用户确认（唯一能产生 approved 的接口） |
+| POST | `/api/machines/:id/knowledge/:path/archive` | 归档知识 |
+| DELETE | `/api/machines/:id/knowledge/:path` | 删除知识 |
 | POST | `/api/machines/:id/knowledge/rebuild` | 重建索引 |
+| GET | `/api/machines/inbox` | 待审核知识 / 冲突汇总 |
+| GET | `/api/machines/:id/brief?q=` | Agent 机器上下文预览 |
 | GET | `/api/machines/conflicts` | 身份冲突列表 |
-| POST | `/api/machines/conflicts/:id/resolve` | 用户确认合并/保持分开 |
+| POST | `/api/machines/conflicts/:id/resolve` | 用户确认保持分开（v1 仅 keep_separate） |
 | GET | `/api/machines/resolve?deviceId=` | device → machine（含 needs_review） |
 
 旧 `/api/devices/*` 行为不变。
@@ -375,15 +403,15 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 server/machine/
   migrations.ts
   identity.ts
-  registry.ts
-  merge.ts
+  registry.ts              # machine list/dossier/PATCH/冲突列表
   facts/
-    index.ts
-    collectors/{system,storage,network,services,containers,gpu}.ts
-    scheduler.ts
+    index.ts               # 快照、保留、调度、transport runner
+    collectors.ts          # system/storage/network/services/containers/gpu
   knowledge.ts
   knowledgePaths.ts
   events.ts
+  eventTypes.ts
+  agentEvents.ts
   redact.ts
   context.ts
   tools.ts
@@ -407,7 +435,7 @@ Step 5 最后做：身份、知识、事件不可靠时接入 Agent 只会放大
 
 - 身份：同 hostname 不同机器不合并；指纹新增不改 id；旧数据升级不断历史；重复回填幂等；**多标识指向不同机器必须 needs_review**；weak-only 不自动绑定；**UNIQUE 冲突被捕获并生成冲突记录**；keep_separate 后标识变 ambiguous 且不再自动解析。
 - 迁移：事务失败回滚；开关关闭时不写库。
-- 事件：风险来自审批上下文；拒绝危险操作有审计；脱敏覆盖 password/token；**清理按 ts_ms + retention_days 计算**；`retain_until_ms` 未到期不删；**清理本身写审计事件**。
+- 事件：风险来自审批上下文；拒绝危险操作有审计；脱敏覆盖 password/token；**清理按 occurred_ms + retention_days 计算**；`retain_until_ms` 未到期不删；**清理本身写审计事件**。
 - 知识：路径穿越、符号链接、绝对路径拒绝；Agent approved 被强制 proposed；FTS 重建一致。
 - 事实：失败分类；过期由 expires 计算；**超时不清空 latest_valid**。
 - 简报：observed / known / inferred 标签正确；推断不会被当作 approved 知识注入。
@@ -417,7 +445,9 @@ Step 5 最后做：身份、知识、事件不可靠时接入 Agent 只会放大
 - 不做监控系统、CMDB、终端录屏。
 - 不提前做 Hub 联邦 / E2E 中继。
 - 设备列表暂不改为机器列表。
-- v1 不提供合并/拆分 UI。
+- v1 不提供合并/拆分 UI，也不提供 merge/split 服务层实现。
+- **不做 RAG**：不做 embedding、向量库、PDF/Word 文档切块、通用文档知识库；Knowledge 只做 Markdown + FTS5 关键词索引。
+- **不做机器知识专用备份/生命周期/自动清理**：Knowledge 留在 `data/machines/`；删除连接不自动删除知识；需要时手动备份 `data/`。Facts 可重新采集，Events 只在需要审计时备份。
 
 ## 14. 决策记录
 
@@ -425,14 +455,20 @@ Step 5 最后做：身份、知识、事件不可靠时接入 Agent 只会放大
 |---|---|
 | machine_id | 创建后永不变；指纹只作 identifier |
 | hostname | 弱线索，不单独作身份 |
-| Knowledge | Markdown 真相源，FTS 可重建 |
+| Knowledge | Markdown 真相源，FTS5 关键词索引可重建；**不做 RAG / 向量检索 / 文档切块**；不做专用备份/生命周期/自动清理 |
 | Facts | SQLite 快照，带 observed/expires，失败分类 |
 | Events | 90 天；high/critical 365 天；风险由审批传入 |
 | 回滚 | 逻辑开关优先 |
 | 知识写入 | 服务端强制 origin/status；Agent 只能 proposed |
 | 迁移失败兼容 | schema 能力探测回退旧版 upsert；旧功能不阻塞 |
 | Agent 身份文件 | 临时文件 + 原子发布；损坏/不可读显式告警并退回 legacy 身份（不上报 agentNodeId，不算 strong） |
-| 合并/拆分 | 服务层预留，冲突不覆盖 |
+| 合并/拆分 | v1 不做；冲突只 keep_separate，不覆盖历史 |
 | 标识冲突 | 捕获 UNIQUE 冲突生成记录；keep_separate 置 ambiguous 并排除自动解析 |
-| 事件清理 | 按 ts_ms + retention_days；尊重 retain_until；清理留审计 |
+| 事件清理 | 按 occurred_ms + retention_days；尊重 retain_until；清理留审计 |
+| Step 2 状态 | Machine Events 已实现：注册表/写入/查询/去重/清理/API；独立迁移事务；不做 UI 与历史回填 |
+| Step 3 状态 | Knowledge 已实现：安全路径、原子写、frontmatter、FTS/rebuild/dirty、approve/archive/delete、编辑/新建 UI；Agent 只能 proposed |
+| Step 4 状态 | Facts 已实现：6 个 Linux 收集器、失败分类、latest_valid/latest_attempt、6h 调度、API；按 Agent 优先/SSH 回退执行固定命令 |
+| Step 5 状态 | Agent 已接入：StandaloneSession.machineId、三级 Brief、machine_get/facts/knowledge_search/note_propose；未绑定机器不暴露工具，绑定后 computer_* 限制在该机器 |
+| UI 状态 | DevicesTab 设备详情 Machine 标签页：连接/事实/知识/事件 + 采集 + 事实历史/完整详情 + 知识搜索/新建/编辑/预览/通过/归档/删除 + 元数据编辑 + Agent Brief 预览 + 索引重建/事件清理/机器 purge + 未绑定手动绑定 + 身份冲突“保持分开”；设备列表有待处理收件箱和本机-only 引导；独立机器列表/合并拆分 UI 仍属 v1 非目标 |
+| 多开 | 一个 data 目录一个 Hub 进程；`.sinan.lock` 拒绝第二个进程，不同 data 目录可并行 |
 | 简报可信度 | observed / known / inferred 三态标注，推断不得写成事实 |

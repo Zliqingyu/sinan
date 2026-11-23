@@ -13,6 +13,8 @@ import {
   upsertDevice,
 } from './db.ts';
 import { backfillUnboundDevices } from './machine/identity.ts';
+import { collectSshFingerprint } from './machine/fingerprints.ts';
+import { recordMachineEvent } from './machine/events.ts';
 import { getMachineInitStatus, isMachineLayerEnabled } from './machine/migrations.ts';
 import { discoverNetwork } from './discovery.ts';
 import { discoverSshConfig } from './sshConfig.ts';
@@ -119,7 +121,7 @@ function buildDevice(c: Candidate, keyPath: string, latencyMs: number): Device {
   const slug = deviceSlug(c.name);
   return {
     id: `auto-${c.source}-${slug}`,
-    machineId: `m_auto_${slug}`,
+    machineId: '',
     name: c.name,
     os: 'Linux',
     arch: 'x86_64',
@@ -252,6 +254,11 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
     const device = buildDevice(c, probe.key, Math.max(1, Date.now() - started));
     device.remoteHostname = probe.hostname;
     upsertDevice(device, { isReal: true });
+    try {
+      await collectSshFingerprint(device.id);
+    } catch {
+      // 指纹采集失败不影响自动导入
+    }
     devices.push(device);
     existingNames.add(normalizeHostName(c.name));
     existingNames.add(remoteName);
@@ -264,6 +271,22 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
     const db = getDbHandle();
     if (getMachineInitStatus().status === 'ok' && isMachineLayerEnabled(db)) {
       backfillUnboundDevices(db);
+      const linkedNames = new Set([...report.imported, ...report.merged]);
+      if (linkedNames.size) {
+        for (const d of listDevices()) {
+          if (!linkedNames.has(d.name)) continue;
+          recordMachineEvent(db, {
+            deviceId: d.id,
+            actorType: 'system',
+            actorId: 'auto-import',
+            source: 'server',
+            kind: 'identity.connection_linked',
+            summary: 'Connection linked by auto-import',
+            detail: { linkSource: 'auto-import', hostname: d.remoteHostname || d.name },
+            dedupeKey: `link:${d.id}:auto-import`,
+          });
+        }
+      }
     }
   } catch (err) {
     console.warn(

@@ -15,6 +15,7 @@ import {
   FolderPlus,
   Plus,
   RefreshCw,
+  Server,
   Shield,
   Stethoscope,
   Terminal,
@@ -44,6 +45,7 @@ import type {
   SnippetItem,
 } from '../types/sinan';
 import { apiFetch, getAuthToken } from '../utils/apiClient';
+import { MachinePanel } from './device/MachinePanel';
 import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
 import { AddDeviceView } from './device/AddDeviceView';
 
@@ -213,9 +215,50 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
   const en = lang === 'en';
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [inbox, setInbox] = useState<{
+    items: Array<{ machineId: string; name: string; pendingKnowledge: number; conflicts: number }>;
+    pendingKnowledge: number;
+    conflicts: number;
+  } | null>(null);
+  const [machinesOpen, setMachinesOpen] = useState(false);
+  const [machinesList, setMachinesList] = useState<
+    Array<{
+      id: string;
+      name: string;
+      role: string;
+      identityStrength: string;
+      deviceCount: number;
+    }>
+  >([]);
   const [longPressDev, setLongPressDev] = useState<Device | null>(null);
   const lpTimer = useRef<number | null>(null);
   const lpFired = useRef(false);
+
+  useEffect(() => {
+    if (route.view !== 'list') return;
+    void apiFetch<{
+      items: Array<{ machineId: string; name: string; pendingKnowledge: number; conflicts: number }>;
+      pendingKnowledge: number;
+      conflicts: number;
+    }>('/api/machines/inbox')
+      .then(setInbox)
+      .catch(() => setInbox(null));
+  }, [route.view]);
+
+  const openMachines = () => {
+    setMachinesOpen(true);
+    void apiFetch<{
+      machines: Array<{
+        id: string;
+        name: string;
+        role: string;
+        identityStrength: string;
+        deviceCount: number;
+      }>;
+    }>('/api/machines')
+      .then((r) => setMachinesList(r.machines || []))
+      .catch(() => setMachinesList([]));
+  };
 
   // Add device state
   // Detail state
@@ -735,7 +778,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           </div>
 
           {/* 5-Tab Segmented Switch */}
-          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl" style={{ background: 'var(--input)' }} role="tablist">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl" style={{ background: 'var(--input)' }} role="tablist">
             {(
               [
                 ['over', en ? 'Info' : '概览'],
@@ -743,6 +786,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 ['sessions', en ? 'Sessions' : '会话'],
                 ['files', en ? 'Files' : '文件'],
                 ['sec', en ? 'Security' : '安全'],
+                ['machine', en ? 'Machine' : '机器'],
               ] as const
             ).map(([k, label]) => {
               const active = section === k;
@@ -1635,6 +1679,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
           )}
 
+          {section === 'machine' && (
+            <MachinePanel
+              key={dev.machineId}
+              machineId={dev.machineId}
+              lang={lang}
+              onToast={onToast}
+              onPurged={onBack}
+              deviceId={dev.id}
+              onBound={(machineId) => onUpdateDevice(dev.id, (d) => ({ ...d, machineId }))}
+            />
+          )}
+
           {section === 'sec' && (
             isLocalHost ? (
               <div className="rounded-2xl border p-4 text-[13px]" style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}>
@@ -2463,17 +2519,77 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           </button>
         }
         right={
-          <button
-            type="button"
-            onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
-            aria-label={en ? 'Add device' : '添加设备'}
-            className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-            style={{ color: 'var(--accent)' }}
-          >
-            <Plus className="w-[22px] h-[22px]" />
-          </button>
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={openMachines}
+              aria-label={en ? 'Machines' : '机器列表'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--fg-2)' }}
+            >
+              <Server className="w-[20px] h-[20px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
+              aria-label={en ? 'Add device' : '添加设备'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              <Plus className="w-[22px] h-[22px]" />
+            </button>
+          </div>
         }
       />
+
+      <BottomSheet
+        open={machinesOpen}
+        title={en ? 'Machines' : '机器列表'}
+        lang={lang}
+        onClose={() => setMachinesOpen(false)}
+      >
+        <div className="space-y-2">
+          {machinesList.map((m) => {
+            const dev = devices.find((d) => d.machineId === m.id);
+            const pending = inbox?.items.find((i) => i.machineId === m.id);
+            return (
+              <div key={m.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--divider)' }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[13px] truncate" style={{ color: 'var(--fg)' }}>{m.name}</div>
+                    <div className="text-[11px] truncate font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
+                      {m.id} · {m.role || 'unknown'} · {m.identityStrength}
+                    </div>
+                    <div className="text-[11px] mt-1" style={{ color: 'var(--fg-3)' }}>
+                      {m.deviceCount} {en ? 'connection(s)' : '个连接'}
+                      {pending?.pendingKnowledge ? ` · ${pending.pendingKnowledge} ${en ? 'proposed' : '待审'}` : ''}
+                      {pending?.conflicts ? ` · ${pending.conflicts} ${en ? 'conflicts' : '冲突'}` : ''}
+                    </div>
+                  </div>
+                  {dev && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMachinesOpen(false);
+                        onNavigate({ tab: 'devices', view: 'detail', id: dev.id, section: 'machine' });
+                      }}
+                      className="shrink-0 min-h-[34px] px-3 rounded-lg border text-[12px] cursor-pointer"
+                      style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
+                    >
+                      {en ? 'Open' : '查看'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!machinesList.length && (
+            <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'No machines yet.' : '还没有机器。'}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
 
       <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
         <div className="max-w-6xl mx-auto w-full space-y-3">
@@ -2494,6 +2610,83 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </button>
           </div>
         )}
+
+        {inbox && (inbox.pendingKnowledge > 0 || inbox.conflicts > 0) && (
+          <div className="rounded-2xl border p-3.5 space-y-2" style={{ background: 'var(--raised)', borderColor: 'var(--warn)' }}>
+            <div className="text-[12.5px] font-medium" style={{ color: 'var(--fg)' }}>
+              {en ? 'Needs review' : '待处理'}
+              <span className="ml-1.5 font-mono-tabular" style={{ color: 'var(--warn)' }}>
+                {inbox.pendingKnowledge > 0 ? `${inbox.pendingKnowledge} ${en ? 'knowledge' : '条知识'}` : ''}
+                {inbox.pendingKnowledge > 0 && inbox.conflicts > 0 ? ' · ' : ''}
+                {inbox.conflicts > 0 ? `${inbox.conflicts} ${en ? 'conflicts' : '个冲突'}` : ''}
+              </span>
+            </div>
+            {inbox.items.slice(0, 4).map((item) => {
+              const dev = devices.find((d) => d.machineId === item.machineId);
+              return (
+                <div
+                  key={item.machineId}
+                  role={dev ? 'button' : undefined}
+                  tabIndex={dev ? 0 : undefined}
+                  onClick={() => {
+                    if (dev) onNavigate({ tab: 'devices', view: 'detail', id: dev.id, section: 'machine' });
+                  }}
+                  onKeyDown={(e) => {
+                    if (dev && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onNavigate({ tab: 'devices', view: 'detail', id: dev.id, section: 'machine' });
+                    }
+                  }}
+                  className={`flex items-center justify-between gap-2 text-[12px] ${dev ? 'cursor-pointer' : ''}`}
+                >
+                  <span className="truncate" style={{ color: 'var(--fg-2)' }}>{item.name}</span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span style={{ color: 'var(--fg-3)' }}>
+                      {item.pendingKnowledge ? `${item.pendingKnowledge} ${en ? 'proposed' : '待审'}` : ''}
+                      {item.pendingKnowledge && item.conflicts ? ' · ' : ''}
+                      {item.conflicts ? `${item.conflicts} ${en ? 'conflict' : '冲突'}` : ''}
+                    </span>
+                    {dev && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate({ tab: 'devices', view: 'detail', id: dev.id, section: 'machine' })}
+                        className="min-h-[30px] px-2.5 rounded-lg border text-[11.5px] cursor-pointer"
+                        style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
+                      >
+                        {en ? 'Open' : '查看'}
+                      </button>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {devices.length > 0 &&
+          devices.every((d) => d.id === LOCAL_HOST_ID || d.id === 'local') &&
+          channelFilter === 'all' && (
+            <div className="rounded-2xl border p-3.5 flex items-center gap-3" style={{ background: 'var(--accent-weak)', borderColor: 'var(--accent)' }}>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Only this computer is connected' : '目前只连接了本机'}
+                </div>
+                <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--fg-2)' }}>
+                  {en
+                    ? 'Add another computer to run commands, open terminals, and build machine knowledge.'
+                    : '连接另一台电脑后，才能远程执行、开终端、积累机器知识。'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
+                className="shrink-0 min-h-[40px] px-3 rounded-xl font-semibold text-[12.5px] cursor-pointer"
+                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+              >
+                <Plus className="w-4 h-4 inline -mt-0.5" /> {en ? 'Add device' : '添加设备'}
+              </button>
+            </div>
+          )}
 
         {filteredDevices.length ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 md:gap-3">
