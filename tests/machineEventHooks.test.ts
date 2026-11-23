@@ -360,3 +360,20 @@ test('白名单外只读阻断带 .. 的绝对路径', () => {
     /outside the allowed directories/,
   );
 });
+
+test('没有绝对工作目录时白名单外只读拒绝绝对写入', () => {
+  const guarded = device('guarded-home-only');
+  guarded.sec = { extExec: true, roOutside: true, revoked: false };
+  guarded.workdirs = ['~'];
+  db.upsertDevice(guarded, { isReal: true });
+  assert.throws(
+    () =>
+      createPendingDeviceAction({
+        deviceId: guarded.id,
+        kind: 'write_file',
+        path: '/tmp/escape.txt',
+        content: 'x',
+      }),
+    /outside the allowed directories/,
+  );
+});

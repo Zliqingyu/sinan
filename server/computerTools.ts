@@ -398,7 +398,7 @@ function isOutsideWorkdirs(dev: Device, target: string): boolean {
   const roots = (dev.workdirs || []).filter(
     (w) => w && (w.startsWith('/') || /^[A-Za-z]:[\\/]/.test(w) || w.startsWith('\\\\')),
   );
-  if (!roots.length) return false;
+  if (!roots.length) return true;
   return !roots.some((root) => {
     const clean = root.replace(/[\\/]+$/, '');
     return value === clean || value.startsWith(clean + (clean.includes('\\') ? '\\' : '/'));

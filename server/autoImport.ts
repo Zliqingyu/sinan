@@ -134,7 +134,7 @@ function buildDevice(c: Candidate, keyPath: string, latencyMs: number): Device {
     port: String(c.port),
     keyId: '',
     keyPath,
-    workdirs: [`/home/${c.user}`],
+    workdirs: [c.user === 'root' ? '/root' : `/home/${c.user}`],
     manual: true,
     isReal: true,
     agentConnected: false,
