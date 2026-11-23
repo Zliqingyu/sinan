@@ -11,6 +11,7 @@ export function buildToolSpecs(opts: {
   webSearch: boolean;
   allowComputer: boolean;
   mcp: boolean;
+  machine?: boolean;
 }): ToolSpec[] {
   const specs: ToolSpec[] = [];
 
@@ -233,6 +234,61 @@ export function buildToolSpecs(opts: {
             arguments: { type: 'object', description: 'Arguments object for the tool.' },
           },
           required: ['server', 'tool'],
+        },
+      },
+    );
+  }
+
+  if (opts.machine) {
+    specs.push(
+      {
+        name: 'machine_get',
+        description:
+          'Read the registry record of the machine bound to this chat: identity, role, tags, policy, and connections. Use machine_facts for observations. Read-only.',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'machine_facts',
+        description:
+          'Read the latest observed facts for the bound machine. Facts are collected read-only; latest_valid may be stale, while latest_attempt may be a failure. Use [observed] when citing.',
+        parameters: {
+          type: 'object',
+          properties: {
+            section: {
+              type: 'string',
+              enum: ['system', 'storage', 'network', 'services', 'containers', 'gpu'],
+              description: 'Optional section; omit for all sections.',
+            },
+          },
+        },
+      },
+      {
+        name: 'machine_knowledge_search',
+        description:
+          'Search approved machine knowledge (Markdown source of truth). Proposed knowledge is never returned here. Use [known] when citing.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Search keywords (Chinese or English).' },
+            limit: { type: 'number', description: 'Maximum results (1-10, default 5).' },
+          },
+          required: ['query'],
+        },
+      },
+      {
+        name: 'machine_note_propose',
+        description:
+          'Propose a machine knowledge note. The server always stores it as origin=agent, status=proposed; it is not approved knowledge and must not be described as confirmed. The user must approve it separately.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Safe relative .md path, e.g. notes/disk-growth.md.' },
+            title: { type: 'string', description: 'Short note title.' },
+            content: { type: 'string', description: 'Markdown body. Do not include secrets or full command output.' },
+            risk: { type: 'string', enum: ['normal', 'dangerous'], description: 'Use dangerous for risky runbook steps.' },
+            base_hash: { type: 'string', description: 'Required when updating an existing file; use the hash returned by a previous read.' },
+          },
+          required: ['path', 'content'],
         },
       },
     );

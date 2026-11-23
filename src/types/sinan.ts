@@ -308,6 +308,7 @@ export interface PendingDeviceAction {
   preview?: string;
   reason?: string;
   status: 'pending' | 'running' | 'done' | 'failed' | 'rejected';
+  riskLevel?: 'low' | 'medium' | 'high' | 'critical';
   output?: string;
   exitCode?: number | null;
   createdAt: string;
@@ -376,6 +377,7 @@ export interface StandaloneSession {
   webSearch: boolean;
   companionMode?: boolean;
   targetDeviceId?: string;
+  machineId?: string;
   temperature?: number;
   updatedAt: string;
   messages: StandaloneMessage[];
@@ -406,7 +408,7 @@ export interface AppPrefs {
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';
-export type DetailSection = 'over' | 'agents' | 'sessions' | 'files' | 'sec';
+export type DetailSection = 'over' | 'agents' | 'sessions' | 'files' | 'sec' | 'machine';
 
 export type RouteState =
   | { tab: 'devices'; view: 'list' }

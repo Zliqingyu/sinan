@@ -37,7 +37,10 @@ import { summarizeForContext } from './contextSummary.ts';
 import { anthropicAuthHeaders, gatewayBearer, gatewaySessionHeaders, normalizeBase } from './gateway.ts';
 import { executeChatTool, writeSse } from './chatTools.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
-import { getKv, getProviderInternal, getStandaloneSession, upsertProvider, upsertStandaloneSession } from './db.ts';
+import { getDbHandle, getKv, getProviderInternal, getStandaloneSession, upsertProvider, upsertStandaloneSession } from './db.ts';
+import { machineExists, resolveDevice } from './machine/identity.ts';
+import { isMachineLayerEnabled } from './machine/migrations.ts';
+import { buildMachineBrief } from './machine/context.ts';
 import { estimateTokens, modelContextTokens, parseImageAttachments } from './textUtils.ts';
 import {
   getAgentContext,
@@ -237,6 +240,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     history = [],
     sessionId = '',
     lang = 'zh',
+    machineId = '',
   } = req.body as {
     providerId: string;
     modelId: string;
@@ -250,6 +254,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     history?: StandaloneMessage[];
     sessionId?: string;
     lang?: 'zh' | 'en';
+    machineId?: string;
   };
 
   const clientPlatform: 'pc' | 'mobile' =
@@ -278,6 +283,22 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   const base = normalizeBase(validatedBase.toString());
   const lastUserMsg = [...history].reverse().find((m) => m.role === 'user')?.content || '';
 
+  // 机器绑定：显式 machineId > 当前目标设备解析出的机器 > 已保存会话。
+  // 用户在会话设置里改目标设备时，机器绑定应跟着目标走，而不是被旧会话锁死。
+  let boundMachineId = typeof machineId === 'string' ? machineId.trim() : '';
+  let targetMachineId = '';
+  if (targetDeviceId) {
+    const resolved = resolveDevice(getDbHandle(), targetDeviceId);
+    if (resolved.status === 'resolved') targetMachineId = resolved.machineId;
+  }
+  if (!boundMachineId) boundMachineId = targetMachineId;
+  if (!boundMachineId && sessionId) {
+    boundMachineId = getStandaloneSession(sessionId)?.machineId || '';
+  }
+  if (boundMachineId && !machineExists(getDbHandle(), boundMachineId)) {
+    boundMachineId = '';
+  }
+
   const { systemBlock: companionBlock } = companionMode
     ? wakeAndBuildCompanionPrompt(lastUserMsg, lang)
     : { systemBlock: '' };
@@ -299,6 +320,11 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         .filter(Boolean)
         .join('\n')
     : '';
+
+  const machineBrief = boundMachineId
+    ? buildMachineBrief(getDbHandle(), boundMachineId, lastUserMsg, lang)
+    : '';
+  const machineContextBlock = [computerSummaryBlock, machineBrief].filter(Boolean).join('\n\n');
 
   const contextOverride = provider.models.find((m) => m.id === modelId)?.contextWindow;
   let historyForModel: StandaloneMessage[] = history;
@@ -347,6 +373,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
               webSearch: Boolean(webSearch),
               companionMode: Boolean(companionMode),
               targetDeviceId,
+              machineId: boundMachineId || undefined,
               temperature,
               updatedAt: '刚刚',
               messages: [],
@@ -377,7 +404,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     historyForModel,
     systemPrompt,
     companionBlock,
-    computerSummaryBlock,
+    machineContextBlock,
     deepThinking,
     webSearch,
     modelId,
@@ -408,6 +435,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     webSearch: Boolean(webSearch),
     allowComputer: true,
     mcp: listMcpServers().some((srv) => srv.enabled),
+    machine: Boolean(boundMachineId) && isMachineLayerEnabled(getDbHandle()),
   });
 
   const collectedSources: WebSource[] = [];
@@ -439,6 +467,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         webSearch: Boolean(webSearch),
         companionMode: Boolean(companionMode),
         targetDeviceId,
+        machineId: boundMachineId || undefined,
         temperature,
         updatedAt: '刚刚',
         messages: [],
@@ -450,6 +479,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       ...serverSes,
       providerId,
       modelId,
+      machineId: boundMachineId || serverSes.machineId,
       updatedAt: '刚刚',
       messages: [
         ...serverSes.messages,
@@ -697,6 +727,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             provider,
             modelId,
             clientPlatform,
+            boundMachineId || undefined,
           );
           loopMessages.push({
             role: 'tool',
@@ -889,6 +920,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             provider,
             modelId,
             clientPlatform,
+            boundMachineId || undefined,
           );
           toolResults.push({
             type: 'tool_result',
@@ -1048,6 +1080,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             provider,
             modelId,
             clientPlatform,
+            boundMachineId || undefined,
           );
           inputItems.push({
             type: 'function_call_output',
@@ -1203,6 +1236,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           provider,
           modelId,
           clientPlatform,
+          boundMachineId || undefined,
         );
         let parsedResp: Record<string, unknown> = { result: resultStr };
         try {

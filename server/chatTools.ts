@@ -15,7 +15,14 @@ import {
   readComputerFile,
   resolvePendingDeviceAction,
 } from './computerTools.ts';
-import { getKv } from './db.ts';
+import { getDbHandle, getKv, listDevices } from './db.ts';
+import { resolveDevice } from './machine/identity.ts';
+import {
+  machineToolFacts,
+  machineToolGet,
+  machineToolKnowledgeSearch,
+  machineToolNotePropose,
+} from './machine/tools.ts';
 import {
   getAgentContext,
   getAgentGitStatus,
@@ -108,10 +115,40 @@ function toolDisplayLabel(name: string, args: Record<string, unknown>, lang: 'zh
       return en ? `Request Write: ${String(args.path || '')}` : `申请写入文件：${String(args.path || '')}`;
     case 'computer_run_agent':
       return en ? `Run ${String(args.agent || 'agent')}: ${String(args.prompt || '')}` : `让电脑上的 ${String(args.agent || 'agent')} 执行：${String(args.prompt || '')}`;
+    case 'machine_get':
+      return en ? 'Read machine registry' : '读取机器档案';
+    case 'machine_facts':
+      return en ? `Read facts: ${String(args.section || 'all')}` : `读取机器事实：${String(args.section || '全部')}`;
+    case 'machine_knowledge_search':
+      return en ? `Search machine knowledge: ${String(args.query || '')}` : `检索机器知识：${String(args.query || '')}`;
+    case 'machine_note_propose':
+      return en ? `Propose knowledge: ${String(args.title || args.path || '')}` : `提交知识提案：${String(args.title || args.path || '')}`;
     default:
       return name;
   }
 }
+function resolveDeviceMachineId(devId: string): string | null {
+  if (!devId) return null;
+  const direct = resolveDevice(getDbHandle(), devId);
+  if (direct.status === 'resolved') return direct.machineId;
+  const matches = listDevices().filter((d) => d.id === devId || d.name === devId);
+  if (matches.length === 1) {
+    const resolved = resolveDevice(getDbHandle(), matches[0].id);
+    if (resolved.status === 'resolved') return resolved.machineId;
+  }
+  return null;
+}
+
+/** 会话绑定机器后，computer_* 默认只能操作该机器；跨机器/批量需显式不绑定机器。 */
+function machineScopeError(boundMachineId: string | undefined, devId: string): string | null {
+  if (!boundMachineId) return null;
+  if (!devId) return 'machine_device_required';
+  if (devId === '*' || devId.toLowerCase() === 'all') return 'machine_batch_not_allowed';
+  const machineId = resolveDeviceMachineId(devId);
+  if (machineId !== boundMachineId) return 'device_outside_bound_machine';
+  return null;
+}
+
 export async function executeChatTool(
   name: string,
   args: Record<string, unknown>,
@@ -125,6 +162,7 @@ export async function executeChatTool(
   provider: ApiProviderConfig,
   modelId: string,
   clientPlatform: 'pc' | 'mobile' = 'pc',
+  boundMachineId?: string,
 ): Promise<string> {
   const toolId = `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const evt: ChatToolEvent = {
@@ -281,7 +319,9 @@ export async function executeChatTool(
     }
 
     if (name === 'computer_list_devices') {
-      const devices = listComputersSummary(clientPlatform !== 'mobile');
+      const devices = listComputersSummary(clientPlatform !== 'mobile').filter(
+        (c) => !boundMachineId || resolveDeviceMachineId(c.id) === boundMachineId,
+      );
       return finish('done', `${devices.length} 台设备`, { devices });
     }
 
@@ -295,6 +335,8 @@ export async function executeChatTool(
       if (!allowLocal && isLocalTargetId(devId)) {
         return finish('error', '手机端不支持操作本机', { error: 'Mobile client cannot target PC local host' });
       }
+      const scopeError = machineScopeError(boundMachineId, devId || '');
+      if (scopeError) return finish('error', '超出绑定机器范围', { error: scopeError });
       const listing = await listComputerFiles(devId, String(args.path || '.'), allowLocal);
       const count = listing.node.dirs.length + listing.node.files.length;
       return finish('done', `${listing.deviceName} · ${count} 项`, listing);
@@ -310,6 +352,8 @@ export async function executeChatTool(
       if (!allowLocal && isLocalTargetId(devId)) {
         return finish('error', '手机端不支持读取本机', { error: 'Mobile client cannot target PC local host' });
       }
+      const scopeError = machineScopeError(boundMachineId, devId || '');
+      if (scopeError) return finish('error', '超出绑定机器范围', { error: scopeError });
       const file = await readComputerFile(devId, String(args.path || ''), allowLocal);
       return finish('done', `${file.deviceName} · ${file.path}`, {
         ...file,
@@ -323,6 +367,8 @@ export async function executeChatTool(
       if (!allowLocal && isLocalTargetId(rawTarget)) {
         return finish('error', '手机端不支持操作本机', { error: 'Mobile client cannot target PC local host' });
       }
+      const scopeError = machineScopeError(boundMachineId, rawTarget);
+      if (scopeError) return finish('error', '超出绑定机器范围', { error: scopeError });
       const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
       const targets = all
         ? listComputersSummary(allowLocal)
@@ -357,7 +403,7 @@ export async function executeChatTool(
           collectedActions.push(action);
           writeSse(res, { type: 'device_action', action });
         } else {
-          const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
+          const done = await resolvePendingDeviceAction(action.id, true, allowLocal, 'policy');
           collectedActions.push(done);
           writeSse(res, { type: 'device_action', action: done });
           created.push(done);
@@ -388,6 +434,8 @@ export async function executeChatTool(
       if (!allowLocal && isLocalTargetId(rawTarget)) {
         return finish('error', '手机端不支持调用本机智能体', { error: 'Mobile client cannot target PC local host' });
       }
+      const scopeError = machineScopeError(boundMachineId, rawTarget);
+      if (scopeError) return finish('error', '超出绑定机器范围', { error: scopeError });
       const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
       const targets = all
         ? listComputersSummary(allowLocal)
@@ -419,7 +467,7 @@ export async function executeChatTool(
           collectedActions.push(action);
           writeSse(res, { type: 'device_action', action });
         } else {
-          const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
+          const done = await resolvePendingDeviceAction(action.id, true, allowLocal, 'policy');
           collectedActions.push(done);
           writeSse(res, { type: 'device_action', action: done });
           created.push(done);
@@ -450,6 +498,8 @@ export async function executeChatTool(
       if (!allowLocal && isLocalTargetId(devId)) {
         return finish('error', '手机端不支持写入本机', { error: 'Mobile client cannot target PC local host' });
       }
+      const scopeError = machineScopeError(boundMachineId, devId || '');
+      if (scopeError) return finish('error', '超出绑定机器范围', { error: scopeError });
       const action = createPendingDeviceAction(
         {
           deviceId: devId,
@@ -470,7 +520,7 @@ export async function executeChatTool(
           instruction: 'An approval card is shown. Explain the file edit and ask the user to confirm.',
         });
       }
-      const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
+      const done = await resolvePendingDeviceAction(action.id, true, allowLocal, 'policy');
       collectedActions.push(done);
       writeSse(res, { type: 'device_action', action: done });
       return finish(
@@ -478,6 +528,33 @@ export async function executeChatTool(
         `${done.deviceName} · ${done.status === 'done' ? '已写入' : '写入失败'}`,
         { device: done.deviceName, status: done.status, output: (done.output || '').slice(0, 2000) },
       );
+    }
+
+    if (name === 'machine_get') {
+      if (!boundMachineId) return finish('error', '会话未绑定机器', { error: 'machine_not_bound' });
+      const summary = machineToolGet(boundMachineId) as { name?: string };
+      return finish('done', summary.name || 'machine', summary);
+    }
+
+    if (name === 'machine_facts') {
+      if (!boundMachineId) return finish('error', '会话未绑定机器', { error: 'machine_not_bound' });
+      const section = typeof args.section === 'string' ? args.section : '';
+      return finish('done', section || '全部 section', machineToolFacts(boundMachineId, section));
+    }
+
+    if (name === 'machine_knowledge_search') {
+      if (!boundMachineId) return finish('error', '会话未绑定机器', { error: 'machine_not_bound' });
+      const payload = machineToolKnowledgeSearch(
+        boundMachineId,
+        args.query,
+        args.limit,
+      ) as { docs: unknown[] };
+      return finish('done', `${payload.docs.length} 条 approved 知识`, payload);
+    }
+
+    if (name === 'machine_note_propose') {
+      if (!boundMachineId) return finish('error', '会话未绑定机器', { error: 'machine_not_bound' });
+      return finish('done', '已提交知识提案', machineToolNotePropose(boundMachineId, args));
     }
 
     return finish('error', 'Unknown tool', { error: `Unknown tool: ${name}` });
