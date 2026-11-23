@@ -343,3 +343,20 @@ test('审批前关闭扩展执行则不执行', async () => {
   assert.equal(resolved.status, 'failed');
   assert.match(resolved.output || '', /Extended execution is disabled/);
 });
+
+test('白名单外只读阻断带 .. 的绝对路径', () => {
+  const guarded = device('guarded-absolute-parent');
+  guarded.sec = { extExec: true, roOutside: true, revoked: false };
+  guarded.workdirs = ['/root'];
+  db.upsertDevice(guarded, { isReal: true });
+  assert.throws(
+    () =>
+      createPendingDeviceAction({
+        deviceId: guarded.id,
+        kind: 'write_file',
+        path: '/root/../etc/passwd',
+        content: 'x',
+      }),
+    /outside the allowed directories/,
+  );
+});

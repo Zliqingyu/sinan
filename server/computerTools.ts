@@ -392,8 +392,9 @@ function recordActionCompleted(action: PendingDeviceAction, approvedBy: string):
 
 function isOutsideWorkdirs(dev: Device, target: string): boolean {
   const value = target.trim();
+  if (value.split(/[\\/]+/).includes('..')) return true;
   const absolute = value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
-  if (!absolute) return value.split(/[\\/]+/).includes('..');
+  if (!absolute) return false;
   const roots = (dev.workdirs || []).filter(
     (w) => w && (w.startsWith('/') || /^[A-Za-z]:[\\/]/.test(w) || w.startsWith('\\\\')),
   );

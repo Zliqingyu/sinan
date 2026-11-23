@@ -101,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 验证情况
 
-- 自动化测试：140 通过
+- 自动化测试：141 通过
 - `tsc --noEmit` 通过
 - CI：Android APK、Android 模拟器 smoke、Windows / macOS / Linux 桌面、服务器包、发布汇总
 - Linux 桌面壳在 CI 中实际启动
