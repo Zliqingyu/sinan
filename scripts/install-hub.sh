@@ -29,11 +29,11 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=$REPO
+WorkingDirectory="$REPO"
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
-Environment=SINAN_DATA_DIR=$DATA_DIR
-ExecStart=$NODE_BIN $REPO/server.ts
+Environment="SINAN_DATA_DIR=$DATA_DIR"
+ExecStart="$NODE_BIN" "$REPO/server.ts"
 Restart=always
 RestartSec=3
 

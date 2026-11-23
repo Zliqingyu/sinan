@@ -135,24 +135,63 @@ export async function searchInternet(query: string, limit = 5): Promise<WebSourc
   return results.slice(0, cap);
 }
 
+const MAX_PAGE_BYTES = 512 * 1024;
+
+async function readLimited(resp: Response, max: number): Promise<string> {
+  const body = resp.body;
+  if (!body) return '';
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < max) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const take = value.subarray(0, max - total);
+      chunks.push(take);
+      total += take.length;
+      if (total >= max) {
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
+}
+
 export async function fetchWebPageText(rawUrl: string): Promise<{
   url: string;
   title: string;
   text: string;
 }> {
-  const safeUrl = await assertSafeExternalUrl(rawUrl.trim());
-  const resp = await fetch(safeUrl.toString(), {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; SinanCompanion/1.0)',
-      Accept: 'text/html, text/plain, application/json',
-    },
-    signal: AbortSignal.timeout(10000),
-  });
+  let safeUrl = await assertSafeExternalUrl(rawUrl.trim());
+  const signal = AbortSignal.timeout(10000);
+  let resp: Response | null = null;
+  // 手动跟随重定向：每一跳都重新做 SSRF 校验，默认 follow 会绕过初始检查
+  for (let hop = 0; hop < 4; hop++) {
+    resp = await fetch(safeUrl.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; SinanCompanion/1.0)',
+        Accept: 'text/html, text/plain, application/json',
+      },
+      redirect: 'manual',
+      signal,
+    });
+    if (![301, 302, 303, 307, 308].includes(resp.status)) break;
+    const location = resp.headers.get('location');
+    if (!location) throw new Error('Redirect without Location');
+    safeUrl = await assertSafeExternalUrl(new URL(location, safeUrl).toString());
+    resp = null;
+  }
+  if (!resp) throw new Error('Too many redirects');
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status} while fetching page`);
   }
   const ctype = resp.headers.get('content-type') || '';
-  const raw = (await resp.text()).slice(0, 512 * 1024);
+  const raw = await readLimited(resp, MAX_PAGE_BYTES);
 
   if (ctype.includes('application/json') || ctype.includes('text/plain') || ctype.includes('text/markdown')) {
     return {

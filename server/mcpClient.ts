@@ -221,6 +221,7 @@ async function withHttp<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, t
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
     const sid = res.headers.get('mcp-session-id');
@@ -253,6 +254,7 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
   const ctrl = new AbortController();
   const res = await fetch(cfg.url, {
     headers: baseHeaders(cfg, { Accept: 'text/event-stream' }),
+    redirect: 'error',
     signal: ctrl.signal,
   });
   if (!res.ok || !res.body) throw new Error(`MCP SSE ${res.status}`);
@@ -270,7 +272,13 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
   void pumpSse(res.body, (evt) => {
     if (evt.event === 'endpoint') {
       try {
-        endpoint = new URL(evt.data, cfg.url).toString();
+        const next = new URL(evt.data, cfg.url!);
+        const base = new URL(cfg.url!);
+        if (next.origin !== base.origin) {
+          endpointReject(new Error('MCP SSE endpoint must stay on the configured origin'));
+          return;
+        }
+        endpoint = next.toString();
         endpointResolve();
       } catch {
         // ignore bad endpoint
@@ -305,6 +313,7 @@ async function withSse<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, ti
         method: 'POST',
         headers: baseHeaders(cfg, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) throw new Error(`MCP SSE POST ${response.status}`);

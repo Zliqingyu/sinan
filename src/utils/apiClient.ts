@@ -75,12 +75,24 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthHandler = fn;
 }
 
+function shouldAttachAuth(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return true;
+  try {
+    const target = new URL(url);
+    const hub = getHubBase();
+    if (hub && target.origin === new URL(hub).origin) return true;
+    return target.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export async function apiFetch<T = unknown>(
   url: string,
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers || {});
-  if (memoryToken) {
+  if (memoryToken && shouldAttachAuth(apiUrl(url))) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
   if (!headers.has('X-Sinan-Platform')) {

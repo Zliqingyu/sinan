@@ -46,11 +46,55 @@ export function resolveSafeMemoryPath(relPath: string): string {
   return resolved;
 }
 
+let permissionsHardened = false;
+
+function ensurePrivateDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // best effort
+  }
+}
+
+function hardenTreeOnce(): void {
+  if (permissionsHardened) return;
+  permissionsHardened = true;
+  const walk = (dir: string) => {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      // ignore
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        try {
+          const mode = fs.statSync(full).mode & 0o111 ? 0o700 : 0o600;
+          fs.chmodSync(full, mode);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+  ensurePrivateDir(HOME_DIR);
+  walk(HOME_DIR);
+}
+
 function writeIfMissing(relPath: string, content: string) {
   const full = resolveSafeMemoryPath(relPath);
   if (!fs.existsSync(full)) {
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content, 'utf8');
+    ensurePrivateDir(path.dirname(full));
+    fs.writeFileSync(full, content, { encoding: 'utf8', mode: 0o600 });
   }
 }
 
@@ -66,8 +110,8 @@ function readRel(relPath: string, fallback = ''): string {
 
 function writeRel(relPath: string, content: string): void {
   const full = resolveSafeMemoryPath(relPath);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, content, 'utf8');
+  ensurePrivateDir(path.dirname(full));
+  fs.writeFileSync(full, content, { encoding: 'utf8', mode: 0o600 });
 }
 
 export function getLivingConfig(): LivingMemoryConfig {
@@ -102,7 +146,7 @@ export function saveLivingConfig(patch: Partial<LivingMemoryConfig>): LivingMemo
     userName: (patch.userName ?? cur.userName).trim() || '主人',
   };
   next.dreamHour = Math.min(23, Math.max(0, Math.round(next.dreamHour ?? 3)));
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
   return next;
 }
 
@@ -111,7 +155,8 @@ function buildTodayTemplate(dateStr: string): string {
 }
 
 export function initLivingMemory(): void {
-  fs.mkdirSync(HOME_DIR, { recursive: true });
+  ensurePrivateDir(HOME_DIR);
+  hardenTreeOnce();
   if (!fs.existsSync(CONFIG_PATH)) {
     fs.writeFileSync(
       CONFIG_PATH,
@@ -126,7 +171,7 @@ export function initLivingMemory(): void {
         null,
         2,
       ),
-      'utf8',
+      { encoding: 'utf8', mode: 0o600 },
     );
   }
 

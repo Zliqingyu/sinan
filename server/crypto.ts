@@ -13,18 +13,43 @@ function localSecret(envName: string, fileName: string): Buffer {
   const file = path.join(dir, fileName);
   try {
     const hex = fs.readFileSync(file, 'utf8').trim();
-    if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+    if (/^[0-9a-f]{64}$/i.test(hex)) {
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {
+        // best effort
+      }
+      return Buffer.from(hex, 'hex');
+    }
   } catch {
     // 还没生成过
   }
   const key = crypto.randomBytes(32);
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, key.toString('hex'), { mode: 0o600 });
-  } catch {
+    const fd = fs.openSync(file, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, key.toString('hex'));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return key;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+      // 并发启动：另一个进程先创建了密钥，读它的，避免两把 key 互相覆盖
+      try {
+        const hex = fs.readFileSync(file, 'utf8').trim();
+        if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+      } catch {
+        // fall through
+      }
+      console.warn(`[crypto] ${file} exists but is invalid; using an in-memory key`);
+      return key;
+    }
     // 只读文件系统时退回内存密钥
+    return key;
   }
-  return key;
 }
 
 const SIGNING_KEY = localSecret('SINAN_SIGNING_SECRET', '.signing-key');
@@ -130,6 +155,8 @@ function isPrivateOrBlockedIp(ip: string): boolean {
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
     return false;
@@ -138,6 +165,10 @@ function isPrivateOrBlockedIp(ip: string): boolean {
     const norm = ip.toLowerCase();
     if (norm === '::' || norm === '::1') return true;
     if (norm.startsWith('fc') || norm.startsWith('fd')) return true;
+    // NAT64 / 6to4 / 文档地址都可能把私网 IPv4 伪装成 IPv6
+    if (norm.startsWith('64:ff9b:') || norm.startsWith('2002:') || norm.startsWith('2001:db8')) {
+      return true;
+    }
     if (norm.startsWith('fe8') || norm.startsWith('fe9') || norm.startsWith('fea') || norm.startsWith('feb')) {
       return true;
     }

@@ -55,6 +55,12 @@ WantedBy=default.target
 | `SINAN_DATA_DIR` | SQLite 和记忆目录，默认 `./data` |
 | `SINAN_ADMIN_PASSCODE` | 固定控制台密码（设了就不走首启设置流程） |
 | `SINAN_ALLOW_PRIVATE_PROVIDERS=1` | 允许把模型 API 指向内网/本机（Ollama、LM Studio） |
+| `APP_URL` | 反向代理/自定义域名访问时填写固定公网地址，例如 `https://hub.example.com`；也用于配对地址生成 |
+| `SINAN_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔；默认只允许 IP、localhost、`*.ts.net`、`*.local` |
+| `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（仅在明确知道风险时使用） |
+| `SINAN_API_TOKEN` | 给 MCP/脚本用的长期 Bearer token |
+| `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
+| `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 
 ## 访问
 
@@ -68,7 +74,10 @@ WantedBy=default.target
   ```
 
   WebSocket 会自动透传。Nginx 需要显式转发 `Upgrade`/`Connection` 头。
+
+  用自定义域名时设置 `APP_URL=https://hub.example.com`（或把这个域名加进 `SINAN_ALLOWED_HOSTS`）。不设置时，浏览器同源请求会被 Host 防护拒绝，这是为了防止 DNS rebinding；手机 App 的 `capacitor://` 源不受影响。
 - **公网直连**：只在防火墙里放行该端口，并务必设置 `SINAN_ADMIN_PASSCODE`。
+- **忘记密码**：在本机 shell 运行 `npm run reset-passcode -- --yes`（或 `node scripts/reset-passcode.mjs --yes`），下次打开重新设置。环境变量 `SINAN_ADMIN_PASSCODE` 优先级更高，需先移除。
 
 ## 把电脑接进来
 
