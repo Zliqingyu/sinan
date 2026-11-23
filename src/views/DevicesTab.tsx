@@ -30,6 +30,7 @@ import {
   ToggleSwitch,
   channelBadgeStyle,
 } from '../components/UiPrimitives';
+import { isNativeApp } from '../utils/platform';
 import { XtermTerminal } from '../components/XtermTerminal';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
 import type {
@@ -1942,6 +1943,22 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   }
                   const targetPath = joinRemotePath(curRemotePath, fname);
                   const token = getAuthToken();
+                  if (isNativeApp()) {
+                    // 原生 App：WebView 不会处理 Blob 下载，换成一次性链接交给系统下载管理器
+                    try {
+                      const { url } = await apiFetch<{ url: string }>(
+                        `/api/devices/${encodeURIComponent(dev.id)}/files/download-token`,
+                        { method: 'POST', body: JSON.stringify({ path: targetPath }) },
+                      );
+                      setFileProgress(null);
+                      window.location.href = url;
+                      onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
+                      onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : en ? 'Download failed' : '下载失败', 'err');
+                    }
+                    return;
+                  }
                   const xhr = new XMLHttpRequest();
                   xhr.open(
                     'GET',

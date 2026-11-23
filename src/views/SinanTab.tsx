@@ -380,6 +380,11 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                     <div
                       className="px-3.5 py-2.5 rounded-2xl border"
                       style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                      onContextMenu={(e) => {
+                        if (e.shiftKey || !m.text) return;
+                        e.preventDefault();
+                        onCopy(m.text, en ? 'Whole message copied' : '已复制整段内容');
+                      }}
                     >
                       <MarkdownLite lang={lang} text={m.text} onCopyCode={(c) => onCopy(c, en ? 'Code copied' : '已复制代码')} />
                       {streamingSessionId === activeSession.id && idx === activeSession.messages.length - 1 && (

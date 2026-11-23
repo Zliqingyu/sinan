@@ -104,7 +104,16 @@ function cliArgs(agentId: string, prompt: string, resumeId: string): string[] | 
 /** 用本机安装的 CLI agent 直接聊天；不经过模型 API。 */
 export async function handleLocalAgentStream(req: Request, res: Response): Promise<void> {
   const agentId = String(req.body?.agent || '');
-  const prompt = String(req.body?.prompt || '').trim();
+  let prompt = String(req.body?.prompt || '').trim();
+  // 附件已经在 hub 上落盘，把路径交给本机 CLI Agent 自己读
+  const rawAtts = Array.isArray(req.body?.attachments) ? (req.body.attachments as unknown[]) : [];
+  const attLines = rawAtts
+    .map((a) => (a && typeof a === 'object' ? (a as Record<string, unknown>) : null))
+    .filter((a): a is Record<string, unknown> => Boolean(a && typeof a.hubPath === 'string' && a.hubPath))
+    .map((a) => `- ${String(a.name || 'file')}${a.kind === 'image' ? ' (image)' : ''}: ${String(a.hubPath)}`);
+  if (attLines.length) {
+    prompt += `\n\n[附件已保存到本机，可直接读取]\n${attLines.join('\n')}`;
+  }
   const resumeId = String(req.body?.resumeId || '').trim();
   const cwd = String(req.body?.cwd || '').trim() || os.homedir();
   if (!agentId || !prompt) {

@@ -52,7 +52,12 @@ export function useStandaloneStreaming(deps: StandaloneStreamingDeps) {
   } = deps;
 
 const sendLocalAgentPrompt = useCallback(
-  (ses: StandaloneSession, userText: string, historyOverride?: StandaloneSession['messages']) => {
+  (
+    ses: StandaloneSession,
+    userText: string,
+    historyOverride?: StandaloneSession['messages'],
+    attachments?: ChatAttachment[],
+  ) => {
     const userMsgId = `u-${Date.now().toString(36)}`;
     const assistantMsgId = `a-${Date.now().toString(36)}`;
     const nowStr = new Date().toLocaleTimeString(en ? 'en-US' : 'zh-CN', {
@@ -62,7 +67,13 @@ const sendLocalAgentPrompt = useCallback(
     });
     const base = historyOverride ?? [
       ...ses.messages,
-      { id: userMsgId, role: 'user' as const, content: userText, createdAt: nowStr },
+      {
+        id: userMsgId,
+        role: 'user' as const,
+        content: userText,
+        attachments: attachments?.length ? attachments : undefined,
+        createdAt: nowStr,
+      },
     ];
     const title = ses.messages.length ? ses.title : userText.slice(0, 16) || ses.title;
     const optimistic: StandaloneSession = {
@@ -212,7 +223,7 @@ const sendStandalonePrompt = useCallback(
     const ses = standaloneRef.current.find((s) => s.id === sessionId);
     if (!ses) return;
     if (ses.localAgent) {
-      sendLocalAgentPrompt(ses, userText, existingHistoryOverride);
+      sendLocalAgentPrompt(ses, userText, existingHistoryOverride, attachments);
       return;
     }
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {

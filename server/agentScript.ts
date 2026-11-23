@@ -311,6 +311,11 @@ async function handleFs(action, msg) {
   }
   if (action === 'read') {
     const raw = fs.readFileSync(target);
+    if (msg.encoding === 'base64') {
+      const cap = 24 * 1024 * 1024;
+      const sliced = raw.length > cap ? raw.subarray(0, cap) : raw;
+      return { contentBase64: sliced.toString('base64'), size: raw.length, truncated: raw.length > cap };
+    }
     const truncated = raw.length > 512 * 1024;
     return { content: raw.subarray(0, 512 * 1024).toString('utf8'), truncated };
   }

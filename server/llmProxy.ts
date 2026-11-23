@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Request, Response } from 'express';
 import type {
   ApiProviderConfig,
@@ -12,11 +14,13 @@ import type {
 } from '../src/types/sinan.ts';
 import {
   createPendingDeviceAction,
+  isLocalTargetId,
   listComputerFiles,
   listComputersSummary,
   readComputerFile,
   resolvePendingDeviceAction,
 } from './computerTools.ts';
+import { requestAgentFs } from './agentHub.ts';
 import {
   type SseSink,
   attachRun,
@@ -106,6 +110,39 @@ function historyTokens(messages: StandaloneMessage[]): number {
   return total;
 }
 
+/**
+ * 聊天目标是一台远端电脑时，把附件先推到那台机器的工作目录，
+ * 这样模型后面调 computer_* 工具时路径是真实存在的。
+ */
+async function deliverAttachmentsToTarget(
+  attachments: ChatAttachment[],
+  targetDeviceId: string | undefined,
+): Promise<void> {
+  if (!targetDeviceId || isLocalTargetId(targetDeviceId)) return;
+  const summary = listComputersSummary(true).find(
+    (c) =>
+      c.id === targetDeviceId || c.name.toLowerCase() === targetDeviceId.toLowerCase(),
+  );
+  if (!summary || summary.transport !== 'wss-agent' || summary.revoked) return;
+  const workdir = summary.workdirs?.[0] || '';
+  const isWin = workdir.includes('\\') || /^[A-Za-z]:/.test(workdir);
+  for (const att of attachments) {
+    if (!att.hubPath || att.remotePath) continue;
+    try {
+      const buf = fs.readFileSync(att.hubPath);
+      if (buf.length > 64 * 1024 * 1024) continue;
+      const sep = isWin ? '\\' : '/';
+      const remote = workdir
+        ? `${workdir.replace(/[\\/]+$/, '')}${sep}${att.name.replace(/[\\/]/g, '_')}`
+        : att.name.replace(/[\\/]/g, '_');
+      await requestAgentFs(summary.id, 'write', { path: remote, contentBase64: buf.toString('base64') });
+      att.remotePath = remote;
+    } catch {
+      // 远端不在线或写入失败：退回只给 hub 路径
+    }
+  }
+}
+
 function buildMessagesPayload(
   history: StandaloneMessage[],
   systemPrompt: string,
@@ -143,11 +180,25 @@ function buildMessagesPayload(
     const isLastUser = idx === recent.length - 1 && m.role === 'user';
     if (isLastUser && attachments.length > 0) {
       const attNotes = attachments
-        .map((a) =>
-          a.textSnippet
-            ? `[File ${a.name} (${a.size})]\n\`\`\`\n${a.textSnippet}\n\`\`\``
-            : `[Attachment: ${a.name} (${a.size}, ${a.kind})]`,
-        )
+        .map((a) => {
+          const targetPath = a.remotePath || a.hubPath;
+          let body = '';
+          if (a.kind !== 'image' && a.hubPath) {
+            try {
+              const stat = fs.statSync(a.hubPath);
+              if (stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+                body = fs.readFileSync(a.hubPath, 'utf8').slice(0, 50000);
+              }
+            } catch {
+              // ignore
+            }
+          }
+          const where = targetPath ? ` · path: ${targetPath}` : '';
+          const inner = body || a.textSnippet;
+          return inner
+            ? `[File ${a.name} (${a.size})${where}]\n\`\`\`\n${inner}\n\`\`\``
+            : `[Attachment: ${a.name} (${a.size}, ${a.kind})${where}]`;
+        })
         .join('\n\n');
       return { role: m.role, content: `${m.content}\n\n${attNotes}` };
     }
@@ -203,6 +254,8 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
 
   const clientPlatform: 'pc' | 'mobile' =
     String(req.headers['x-sinan-platform'] || '').toLowerCase() === 'mobile' ? 'mobile' : 'pc';
+
+  await deliverAttachmentsToTarget(attachments, targetDeviceId);
 
   const provider = getProviderInternal(providerId);
   if (!provider) {

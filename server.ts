@@ -151,7 +151,8 @@ app.set(
         ? true
         : trustProxyEnv,
 );
-app.use(express.json({ limit: '4mb' }));
+// 长消息 + base64 附件都可能很大；真正的文件走 /api/chat/attachments 流式上传
+app.use(express.json({ limit: '32mb' }));
 
 // 安全响应头（本地自用也加上，公网暴露前少踩一个坑）
 app.use((_req, res, next) => {
@@ -1166,29 +1167,84 @@ app.get('/api/devices/:id/files/read', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/devices/:id/files/download', requireAuth, async (req, res) => {
-  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+// 手机 App / WebView 里 blob 下载经常没反应：发一个 5 分钟有效的下载链接，交给系统浏览器下载
+const downloadTokens = new Map<string, { deviceId: string; path: string; exp: number }>();
+
+function pruneDownloadTokens() {
+  const now = Date.now();
+  for (const [k, v] of downloadTokens) {
+    if (v.exp < now) downloadTokens.delete(k);
+  }
+}
+
+app.post('/api/devices/:id/files/download-token', requireAuth, (req, res) => {
+  const filePath = typeof req.body?.path === 'string' ? req.body.path : '';
   if (!filePath) {
     res.status(400).json({ error: 'Missing path' });
     return;
   }
-  try {
-    const filename = path.posix.basename(filePath.replace(/\\/g, '/')) || 'file.txt';
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
-    res.setHeader('Content-Type', 'application/octet-stream');
-    if (isAgentConnected(req.params.id)) {
-      const data = await requestAgentFs<{ content: string }>(req.params.id, 'read', { path: filePath });
-      res.send(data.content);
+  pruneDownloadTokens();
+  const token = crypto.randomBytes(18).toString('hex');
+  downloadTokens.set(token, { deviceId: req.params.id, path: filePath, exp: Date.now() + 5 * 60_000 });
+  const url = `/api/devices/${encodeURIComponent(req.params.id)}/files/download?path=${encodeURIComponent(filePath)}&token=${token}`;
+  res.json({ url });
+});
+
+function downloadTokenOk(req: Request): boolean {
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!token) return false;
+  pruneDownloadTokens();
+  const entry = downloadTokens.get(token);
+  return Boolean(entry && entry.deviceId === req.params.id && entry.path === req.query.path && entry.exp > Date.now());
+}
+
+app.get(
+  '/api/devices/:id/files/download',
+  (req, res, next) => {
+    if (downloadTokenOk(req)) return next();
+    return requireAuth(req, res, next);
+  },
+  async (req, res) => {
+    const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+    if (!filePath) {
+      res.status(400).json({ error: 'Missing path' });
       return;
     }
-    const size = await sftpStatSize(req.params.id, filePath);
-    res.setHeader('Content-Length', String(size));
-    await sftpDownloadStream(req.params.id, filePath, res);
-  } catch (err) {
-    if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
-    else res.end();
-  }
-});
+    try {
+      const filename = path.posix.basename(filePath.replace(/\\/g, '/')) || 'file.txt';
+      const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      );
+      res.setHeader('Content-Type', 'application/octet-stream');
+      if (isAgentConnected(req.params.id)) {
+        const data = await requestAgentFs<{
+          content?: string;
+          contentBase64?: string;
+          size?: number;
+          truncated?: boolean;
+        }>(req.params.id, 'read', { path: filePath, encoding: 'base64' });
+        if (typeof data.contentBase64 === 'string') {
+          const buf = Buffer.from(data.contentBase64, 'base64');
+          res.setHeader('Content-Length', String(buf.length));
+          if (data.truncated) res.setHeader('X-Truncated', '1');
+          res.end(buf);
+          return;
+        }
+        // 旧版 agent 不认识 encoding，只能退回文本
+        res.send(data.content || '');
+        return;
+      }
+      const size = await sftpStatSize(req.params.id, filePath);
+      res.setHeader('Content-Length', String(size));
+      await sftpDownloadStream(req.params.id, filePath, res);
+    } catch (err) {
+      if (!res.headersSent) res.status(502).json({ error: err instanceof Error ? err.message : 'Download failed' });
+      else res.end();
+    }
+  },
+);
 
 app.post('/api/devices/:id/files/mkdir', requireAuth, async (req, res) => {
   const dirPath = typeof req.body?.path === 'string' ? req.body.path : '';
@@ -1623,6 +1679,38 @@ app.get('/api/system/local-host', requireAuth, async (_req, res) => {
     res.json({ host: getLocalHostMeta(), agents: await listLocalAgents() });
   } catch {
     res.json({ host: getLocalHostMeta(), agents: [] });
+  }
+});
+
+const chatUploadRaw = express.raw({ type: '*/*', limit: '64mb' });
+const CHAT_UPLOAD_DIR = path.resolve(
+  process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'),
+  'chat-uploads',
+);
+
+/** Chat 附件真正落盘：本机 Agent 和电脑操作工具都按路径读，不再只传 1.5KB 摘要 */
+app.post('/api/chat/attachments', requireAuth, chatUploadRaw, (req, res) => {
+  const rawName = typeof req.query.name === 'string' ? req.query.name : 'file';
+  const cleanName =
+    path.basename(rawName.replace(/[\\/]+/g, '/')).replace(/^[.]+/, '').slice(0, 120) || 'file';
+  const body = req.body;
+  const buf = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
+  if (!buf.length) {
+    res.status(400).json({ error: 'Empty file' });
+    return;
+  }
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const dir = path.join(CHAT_UPLOAD_DIR, day);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const filePath = path.join(
+      dir,
+      `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}-${cleanName}`,
+    );
+    fs.writeFileSync(filePath, buf, { mode: 0o600 });
+    res.json({ path: filePath, name: cleanName, size: buf.length });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Upload failed' });
   }
 });
 

@@ -836,9 +836,9 @@ export default function App() {
         }
       }
       if (lastUserIdx === -1) return;
-      const lastUserText = ses.messages[lastUserIdx].content;
+      const lastUser = ses.messages[lastUserIdx];
       const trimmedHistory = ses.messages.slice(0, lastUserIdx + 1);
-      sendStandalonePrompt(sessionId, lastUserText, trimmedHistory);
+      sendStandalonePrompt(sessionId, lastUser.content, trimmedHistory, lastUser.attachments);
     },
     [sendStandalonePrompt],
   );

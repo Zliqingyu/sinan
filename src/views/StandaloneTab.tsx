@@ -56,6 +56,7 @@ import type {
   StandaloneSession,
 } from '../types/sinan';
 import { useIsMobileClient } from '../utils/platform';
+import { apiUrl, getAuthToken } from '../utils/apiClient';
 
 interface StandaloneTabProps {
   lang: Lang;
@@ -337,6 +338,32 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           textSnippet = undefined;
         }
       }
+      // 真正把文件传到 hub：本机 Agent 和电脑操作工具都按路径读
+      let hubPath: string | undefined;
+      if (file.size <= 64 * 1024 * 1024) {
+        try {
+          const token = getAuthToken();
+          const resp = await fetch(apiUrl(`/api/chat/attachments?name=${encodeURIComponent(file.name)}`), {
+            method: 'POST',
+            headers: {
+              'Content-Type': file.type || 'application/octet-stream',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: file,
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { path?: string };
+            hubPath = data.path;
+          } else {
+            onToast(en ? `Upload failed: ${file.name}` : `上传失败：${file.name}`, 'err');
+          }
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : en ? 'Upload failed' : '上传失败', 'err');
+        }
+      } else {
+        onToast(en ? `File too large (max 64MB): ${file.name}` : `文件太大（上限 64MB）：${file.name}`, 'warn');
+        continue;
+      }
       added.push({
         id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         name: file.name,
@@ -344,6 +371,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
         kind: isImage ? 'image' : 'file',
         previewUrl: isImage ? URL.createObjectURL(file) : undefined,
         textSnippet,
+        hubPath,
       });
     }
     setPendingAttachments((prev) => [...prev, ...added].slice(0, 6));
@@ -883,6 +911,11 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                             borderColor: 'var(--accent)',
                             color: 'var(--fg)',
                           }}
+                          onContextMenu={(e) => {
+                            if (e.shiftKey || !m.content) return;
+                            e.preventDefault();
+                            onCopy(m.content, en ? 'Whole message copied' : '已复制整段内容');
+                          }}
                         >
                           {m.content}
                         </div>
@@ -1067,7 +1100,14 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div style={{ color: 'var(--fg)' }}>
+                    <div
+                      style={{ color: 'var(--fg)' }}
+                      onContextMenu={(e) => {
+                        if (e.shiftKey || !m.content) return;
+                        e.preventDefault();
+                        onCopy(m.content, en ? 'Whole message copied' : '已复制整段内容');
+                      }}
+                    >
                       {m.content ? (
                         <MarkdownLite lang={lang} text={m.content} onCopyCode={(c) => onCopy(c, en ? 'Copied' : '已复制')} />
                       ) : isStreaming && isLastAssistant ? (
@@ -1474,7 +1514,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             onChange={(e) => {
               setInputText(e.target.value);
               e.target.style.height = 'auto';
-              e.target.style.height = `${Math.min(108, e.target.scrollHeight)}px`;
+              e.target.style.height = `${Math.min(Math.round(window.innerHeight * 0.4), e.target.scrollHeight)}px`;
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
@@ -1484,7 +1524,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             }}
             placeholder={en ? 'Send message' : '发送消息'}
             aria-label={en ? 'Send message' : '发送消息'}
-            className="w-full min-h-[36px] max-h-[108px] px-1.5 py-1 bg-transparent border-0 text-[14px] leading-snug outline-none resize-none"
+            className="w-full min-h-[36px] max-h-[40vh] px-1.5 py-1 bg-transparent border-0 text-[14px] leading-snug outline-none resize-none"
             style={{ color: 'var(--fg)' }}
           />
 

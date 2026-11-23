@@ -256,6 +256,10 @@ export interface ChatAttachment {
   kind: 'file' | 'image';
   previewUrl?: string;
   textSnippet?: string;
+  /** 上传到 hub 后的绝对路径：本机 Agent 和电脑操作工具可以直接读 */
+  hubPath?: string;
+  /** 发送到远端设备后的路径（本机目标不需要） */
+  remotePath?: string;
 }
 
 export interface WebSource {
