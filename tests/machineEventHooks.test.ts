@@ -310,3 +310,36 @@ test('白名单外只读阻断写文件', () => {
     /outside the allowed directories/,
   );
 });
+
+test('白名单外只读阻断相对路径逃逸', () => {
+  const guarded = device('guarded-relative');
+  guarded.sec = { extExec: true, roOutside: true, revoked: false };
+  guarded.workdirs = ['/root'];
+  db.upsertDevice(guarded, { isReal: true });
+  assert.throws(
+    () =>
+      createPendingDeviceAction({
+        deviceId: guarded.id,
+        kind: 'write_file',
+        path: '../etc/passwd',
+        content: 'x',
+      }),
+    /outside the allowed directories/,
+  );
+});
+
+test('审批前关闭扩展执行则不执行', async () => {
+  const toggled = device('toggle-before-approve');
+  toggled.sec = { extExec: true, roOutside: false, revoked: false };
+  db.upsertDevice(toggled, { isReal: true });
+  const action = createPendingDeviceAction({
+    deviceId: toggled.id,
+    kind: 'command',
+    command: 'echo hi',
+  });
+  toggled.sec = { extExec: false, roOutside: true, revoked: false };
+  db.upsertDevice(toggled, { isReal: true });
+  const resolved = await resolvePendingDeviceAction(action.id, true);
+  assert.equal(resolved.status, 'failed');
+  assert.match(resolved.output || '', /Extended execution is disabled/);
+});

@@ -393,8 +393,8 @@ function recordActionCompleted(action: PendingDeviceAction, approvedBy: string):
 function isOutsideWorkdirs(dev: Device, target: string): boolean {
   const value = target.trim();
   const absolute = value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
-  if (!absolute) return false;
-  const roots = dev.workdirs.filter(
+  if (!absolute) return value.split(/[\\/]+/).includes('..');
+  const roots = (dev.workdirs || []).filter(
     (w) => w && (w.startsWith('/') || /^[A-Za-z]:[\\/]/.test(w) || w.startsWith('\\\\')),
   );
   if (!roots.length) return false;
@@ -603,6 +603,16 @@ async function resolvePendingDeviceActionCore(
       ...cur,
       status: 'failed',
       output: 'Device unavailable or revoked',
+    };
+    map[actionId] = { ...stored, action: failed };
+    savePendingMap(map);
+    return failed;
+  }
+  if (!isLocalTargetId(dev.id) && !dev.sec.extExec) {
+    const failed: PendingDeviceAction = {
+      ...cur,
+      status: 'failed',
+      output: `Extended execution is disabled for ${dev.name}. Enable it in Devices → Security.`,
     };
     map[actionId] = { ...stored, action: failed };
     savePendingMap(map);
