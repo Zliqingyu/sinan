@@ -114,7 +114,7 @@ export async function installAgentOverSsh(deviceId: string, hubPort: number, ori
   if (!device.manual && !device.isReal) throw new Error('这台设备没有 SSH 连接信息');
 
   const agentSource = buildAgentMjsScript();
-  const code = issuePairingCode('http://localhost', { ttlDays: 1, replace: false }).code;
+  const code = issuePairingCode('http://localhost', { ttlDays: 1, reusable: true, replace: false }).code;
 
   let uname = '';
   try {

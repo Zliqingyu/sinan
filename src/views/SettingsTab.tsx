@@ -46,7 +46,7 @@ import type {
   VaultKind,
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
-import { apiFetch, getHubBase } from '../utils/apiClient';
+import { apiFetch, getHubBase, openExternal } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
 import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS } from '../data/cliAgents';
 
@@ -361,6 +361,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; url?: string; error?: string } | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [confirmSecretsOpen, setConfirmSecretsOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupErr, setBackupErr] = useState('');
   const backupInputRef = useRef<HTMLInputElement | null>(null);
@@ -447,12 +448,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const exportBackupFile = async (includeSecrets: boolean) => {
-    if (
-      includeSecrets &&
-      !window.confirm(en ? 'The file will contain private keys and API keys. Continue?' : '文件会包含私钥和 API Key，确定导出？')
-    ) {
-      return;
-    }
     setBackupBusy(true);
     setBackupErr('');
     try {
@@ -2827,7 +2822,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {tsInfo && !tsInfo.installed ? (
               <button
                 type="button"
-                onClick={() => window.open('https://tailscale.com/download', '_blank', 'noopener')}
+                onClick={() => openExternal('https://tailscale.com/download')}
                 className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
                 style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
               >
@@ -3048,7 +3043,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer"
           >
             <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Connect a remote agent' : '接入远程智能体'}
+              {en ? 'Join another hub (reverse)' : '本机接入另一台（反向）'}
             </span>
             <span className="font-mono-tabular text-[12px] truncate" style={{ color: joinStatus.joined ? 'var(--ok)' : 'var(--fg-3)' }}>
               {joinStatus.joined ? (en ? 'Joined' : '已接入') : ''}
@@ -3076,7 +3071,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {updateInfo?.latest && isNewerVersion(updateInfo.latest, updateInfo.current) ? (
               <button
                 type="button"
-                onClick={() => window.open(updateInfo.url || 'https://github.com/Zliqingyu/sinan/releases', '_blank', 'noopener')}
+                onClick={() => openExternal(updateInfo.url || 'https://github.com/Zliqingyu/sinan/releases')}
                 className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
                 style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
               >
@@ -3138,7 +3133,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             disabled={backupBusy}
-            onClick={() => void exportBackupFile(true)}
+            onClick={() => setConfirmSecretsOpen(true)}
             className="w-full min-h-[42px] rounded-xl border font-medium text-[13px] cursor-pointer disabled:opacity-40"
             style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
           >
@@ -3164,7 +3159,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* Join another Sinan as agent */}
       <BottomSheet
         open={joinSheetOpen}
-        title={en ? 'Connect a remote agent' : '接入远程智能体'}
+        title={en ? 'Join another hub (reverse)' : '本机接入另一台（反向）'}
         lang={lang}
         onClose={() => setJoinSheetOpen(false)}
       >
@@ -3177,7 +3172,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <input
             value={joinHubDraft}
             onChange={(e) => setJoinHubDraft(e.target.value)}
-            placeholder="http://192.168.1.10:3000"
+            placeholder="http://192.168.1.10:8420"
             className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none"
             style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
           />
@@ -3311,6 +3306,24 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
           />
         </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmSecretsOpen}
+        title={en ? 'Export with keys?' : '导出含密钥？'}
+        confirmLabel={en ? 'Export' : '导出'}
+        lang={lang}
+        onCancel={() => setConfirmSecretsOpen(false)}
+        onConfirm={() => {
+          setConfirmSecretsOpen(false);
+          void exportBackupFile(true);
+        }}
+      >
+        <p className="text-[13px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+          {en
+            ? 'The file will contain private keys and API keys. Store it somewhere safe.'
+            : '文件会包含私钥和 API Key，请妥善保管。'}
+        </p>
       </ConfirmDialog>
 
       {/* Appearance Sheet */}

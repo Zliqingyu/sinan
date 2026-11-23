@@ -96,7 +96,7 @@ export async function startStdioAgent(deviceId: string, broadcast: Broadcast): P
 
   const device = getDevicePublic(deviceId);
   if (!device) throw new Error('设备不存在');
-  const code = existing?.code || issuePairingCode('http://localhost', { ttlDays: 1, replace: false }).code;
+  const code = existing?.code || issuePairingCode('http://localhost', { ttlDays: 1, reusable: true, replace: false }).code;
 
   const { client } = await connectSshClient(deviceId);
   let stream: NodeJS.ReadWriteStream;

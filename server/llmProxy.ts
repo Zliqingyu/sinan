@@ -108,7 +108,7 @@ function chatControlMode(): ChatControlMode {
   if (raw === 'readonly') return 'plan';
   if (raw === 'full') return 'bypassPermissions';
   if (prefs?.allowChatDeviceControl === false) return 'off';
-  return 'bypassPermissions';
+  return 'default';
 }
 
 function denyRead(mode: ChatControlMode): string | null {

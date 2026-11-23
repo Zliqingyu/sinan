@@ -52,6 +52,7 @@ import {
   getProviderInternal,
   getSinanSession,
   issuePairingCode,
+  redeemPairingCode,
   listDevices,
   listNetworkChannels,
   listPresets,
@@ -120,6 +121,18 @@ import type {
 } from './src/types/sinan.ts';
 
 const app = express();
+// 默认只信任本机反代；部署在 Caddy/Nginx 后面时用 SINAN_TRUST_PROXY 显式放行
+const trustProxyEnv = (process.env.SINAN_TRUST_PROXY || '').trim();
+app.set(
+  'trust proxy',
+  !trustProxyEnv
+    ? 'loopback'
+    : /^\d+$/.test(trustProxyEnv)
+      ? Number(trustProxyEnv)
+      : trustProxyEnv === 'true'
+        ? true
+        : trustProxyEnv,
+);
 app.use(express.json({ limit: '4mb' }));
 
 // 安全响应头（本地自用也加上，公网暴露前少踩一个坑）
@@ -161,6 +174,11 @@ const authHits = new Map<string, { n: number; t: number }>();
 function authLimiter(req: Request, res: Response, next: NextFunction) {
   const ip = req.ip || 'unknown';
   const now = Date.now();
+  if (authHits.size > 5000) {
+    for (const [key, hit] of authHits) {
+      if (now - hit.t > 60_000) authHits.delete(key);
+    }
+  }
   const cur = authHits.get(ip);
   if (!cur || now - cur.t > 60_000) {
     authHits.set(ip, { n: 1, t: now });
@@ -270,7 +288,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/auth/status', (_req, res) => {
-  res.json(getAuthStatus());
+  res.json({ ...getAuthStatus(), autoAuth: process.env.SINAN_DEV_AUTO_AUTH === '1' });
 });
 
 app.post('/api/auth/claim', authLimiter, (req, res) => {
@@ -299,6 +317,10 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
 });
 
 app.post('/api/auth/auto', (_req, res) => {
+  if (process.env.SINAN_DEV_AUTO_AUTH !== '1') {
+    res.status(403).json({ error: 'Auto auth is disabled' });
+    return;
+  }
   const status = getAuthStatus();
   if (status.configured) {
     res.status(403).json({ error: 'Passcode is configured' });
@@ -419,13 +441,52 @@ function readJoinState(): { hub?: string; pid?: number; mode?: string; at?: numb
 }
 
 function pidAlive(pid?: number): boolean {
-  if (!pid) return false;
+  // -1 是「systemd 已接入」的标记，不是进程号；process.kill(-1) 会杀掉该用户所有进程
+  if (!pid || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch {
     return false;
   }
+}
+
+/** 本机作为 agent 接入某个 hub：写 agent、装服务，失败时退回独立进程。 */
+function startJoinedAgent(
+  wsUrl: string,
+  code: string,
+): { already?: boolean; pid: number; mode: string; error?: string } {
+  const state = readJoinState();
+  if (state?.hub === wsUrl && state.pid && pidAlive(state.pid)) {
+    return { already: true, pid: state.pid, mode: state.mode || 'detached' };
+  }
+  if (state?.pid && pidAlive(state.pid)) {
+    try {
+      process.kill(state.pid);
+    } catch {
+      // ignore stale pid
+    }
+  }
+
+  const dir = path.join(os.homedir(), '.sinan-agent');
+  fs.mkdirSync(dir, { recursive: true });
+  const agentPath = path.join(dir, 'agent.mjs');
+  fs.writeFileSync(agentPath, buildAgentMjsScript());
+  const installed = installJoinAgent(wsUrl, code, agentPath);
+  let pid = -1;
+  if (installed.mode === 'detached') {
+    const logFd = fs.openSync(path.join(dir, 'join.log'), 'a');
+    const child = spawn(process.execPath, [agentPath, '--hub', wsUrl, '--code', code], {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      cwd: os.homedir(),
+      env: joinUserEnv(),
+    });
+    child.unref();
+    pid = child.pid || 0;
+  }
+  fs.writeFileSync(joinStatePath(), JSON.stringify({ hub: wsUrl, pid, mode: installed.mode, at: Date.now() }));
+  return { pid, mode: installed.mode, error: installed.error };
 }
 
 app.get('/api/agent/join', requireAuth, (_req, res) => {
@@ -456,7 +517,7 @@ app.post('/api/agent/join', requireAuth, (req, res) => {
   try {
     url = new URL(rawHub);
   } catch {
-    res.status(400).json({ error: '地址格式不对，例如 http://192.168.1.10:3000' });
+    res.status(400).json({ error: '地址格式不对，例如 http://192.168.1.10:8420' });
     return;
   }
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) {
@@ -466,42 +527,12 @@ app.post('/api/agent/join', requireAuth, (req, res) => {
   const wsProtocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss' : 'ws';
   const wsUrl = `${wsProtocol}://${url.host}/ws/agent`;
 
-  const state = readJoinState();
-  if (state?.hub === wsUrl && pidAlive(state.pid)) {
-    res.status(409).json({ error: '这台电脑已经接入该司南', pid: state.pid });
+  const started = startJoinedAgent(wsUrl, code);
+  if (started.already) {
+    res.status(409).json({ error: '这台电脑已经接入该司南', pid: started.pid });
     return;
   }
-
-  if (state?.pid && pidAlive(state.pid) && state.hub !== wsUrl) {
-    try {
-      process.kill(state.pid);
-    } catch {
-      // ignore stale pid
-    }
-  }
-
-  const dir = path.join(os.homedir(), '.sinan-agent');
-  fs.mkdirSync(dir, { recursive: true });
-  const agentPath = path.join(dir, 'agent.mjs');
-  fs.writeFileSync(agentPath, buildAgentMjsScript());
-  const installed = installJoinAgent(wsUrl, code, agentPath);
-  let pid = 0;
-  if (installed.mode === 'detached') {
-    const logFd = fs.openSync(path.join(dir, 'join.log'), 'a');
-    const child = spawn(process.execPath, [agentPath, '--hub', wsUrl, '--code', code], {
-      detached: true,
-      stdio: ['ignore', logFd, logFd],
-      cwd: os.homedir(),
-      env: joinUserEnv(),
-    });
-    child.unref();
-    pid = child.pid || 0;
-  } else {
-    // 服务模式没有直接的 pid，用一个标记让状态接口知道已接入
-    pid = -1;
-  }
-  fs.writeFileSync(joinStatePath(), JSON.stringify({ hub: wsUrl, pid, mode: installed.mode, at: Date.now() }));
-  res.json({ ok: true, pid, hub: wsUrl, mode: installed.mode, warning: installed.error });
+  res.json({ ok: true, pid: started.pid, hub: wsUrl, mode: started.mode, warning: started.error });
 });
 
 app.get('/api/agent/agent.mjs', (_req, res) => {
@@ -521,6 +552,44 @@ app.get('/api/agent/install.ps1', (req, res) => {
   const safeCode = /^[A-Z0-9-]{4,32}$/.test(rawCode) ? rawCode : 'SN-INVALID';
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.send(buildInstallPs1(getRequestOrigin(req), safeCode));
+});
+
+function normalizeInviteHubUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return null;
+    const wsProto = u.protocol === 'https:' || u.protocol === 'wss:' ? 'wss' : 'ws';
+    return `${wsProto}://${u.host}/ws/agent`;
+  } catch {
+    return null;
+  }
+}
+
+/** B 的配对码被 A 兑换后，B 主动连到 A；A 不需要 SSH 到 B。 */
+app.post('/api/invite/redeem', authLimiter, (req, res) => {
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  const hubUrl = String(req.body?.hubUrl || '').trim();
+  const agentCode = String(req.body?.agentCode || '').trim().toUpperCase();
+  if (!/^[A-Z0-9-]{4,32}$/.test(agentCode)) {
+    res.status(400).json({ error: 'Invalid agent code' });
+    return;
+  }
+  const wsUrl = normalizeInviteHubUrl(hubUrl);
+  if (!wsUrl) {
+    res.status(400).json({ error: 'Invalid hub address' });
+    return;
+  }
+  if (!redeemPairingCode(code)) {
+    res.status(403).json({ error: 'Invalid or expired pairing code' });
+    return;
+  }
+  try {
+    const started = startJoinedAgent(wsUrl, agentCode);
+    appendAudit({ t: '刚刚', dev: '本机', act: `配对码被 ${new URL(hubUrl).host} 使用，接入对方 hub`, res: 'ok' });
+    res.json({ ok: true, mode: started.mode, warning: started.error });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'invite failed' });
+  }
 });
 
 /* ---------------- Protected Console API ---------------- */
@@ -801,6 +870,59 @@ app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
 });
 
 // 给 AI/脚本用：直接在某台电脑上执行一条命令（优先用已连上的 agent，否则走 SSH）
+app.post('/api/remote/connect', requireAuth, async (req, res) => {
+  const rawAddress = String(req.body?.address || '').trim();
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!rawAddress || !/^[A-Z0-9-]{4,32}$/.test(code)) {
+    res.status(400).json({ error: '需要对方地址和配对码' });
+    return;
+  }
+  let target: URL;
+  try {
+    target = new URL(/^https?:\/\//i.test(rawAddress) ? rawAddress : `http://${rawAddress}`);
+  } catch {
+    res.status(400).json({ error: '对方地址格式不对' });
+    return;
+  }
+  if (!['http:', 'https:'].includes(target.protocol)) {
+    res.status(400).json({ error: '对方地址只支持 http/https' });
+    return;
+  }
+  const origin = getAdvertisedOrigin(req);
+  const originHost = (() => {
+    try {
+      return new URL(origin).hostname;
+    } catch {
+      return '';
+    }
+  })();
+  if (!originHost || originHost === 'localhost' || originHost === '127.0.0.1' || originHost === '::1') {
+    res.status(400).json({ error: '这台电脑没有局域网/Tailscale 地址，对方连不回来' });
+    return;
+  }
+  const agentCode = issuePairingCode(origin, { ttlMinutes: 120, reusable: true, replace: false }).code;
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 15000);
+    const resp = await fetch(`${target.origin}/api/invite/redeem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, hubUrl: origin, agentCode }),
+      signal: ac.signal,
+    });
+    clearTimeout(timer);
+    const data = (await resp.json().catch(() => ({}))) as { error?: string; mode?: string };
+    if (!resp.ok) {
+      res.status(502).json({ error: data.error || `对方返回 ${resp.status}` });
+      return;
+    }
+    appendAudit({ t: '刚刚', dev: target.host, act: '用对方配对码接入', res: 'ok' });
+    res.json({ ok: true, mode: data.mode || 'unknown' });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : '连接失败' });
+  }
+});
+
 app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
   const deviceId = req.params.id;
   const command = typeof req.body?.command === 'string' ? req.body.command : '';

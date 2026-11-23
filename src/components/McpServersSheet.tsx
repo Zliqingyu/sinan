@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { BottomSheet } from './ModalSheets';
+import { BottomSheet, ConfirmDialog } from './ModalSheets';
 import { apiFetch } from '../utils/apiClient';
 import type { Lang } from '../i18n/translations';
 
@@ -31,6 +31,7 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
   const [draft, setDraft] = useState(emptyDraft());
   const [testingId, setTestingId] = useState<string | null>(null);
   const [toolCounts, setToolCounts] = useState<Record<string, number | string>>({});
+  const [pendingDelete, setPendingDelete] = useState<McpServer | null>(null);
   const nativeOnlyRemote = Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
 
   const load = useCallback(async () => {
@@ -140,9 +141,12 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
     }
   };
 
-  const remove = async (s: McpServer) => {
-    if (!window.confirm(en ? `Delete ${s.name}?` : `删除 ${s.name}？`)) return;
-    await apiFetch(`/api/mcp/servers/${encodeURIComponent(s.id)}`, { method: 'DELETE' }).catch(() => {});
+  const remove = (s: McpServer) => setPendingDelete(s);
+
+  const confirmRemove = async () => {
+    if (!pendingDelete) return;
+    await apiFetch(`/api/mcp/servers/${encodeURIComponent(pendingDelete.id)}`, { method: 'DELETE' }).catch(() => {});
+    setPendingDelete(null);
     await load();
   };
 
@@ -155,6 +159,7 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
   };
 
   return (
+    <>
     <BottomSheet open={open} title={en ? 'MCP servers' : 'MCP 服务器'} lang={lang} onClose={onClose}>
       <div className="p-4 space-y-3">
         <p className="text-[11.5px] leading-4" style={{ color: 'var(--fg-3)' }}>
@@ -313,5 +318,18 @@ export const McpServersSheet: React.FC<Props> = ({ lang, open, onClose, onToast 
         </div>
       </div>
     </BottomSheet>
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      title={en ? 'Delete MCP server?' : '删除 MCP 服务器？'}
+      confirmLabel={en ? 'Delete' : '删除'}
+      lang={lang}
+      onCancel={() => setPendingDelete(null)}
+      onConfirm={() => void confirmRemove()}
+    >
+      <p className="text-[13px] break-words" style={{ color: 'var(--fg-2)' }}>
+        {pendingDelete?.name}
+      </p>
+    </ConfirmDialog>
+    </>
   );
 };

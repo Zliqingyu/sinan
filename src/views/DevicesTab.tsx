@@ -202,6 +202,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [cmdOs, setCmdOs] = useState<'windows' | 'linux'>('windows');
   const [pairArmed, setPairArmed] = useState(false);
   const [scriptPreviewOpen, setScriptPreviewOpen] = useState(false);
+  const [inviteUrls, setInviteUrls] = useState<string[]>([]);
+  const [inviteAddr, setInviteAddr] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
 
   // Detail state
   const [doctorOpen, setDoctorOpen] = useState(false);
@@ -273,8 +277,36 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   useEffect(() => {
     if (route.view !== 'add') {
       setPairArmed(false);
+      return;
     }
+    let alive = true;
+    apiFetch<{ urls: string[] }>('/api/system/addresses')
+      .then((r) => {
+        if (alive) setInviteUrls(r.urls || []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [route.view]);
+
+  const connectByInvite = async () => {
+    if (inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      await apiFetch('/api/remote/connect', {
+        method: 'POST',
+        body: JSON.stringify({ address: inviteAddr.trim(), code: inviteCode.trim().toUpperCase() }),
+      });
+      onToast(en ? 'Connected. The device will show up shortly.' : '已连接，几秒后对方会出现在列表里');
+      setInviteCode('');
+      onBack();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : en ? 'Connection failed' : '连接失败', 'err');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const joinRemotePath = (base: string, child: string): string => {
     const isWin = base.includes('\\') || /^[A-Za-z]:/.test(base);
@@ -480,6 +512,32 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               >
                 {en ? 'Code options' : '配对码选项'}
               </button>
+
+              <div className="mt-2.5 pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--divider)' }}>
+                <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'This computer\'s address' : '这台电脑的地址'}
+                </div>
+                {(inviteUrls.length ? inviteUrls.slice(0, 3) : ['—']).map((url) => (
+                  <div key={url} className="flex items-center gap-2">
+                    <code className="flex-1 min-w-0 text-[11.5px] font-mono-tabular truncate" style={{ color: 'var(--fg-2)' }}>
+                      {url.replace(/^https?:\/\//, '')}
+                    </code>
+                    {url !== '—' && (
+                      <button
+                        type="button"
+                        onClick={() => onCopy(url.replace(/^https?:\/\//, ''), en ? 'Address copied' : '地址已复制')}
+                        className="text-[11px] cursor-pointer"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {en ? 'Copy' : '复制'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Give this address and the code to the other Sinan.' : '把这个地址和上面的码，填到另一台司南里。'}
+                </div>
+              </div>
             </div>
 
             <div className="rounded-2xl border p-3 text-center flex flex-col items-center justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
@@ -492,6 +550,48 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               <div className="mt-2 text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
                 {en ? 'Scan to pair' : '扫码配对'}
               </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border p-3 space-y-2" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+            <div className="text-[12.5px] font-medium" style={{ color: 'var(--fg)' }}>
+              {en ? 'Connect with a code from another computer' : '用另一台的配对码连接'}
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+              {en
+                ? 'On the other Sinan open Add Device, then enter its address and code here.'
+                : '在那台司南打开「添加设备」，把它显示的地址和配对码填到这里。'}
+            </div>
+            <input
+              value={inviteAddr}
+              onChange={(e) => setInviteAddr(e.target.value)}
+              placeholder={en ? 'Address, e.g. 192.168.1.10:8420' : '地址，如 192.168.1.10:8420'}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className="w-full min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+              style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+            />
+            <div className="flex gap-2">
+              <input
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                placeholder={en ? 'Pairing code' : '配对码'}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                className="flex-1 min-w-0 min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <button
+                type="button"
+                disabled={inviteBusy || !inviteAddr.trim() || !inviteCode.trim()}
+                onClick={() => void connectByInvite()}
+                className="min-h-[38px] px-4 rounded-xl font-semibold text-[12.5px] cursor-pointer disabled:opacity-40"
+                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+              >
+                {inviteBusy ? (en ? 'Connecting…' : '连接中…') : en ? 'Connect' : '连接'}
+              </button>
             </div>
           </div>
 
@@ -2659,7 +2759,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         {en ? 'If this computer can SSH to it, skip this code: open that device and use Join.' : '能 SSH 过去的话不用这个码：在设备页打开那台电脑点「接入」。'}
                       </div>
                       <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {en ? 'Other computer also has Sinan? Settings → Connect a remote agent, paste this code.' : '另一台也装了司南：在它的设置 →「接入远程智能体」填这个码，不用在这边点接入。'}
+                        {en ? 'Other computer also has Sinan? Enter this address and code in its Add Device.' : '另一台也装了司南：在它的「添加设备」里填这里的地址和码。'}
                       </div>
                     </div>
                   </div>

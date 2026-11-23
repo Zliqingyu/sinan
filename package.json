@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.6.2",
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.2",

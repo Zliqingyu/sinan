@@ -211,9 +211,9 @@ export default function App() {
         try {
           const stRes = await fetch(apiUrl('/api/auth/status'));
           if (stRes.ok) {
-            const st = (await stRes.json()) as { configured: boolean; envManaged: boolean };
+            const st = (await stRes.json()) as { configured: boolean; envManaged: boolean; autoAuth?: boolean };
             if (active) setAuthStatus(st);
-            if (!st.configured && (await tryAutoAuth())) {
+            if (!st.configured && st.autoAuth && (await tryAutoAuth())) {
               return;
             }
           }
@@ -226,10 +226,10 @@ export default function App() {
 
     void (async () => {
       try {
-        const st = await apiFetch<{ configured: boolean; envManaged: boolean }>('/api/auth/status');
+        const st = await apiFetch<{ configured: boolean; envManaged: boolean; autoAuth?: boolean }>('/api/auth/status');
         if (!active) return;
         setAuthStatus(st);
-        if (!st.configured && (await tryAutoAuth())) {
+        if (!st.configured && st.autoAuth && (await tryAutoAuth())) {
           return;
         }
         if (active) setAuthPhase('locked');

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -164,7 +165,7 @@ export const DEFAULT_PREFS: AppPrefs = {
 function generatePairingCode(): string {
   const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const seg = (n: number) =>
-    Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    Array.from({ length: n }, () => chars[crypto.randomInt(chars.length)]).join('');
   return `SN-${seg(4)}-${seg(4)}`;
 }
 
@@ -857,7 +858,8 @@ export function issuePairingCode(
       linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
     },
   };
-  setKv('pairing', next);
+  // replace:false 是内部安装码，不能顶掉界面上给用户看的那个码
+  if (opts.replace !== false) setKv('pairing', next);
   return next;
 }
 

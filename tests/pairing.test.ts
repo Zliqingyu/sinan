@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-process.env.SINAN_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-pair-'));
-const { issuePairingCode, redeemPairingCode } = await import('../server/db.ts');
+process.env.SINAN_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-pairing-test-'));
+const db = await import('../server/db.ts');
+const { issuePairingCode, redeemPairingCode } = db;
 
 test('默认配对码一次性、24 小时', () => {
   const a = issuePairingCode('http://hub');
@@ -27,4 +28,17 @@ test('重新生成会作废旧码', () => {
   assert.equal(redeemPairingCode(c.code), true);
   issuePairingCode('http://hub');
   assert.equal(redeemPairingCode(c.code), false, '旧码立即失效');
+});
+
+test('内部安装码不会顶掉界面上显示的配对码', () => {
+  const shown = issuePairingCode('http://192.0.2.10:8420', { ttlDays: 7 });
+  const internal = issuePairingCode('http://127.0.0.1:8420', {
+    ttlMinutes: 120,
+    reusable: false,
+    replace: false,
+  });
+
+  assert.notEqual(internal.code, shown.code);
+  assert.equal(db.getBootstrapState('http://192.0.2.10:8420').pairing.code, shown.code);
+  assert.equal(redeemPairingCode(internal.code), true);
 });

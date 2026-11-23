@@ -92,7 +92,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
 - **文件与终端**：列目录、读文件、上传下载（带进度条，走 SFTP 流式传输）、重命名、删除、改权限；终端支持多标签，带手机快捷键条。
 - **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
-- **接入远程智能体**：在设备上点「接入」，A 用 SSH 直接跑 B 上的 agent，B 不需要知道 A 的地址、不开端口、不装服务；对方没有 Node 会自动装便携版到 `~/.sinan-agent/node`。也可以在 B 上填地址 + 配对码自连。同一台机器只有一条设备。详见 [docs/REMOTE.md](docs/REMOTE.md)。
+- **接入远程智能体**：在设备上点「接入」，A 用 SSH 直接跑 B 上的 agent，B 不需要知道 A 的地址、不开端口、不装服务；对方没有 Node 会自动装便携版到 `~/.sinan-agent/node`。也可以在 A 的「添加设备」里填 B 显示的地址 + 配对码，由 B 主动连回来。同一台机器只有一条设备。详见 [docs/REMOTE.md](docs/REMOTE.md)。
 - **看看远程电脑装了什么**：SSH 主机自动读取它装了哪些智能体（CLI）（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
 - **SSH 密钥**：Vault → Keychain 可以直接生成 Ed25519 密钥，公钥一键复制；导入私钥时指纹由 `ssh-keygen` 真算，不再用占位符。
 - **Tailscale**：设置 → 通道显示是否安装/已连接，没装给官方下载入口。

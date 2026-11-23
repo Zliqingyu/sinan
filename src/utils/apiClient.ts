@@ -157,3 +157,15 @@ export function openSshSocket(deviceId: string, cols: number, rows: number): Web
   });
   return ws;
 }
+
+/** 外部链接：Electron 会交给系统浏览器，浏览器按新标签页打开。 */
+export function openExternal(url: string) {
+  if (!/^https?:\/\//i.test(url)) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
