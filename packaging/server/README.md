@@ -20,6 +20,7 @@
 | `install-service-macos.sh` | macOS LaunchAgent |
 | `install-service-windows.ps1` | Windows 登录启动计划任务 |
 | `.env.example` | 配置模板 |
+| `reset-passcode.mjs` | 忘记控制台密码时重置 |
 
 ## 直接启动
 
@@ -54,6 +55,16 @@ start.cmd
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 不扫描 `~/.ssh/config` 和 Tailscale 设备 |
 
 完整列表见仓库 `docs/SERVER.md`。
+
+## 忘记控制台密码
+
+先停服务，然后：
+
+```bash
+node reset-passcode.mjs --data-dir "$HOME/sinan-data" --yes
+```
+
+数据目录按实际 `SINAN_DATA_DIR` 替换；如果设置了 `SINAN_ADMIN_PASSCODE`，先移除该环境变量。
 
 ## 装成开机服务
 
