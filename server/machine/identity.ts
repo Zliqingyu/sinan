@@ -53,21 +53,17 @@ function hasAgentEvidence(data: Device): boolean {
   );
 }
 
-function deviceHostName(data: Device): string {
-  return normalizeHostName(String(data.remoteHostname || data.name || ''));
-}
-
-function isSameHostAsHub(data: Device): boolean {
-  const host = deviceHostName(data);
-  return Boolean(host) && host === normalizeHostName(os.hostname());
+function isKnownRemoteHost(data: Device): boolean {
+  const host = normalizeHostName(String(data.remoteHostname || ''));
+  return Boolean(host) && host !== normalizeHostName(os.hostname());
 }
 
 /**
- * loopback 只用于“本机连接”。远程 Agent 走 SSH 隧道时 ip 也会是 127.0.0.1，
- * 不能因此并进 hub 本机；只有同一主机名（或没有 Agent 证据的旧本机条目）才允许。
+ * loopback 只用于“本机连接”。远程 Agent / SSH 隧道也会是 127.0.0.1，
+ * 不能因此并进 hub 本机；Agent 交给强身份，SSH 用已探测的主机名排除。
  */
 function mayUseLoopbackLocalBinding(data: Device): boolean {
-  return isLoopbackDevice(data) && (!hasAgentEvidence(data) || isSameHostAsHub(data));
+  return isLoopbackDevice(data) && !hasAgentEvidence(data) && !isKnownRemoteHost(data);
 }
 
 function isWrongLocalAgentBinding(
@@ -75,12 +71,7 @@ function isWrongLocalAgentBinding(
   stored: string,
   localMachineId: string | null,
 ): boolean {
-  return Boolean(
-    localMachineId &&
-      stored === localMachineId &&
-      hasAgentEvidence(data) &&
-      !isSameHostAsHub(data),
-  );
+  return Boolean(localMachineId && stored === localMachineId && hasAgentEvidence(data));
 }
 
 export function hashIdentifier(value: string): string {

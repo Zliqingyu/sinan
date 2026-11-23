@@ -94,13 +94,13 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 升级注意
 
-- 旧版 Agent（`sinan-agent-mjs 1.0.0`）没有持久强身份。升级 hub 后，请在目标电脑重新执行一次接入命令，安装 `1.1.0` Agent，才能获得强机器身份和完整 Facts / Knowledge 关联。
+- 旧版 Agent（`sinan-agent-mjs 1.0.0`）没有持久强身份。升级 hub 后，请在目标电脑重新执行一次接入命令，安装 `1.1.0` Agent，才能获得强机器身份和完整 Facts / Knowledge 关联。旧 Agent 的连接不会再被误并入 hub 本机，但机器关联会保持未绑定。
 - 旧数据会自动迁移；迁移失败会保留原库并标记失败，不会半迁移。
 - 服务器版升级：保留 `data/` 和 `.env`，覆盖 `server.cjs` 与 `dist/`，重启服务。
 
 ## 验证情况
 
-- 自动化测试：132+ 通过
+- 自动化测试：136 通过
 - `tsc --noEmit` 通过
 - CI：Android APK、Android 模拟器 smoke、Windows / macOS / Linux 桌面、服务器包、发布汇总
 - Linux 桌面壳在 CI 中实际启动

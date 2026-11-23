@@ -609,7 +609,7 @@ test('已误绑到本机的隧道 Agent 在强身份到达后自动拆开', () =
   assert.equal(row.machine_id, result.machineId);
 });
 
-test('本机同名 Agent 仍绑定到 hub 本机', () => {
+test('同名 Agent 也不靠 loopback 猜测，交给强身份建档', () => {
   const { db } = makeDb([
     device('same-host-agent', {
       name: os.hostname(),
@@ -617,7 +617,7 @@ test('本机同名 Agent 仍绑定到 hub 本机', () => {
       ip: '127.0.0.1',
       channel: 'Relay',
       agentConnected: true,
-      agentVer: 'sinan-agent-mjs 1.0.0',
+      agentVer: 'sinan-agent-mjs 1.1.0',
       manual: false,
     }),
   ]);
@@ -626,5 +626,26 @@ test('本机同名 Agent 仍绑定到 hub 本机', () => {
   const row = db
     .prepare('SELECT machine_id FROM devices WHERE id = ?')
     .get('same-host-agent') as { machine_id: string };
-  assert.equal(row.machine_id, localId);
+  assert.notEqual(row.machine_id, localId);
+  const nodeId = `m_${'12'.repeat(16)}`;
+  const result = ensureAgentIdentity(db, 'same-host-agent', nodeId);
+  assert.equal(result.status, 'resolved');
+  if (result.status === 'resolved') assert.notEqual(result.machineId, localId);
+});
+
+test('SSH 隧道里的远程主机不会被并进 hub 本机', () => {
+  const { db } = makeDb([
+    device('tunnel-ssh', {
+      name: 'remote-ssh',
+      remoteHostname: 'remote-ssh',
+      ip: '127.0.0.1',
+      manual: true,
+    }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const localId = getLocalMachineId(db);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('tunnel-ssh') as { machine_id: string };
+  assert.notEqual(row.machine_id, localId);
 });

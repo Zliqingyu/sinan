@@ -17,7 +17,7 @@ import {
   upsertSinanSession,
   getDbHandle,
 } from './db.ts';
-import { ensureAgentIdentity, machineExists } from './machine/identity.ts';
+import { ensureAgentIdentity, machineExists, resolveDevice } from './machine/identity.ts';
 import { recordMachineEvent } from './machine/events.ts';
 import { recordAgentSinanEvent } from './machine/agentEvents.ts';
 
@@ -383,6 +383,12 @@ export function attachAgentSocket(
           // 机器身份失败不能影响 agent 配对
         }
       }
+      // 旧版 Agent 没有强身份：清掉历史上“隧道被并入本机”的错误绑定
+      try {
+        resolveDevice(getDbHandle(), saved.id);
+      } catch {
+        // 身份修正失败不能影响配对
+      }
       recordMachineEvent(getDbHandle(), {
         deviceId: saved.id,
         actorType: 'system',
@@ -472,6 +478,11 @@ export function attachAgentSocket(
         } catch {
           // 机器身份失败不能影响 agent 重连
         }
+      }
+      try {
+        resolveDevice(getDbHandle(), updated.id);
+      } catch {
+        // 身份修正失败不能影响重连
       }
       recordMachineEvent(getDbHandle(), {
         deviceId: updated.id,

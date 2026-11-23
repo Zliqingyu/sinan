@@ -68,6 +68,8 @@ node reset-passcode.mjs --data-dir "$HOME/sinan-data" --yes
 
 ## 装成开机服务
 
+服务脚本默认把数据放在 `~/sinan-data`，避免升级覆盖程序目录；可用 `SINAN_DATA_DIR` 或 `.env` 覆盖。
+
 Linux（systemd 用户服务，不需要 root）：
 
 ```bash
