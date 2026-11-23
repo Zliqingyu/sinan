@@ -39,6 +39,11 @@ export function isLocalConnectionId(value?: string): boolean {
   return LOCAL_CONNECTION_IDS.has(String(value || '').trim().toLowerCase());
 }
 
+function isLoopbackDevice(data: Device): boolean {
+  const ip = String(data.ip || '').trim().toLowerCase();
+  return ip === '127.0.0.1' || ip === 'localhost' || ip === '::1' || ip === '[::1]';
+}
+
 export function hashIdentifier(value: string): string {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
@@ -338,6 +343,16 @@ export function resolveDevice(
   }
 
   let stored = String(row.machine_id || '').trim();
+  const localMachineId = getLocalMachineId(db);
+  if (
+    localMachineId &&
+    machineExists(db, localMachineId) &&
+    isLoopbackDevice(data) &&
+    (!stored || stored === 'local' || stored === '__local__' || !machineExists(db, stored))
+  ) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localMachineId, rawId);
+    return { status: 'resolved', machineId: localMachineId, via: [] };
+  }
   if (stored === 'local' || stored === '__local__') {
     const local = getLocalMachineId(db);
     if (local && machineExists(db, local)) {
@@ -551,6 +566,13 @@ function runBackfill(
     if (rawStored && !stored) {
       // 修复历史脏绑定：m_<8位hostname> 之类不存在的 machine_id
       db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', row.id);
+    }
+    const localMachineId = getLocalMachineId(db);
+    if (localMachineId && machineExists(db, localMachineId) && isLoopbackDevice(data) && !stored) {
+      db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localMachineId, row.id);
+      for (const ref of refs) registerIdentifier(db, localMachineId, ref);
+      bound += 1;
+      continue;
     }
 
     if (stored) {

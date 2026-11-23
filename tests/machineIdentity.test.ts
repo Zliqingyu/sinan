@@ -15,6 +15,7 @@ import {
   backfillUnboundDevices,
   ensureAgentIdentity,
   ensureLocalMachine,
+  getLocalMachineId,
   ensureStrongIdentifier,
   hashIdentifier,
   keepSeparate,
@@ -529,4 +530,24 @@ test('SSH 强指纹绑定并升级 weak 机器的身份强度', () => {
     .prepare('SELECT identity_strength FROM machines WHERE id = ?')
     .get(result.machineId) as { identity_strength: string };
   assert.equal(machine.identity_strength, 'strong');
+});
+
+test('loopback 设备迁移时绑定到本机强身份，不产生同名弱机器', () => {
+  const { db } = makeDb([
+    device('local-ssh', { machineId: 'm_d806a351', ip: '127.0.0.1' }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const localId = getLocalMachineId(db);
+  assert.ok(localId);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('local-ssh') as { machine_id: string };
+  assert.equal(row.machine_id, localId);
+  const result = resolveDevice(db, 'local-ssh');
+  assert.equal(result.status, 'resolved');
+  if (result.status === 'resolved') assert.equal(result.machineId, localId);
+  const weakSameName = db
+    .prepare("SELECT COUNT(*) as c FROM machines WHERE name = ? AND id != ?")
+    .get('local-ssh', localId) as { c: number };
+  assert.equal(Number(weakSameName.c), 0);
 });
