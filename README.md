@@ -107,6 +107,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。
 - **MCP**：图形界面管理本地 stdio 和远程 HTTP / SSE MCP，聊天里直接调工具；手机端只显示远程；env 和请求头加密存储。
 - **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
+- **断线续传**：回答生成和连接解耦。手机切后台、网络闪断、锁屏后回到前台会自动用 `runId` 重连，补上漏掉的内容继续显示；只有点「停止」才会真正中止上游（`GET /api/chat/stream/:runId` + `POST /api/chat/runs/:runId/stop`）。
 - **BYOK**：填 Base URL + API Key，点「获取模型」选一个就能用；要用本地 Ollama 这类内网端点，启动时加 `SINAN_ALLOW_PRIVATE_PROVIDERS=1`。
 
 架构：
