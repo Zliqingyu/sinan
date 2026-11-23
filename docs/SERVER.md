@@ -8,13 +8,42 @@
                                             └── 出站 WSS ── 各台电脑上的 agent
 ```
 
+## 预打包服务器版（推荐）
+
+无桌面环境不需要 Electron。发行包只含 `server.cjs`、`dist/`、启动脚本和服务安装脚本，Linux / macOS / Windows 通用（需要 Node.js 22+）。
+
+从 GitHub Actions 的 `build-apps` 产物下载 `sinan-server`，或本地构建：
+
+```bash
+npm run build
+node scripts/build-server.mjs
+# 产物在 release/：linux/macos .tar.gz、windows .zip、SHA256SUMS
+```
+
+解压后：
+
+```bash
+./start.sh                 # Linux / macOS
+start.cmd                  # Windows
+```
+
+装成开机服务：
+
+```bash
+./install-service.sh               # Linux systemd 用户服务
+./install-service-macos.sh         # macOS LaunchAgent
+powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
+```
+
+完整说明见包内 `README.md`。下面的源码安装方式仍然适合开发和改代码。
+
 ## 要求
 
 - Linux（Debian/Ubuntu 都行），Node.js **22+**
 - 内存 512 MB 起步，1 GB 更稳；磁盘就是 SQLite 的体积
 - 一个能被客户端访问到的端口（默认 3000），或者用 Tailscale / 反向代理
 
-## 安装
+## 从源码安装
 
 ```bash
 git clone <repo> sinan && cd sinan

@@ -65,6 +65,25 @@ jobs:
           name: sinan-android-smoke
           path: smoke.png
 
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinan-server
+          path: |
+            release/*.tar.gz
+            release/*.zip
+            release/SHA256SUMS
+
   desktop:
     strategy:
       fail-fast: false

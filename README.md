@@ -32,7 +32,7 @@
 | 平台 | 怎么装 |
 |---|---|
 | Windows / macOS / Linux | 下载安装包（`.exe` / `.dmg` / `.AppImage`），自带 hub，装完直接用 |
-| Linux 服务器（无界面） | `bash scripts/install-hub.sh`，详见 [docs/SERVER.md](docs/SERVER.md) |
+| Linux / macOS / Windows 服务器（无界面） | 下载 CI 的 `sinan-server` 包，或 `npm run build:server`；详见 [docs/SERVER.md](docs/SERVER.md) |
 | Android | 下载 APK，第一次打开填电脑地址（局域网 IP、Tailscale 名字、隧道地址都行，**不需要域名**） |
 | iOS | Safari → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接开电脑上的 hub 地址 |
@@ -144,6 +144,8 @@ npm run dev        # http://localhost:3000
 npm run build                  # 前端
 node scripts/build-desktop.mjs # hub 打成单文件 desktop/build/server.cjs
 cd desktop && npm install && npx electron-builder   # 桌面安装包
+
+npm run build:server           # 无界面服务器包 release/*.tar.gz / *.zip
 
 npm run build && npx cap sync android               # 安卓工程
 cd android && ./gradlew assembleDebug              # 需要 JDK 21 + Android SDK
