@@ -390,6 +390,20 @@ function recordActionCompleted(action: PendingDeviceAction, approvedBy: string):
   }
 }
 
+function isOutsideWorkdirs(dev: Device, target: string): boolean {
+  const value = target.trim();
+  const absolute = value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
+  if (!absolute) return false;
+  const roots = dev.workdirs.filter(
+    (w) => w && (w.startsWith('/') || /^[A-Za-z]:[\\/]/.test(w) || w.startsWith('\\\\')),
+  );
+  if (!roots.length) return false;
+  return !roots.some((root) => {
+    const clean = root.replace(/[\\/]+$/, '');
+    return value === clean || value.startsWith(clean + (clean.includes('\\') ? '\\' : '/'));
+  });
+}
+
 export function createPendingDeviceAction(
   params: {
     deviceId?: string;
@@ -405,6 +419,17 @@ export function createPendingDeviceAction(
 ): PendingDeviceAction {
   const dev = resolveDeviceForChat(params.deviceId, allowLocalHost);
   if (dev.sec.revoked) throw new Error(`Device ${dev.name} is revoked`);
+  if (!isLocalTargetId(dev.id) && !dev.sec.extExec) {
+    throw new Error(`Extended execution is disabled for ${dev.name}. Enable it in Devices → Security.`);
+  }
+  if (
+    !isLocalTargetId(dev.id) &&
+    dev.sec.roOutside &&
+    (params.kind === 'write_file' || params.kind === 'mkdir') &&
+    isOutsideWorkdirs(dev, params.path || '')
+  ) {
+    throw new Error(`Path is outside the allowed directories for ${dev.name}.`);
+  }
 
   const id = `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const preview =

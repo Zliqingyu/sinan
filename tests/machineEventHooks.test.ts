@@ -38,7 +38,7 @@ function device(id: string): Device {
     diag: '',
     heartbeat: Array(24).fill(0),
     agents: [],
-    sec: { extExec: false, roOutside: true, revoked: false },
+    sec: { extExec: true, roOutside: false, revoked: false },
     endpoints: [],
     files: null,
   };
@@ -277,4 +277,36 @@ test('事件表不可用时审批流程仍然可用', async () => {
   });
   const resolved = await resolvePendingDeviceAction(action.id, false);
   assert.equal(resolved.status, 'rejected');
+});
+
+test('关闭扩展执行时拒绝 Agent 动作', () => {
+  const disabled = device('disabled-device');
+  disabled.sec = { extExec: false, roOutside: true, revoked: false };
+  db.upsertDevice(disabled, { isReal: true });
+  assert.throws(
+    () =>
+      createPendingDeviceAction({
+        deviceId: disabled.id,
+        kind: 'command',
+        command: 'echo hi',
+      }),
+    /Extended execution is disabled/,
+  );
+});
+
+test('白名单外只读阻断写文件', () => {
+  const guarded = device('guarded-device');
+  guarded.sec = { extExec: true, roOutside: true, revoked: false };
+  guarded.workdirs = ['/root'];
+  db.upsertDevice(guarded, { isReal: true });
+  assert.throws(
+    () =>
+      createPendingDeviceAction({
+        deviceId: guarded.id,
+        kind: 'write_file',
+        path: '/etc/passwd',
+        content: 'x',
+      }),
+    /outside the allowed directories/,
+  );
 });
