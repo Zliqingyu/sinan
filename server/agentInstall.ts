@@ -37,6 +37,8 @@ function hubHostCandidates(origin?: string): string[] {
 }
 
 const NODE_VERSION = '22.23.0';
+// A 通过 SSH 接入时统一走 stdio，B 不需要知道 A 的地址或端口
+const FORCE_STDIO = true;
 
 function nodeArch(uname: string): 'x64' | 'arm64' | null {
   if (/aarch64|arm64/i.test(uname)) return 'arm64';
@@ -153,16 +155,18 @@ async function installPosix(
 
   // 先看 B 能不能直接访问 A；能直连就不在 B 上开任何端口
   let directHost = '';
-  for (const host of hubHostCandidates(origin)) {
-    const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
-    try {
-      const res = await runLogin(deviceId, `${shQuote(nodePath)} -e ${shQuote(probe)}`, 8000);
-      if (res.exitCode === 0) {
-        directHost = host;
-        break;
+  if (!FORCE_STDIO) {
+    for (const host of hubHostCandidates(origin)) {
+      const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
+      try {
+        const res = await runLogin(deviceId, `${shQuote(nodePath)} -e ${shQuote(probe)}`, 8000);
+        if (res.exitCode === 0) {
+          directHost = host;
+          break;
+        }
+      } catch {
+        // try next address
       }
-    } catch {
-      // try next address
     }
   }
 
@@ -258,16 +262,18 @@ async function installWindows(
 
   const psQuote = (v: string) => `'${v.replace(/'/g, "''")}'`;
   let directHost = '';
-  for (const host of hubHostCandidates(origin)) {
-    const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
-    try {
-      const res = await ps(`& ${psQuote(nodePath)} -e ${psQuote(probe)}`, 8000);
-      if (res.exitCode === 0) {
-        directHost = host;
-        break;
+  if (!FORCE_STDIO) {
+    for (const host of hubHostCandidates(origin)) {
+      const probe = `fetch("http://${host}:${hubPort}/api/health",{signal:AbortSignal.timeout(2500)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
+      try {
+        const res = await ps(`& ${psQuote(nodePath)} -e ${psQuote(probe)}`, 8000);
+        if (res.exitCode === 0) {
+          directHost = host;
+          break;
+        }
+      } catch {
+        // try next
       }
-    } catch {
-      // try next
     }
   }
   const dir = `${home}\\.sinan-agent`;

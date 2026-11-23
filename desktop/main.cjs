@@ -1,6 +1,6 @@
 // 司南桌面版：Electron 只做壳，hub 仍是原来的 server（打包成 server.cjs），
 // 数据放在系统用户目录，界面走 http://127.0.0.1:<port> 同源加载。
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, shell, nativeTheme } = require('electron');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
@@ -29,7 +29,7 @@ function canListen(port) {
  * 端口尽量固定：手机端只填一次地址，重启后不该变。
  * 先试上次的端口，再试 3000 起的常见端口，全被占才随机。
  */
-async function pickPort() {
+async function pickPort(requested = 0) {
   const fs = require('node:fs');
   const file = path.join(app.getPath('userData'), 'hub-port.json');
   let saved = 0;
@@ -38,8 +38,8 @@ async function pickPort() {
   } catch {
     // first run
   }
-  // 3000 留给开发服务器；桌面版用专用端口，旧版本存过 3000 的也迁走
-  const preferred = saved && saved !== 3000 ? saved : 0;
+  // 用户指定 > 上次的端口 > 8420 起的专用端口；3000 留给开发服务器
+  const preferred = requested || (saved && saved !== 3000 ? saved : 0);
   const candidates = [preferred, 8420, 8421, 8422, 3000, 3001];
   for (const port of candidates) {
     if (!port) continue;
@@ -73,8 +73,8 @@ function waitForHub(port, deadline = Date.now() + 20000) {
   });
 }
 
-async function startHub() {
-  const port = await pickPort();
+async function startHub(requestedPort = 0) {
+  const port = await pickPort(requestedPort);
   const env = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
@@ -85,7 +85,13 @@ async function startHub() {
     SINAN_DIST_DIR: distDir,
   };
   hub = fork(serverEntry, [], { env, stdio: 'inherit', windowsHide: true });
+  hub.on('message', (msg) => {
+    if (msg && msg.type === 'sinan:set-port' && Number(msg.port)) {
+      void restartToPort(Number(msg.port));
+    }
+  });
   hub.on('exit', (code) => {
+    if (restarting) return;
     if (code && win && !win.isDestroyed()) {
       win.webContents.executeJavaScript(
         `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:auto 16px 16px auto;padding:10px 14px;border-radius:10px;background:#e5484d;color:#fff;font:13px system-ui;z-index:9999">司南服务已退出 (${code})，请重启应用</div>')`,
@@ -96,6 +102,31 @@ async function startHub() {
   return port;
 }
 
+let restarting = false;
+
+async function restartToPort(port) {
+  if (restarting || !hub) return;
+  restarting = true;
+  const old = hub;
+  hub = null;
+  try {
+    await new Promise((resolve) => {
+      old.once('exit', resolve);
+      old.kill();
+    });
+    const next = await startHub(port);
+    if (win && !win.isDestroyed()) await win.loadURL(`http://127.0.0.1:${next}/`);
+  } catch (err) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.executeJavaScript(
+        `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:auto 16px 16px auto;padding:10px 14px;border-radius:10px;background:#e5484d;color:#fff;font:13px system-ui;z-index:9999">端口修改失败：${String(err).replace(/'/g, '')}</div>')`,
+      );
+    }
+  } finally {
+    restarting = false;
+  }
+}
+
 async function createWindow(port) {
   win = new BrowserWindow({
     width: 1180,
@@ -103,7 +134,7 @@ async function createWindow(port) {
     minWidth: 900,
     minHeight: 600,
     title: '司南',
-    backgroundColor: '#0b0b0c',
+    backgroundColor: '#0b0f14',
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -129,6 +160,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    nativeTheme.themeSource = 'dark';
     Menu.setApplicationMenu(null);
     try {
       const port = await startHub();

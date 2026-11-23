@@ -156,6 +156,60 @@ const PROTOCOLS: HostProtocol[] = ['SSH', 'Mosh', 'Telnet', 'Serial'];
 
 
 /** hub 所在的局域网地址：手机第一次连接要填这个。 */
+const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err') => void }> = ({ en, onToast }) => {
+  const [current, setCurrent] = React.useState<number | null>(null);
+  const [draft, setDraft] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => {
+    void apiFetch<{ port: number }>('/api/system/addresses')
+      .then((r) => {
+        setCurrent(r.port);
+        setDraft(String(r.port));
+      })
+      .catch(() => {});
+  }, []);
+  if (getHubBase() || !current) return null;
+  return (
+    <div className="min-h-[52px] px-4 py-2.5 flex items-center gap-3">
+      <Sliders className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+          {en ? 'Local port' : '本地端口'}
+        </div>
+        <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+          {en ? 'Restarts the local hub' : '修改后自动重启本机 hub'}
+        </div>
+      </div>
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value.replace(/\D/g, '').slice(0, 5))}
+        inputMode="numeric"
+        className="w-[72px] min-h-[32px] px-2 rounded-lg border font-mono-tabular text-[12px] outline-none"
+        style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+      />
+      <button
+        type="button"
+        disabled={busy || !draft || Number(draft) === current}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await apiFetch('/api/system/port', { method: 'POST', body: JSON.stringify({ port: Number(draft) }) });
+            onToast(en ? `Port ${draft}, restarting…` : `端口改为 ${draft}，正在重启…`, 'ok');
+          } catch (err) {
+            onToast(err instanceof Error ? err.message : 'failed', 'err');
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+        style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+      >
+        {busy ? '…' : en ? 'Save' : '保存'}
+      </button>
+    </div>
+  );
+};
+
 const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = ({ en, onToast }) => {
   const [urls, setUrls] = React.useState<string[]>([]);
   React.useEffect(() => {
@@ -2786,6 +2840,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             )}
           </div>
           {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
+          <HubPortRow en={en} onToast={onToast} />
           {getHubBase() && (
             <button
               type="button"

@@ -525,6 +525,20 @@ app.get('/api/agent/install.ps1', (req, res) => {
 /* ---------------- Protected Console API ---------------- */
 // 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
 let listeningPort = Number(process.env.PORT) || 3000;
+app.post('/api/system/port', requireAuth, (req, res) => {
+  const port = Number(req.body?.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    res.status(400).json({ error: '端口需在 1024-65535 之间' });
+    return;
+  }
+  if (typeof process.send !== 'function') {
+    res.status(400).json({ error: '服务版请在 systemd 里改 PORT 后重启' });
+    return;
+  }
+  process.send({ type: 'sinan:set-port', port });
+  res.json({ ok: true, port });
+});
+
 app.get('/api/system/addresses', requireAuth, (_req, res) => {
   const urls = lanAddresses().map((ip) => `http://${ip}:${listeningPort}`);
   res.json({ port: listeningPort, urls });

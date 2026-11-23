@@ -2651,6 +2651,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                           </button>
                         </div>
                       ))}
+                      <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+                        {en ? 'If this computer can SSH to it, skip this code: open that device and use Join.' : '能 SSH 过去的话不用这个码：在设备页打开那台电脑点「接入」。'}
+                      </div>
                     </div>
                   </div>
 
