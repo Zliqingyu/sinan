@@ -123,6 +123,7 @@ export async function executeChatTool(
   collectedActions: PendingDeviceAction[],
   provider: ApiProviderConfig,
   modelId: string,
+  clientPlatform: 'pc' | 'mobile' = 'pc',
 ): Promise<string> {
   const toolId = `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const evt: ChatToolEvent = {
@@ -201,9 +202,12 @@ export async function executeChatTool(
 
     if (name === 'mcp_list_tools') {
       const wanted = typeof args.server === 'string' ? args.server.trim() : '';
-      const servers = listMcpServers().filter(
-        (srv) => srv.enabled && (!wanted || srv.id === wanted || srv.name === wanted),
-      );
+      // 手机端不跑本机 stdio MCP，只能看到远程 HTTP / SSE
+      const servers = listMcpServers().filter((srv) => {
+        if (!srv.enabled) return false;
+        if (clientPlatform === 'mobile' && srv.transport !== 'http' && srv.transport !== 'sse') return false;
+        return !wanted || srv.id === wanted || srv.name === wanted;
+      });
       const out: Array<{ server: string; tools?: { name: string; description?: string }[]; error?: string }> = [];
       for (const srv of servers) {
         try {
@@ -218,10 +222,16 @@ export async function executeChatTool(
 
     if (name === 'mcp_call') {
       const wanted = String(args.server || '').trim();
-      const srv = listMcpServers().find(
-        (s) => s.enabled && (s.id === wanted || s.name === wanted),
-      );
-      if (!srv) return finish('error', 'MCP 服务不存在', { error: 'server not found' });
+      const srv = listMcpServers().find((s) => {
+        if (!s.enabled) return false;
+        if (clientPlatform === 'mobile' && s.transport !== 'http' && s.transport !== 'sse') return false;
+        return s.id === wanted || s.name === wanted;
+      });
+      if (!srv) {
+        return finish('error', 'MCP 服务不存在或当前设备不支持', {
+          error: 'server not found or unsupported on mobile',
+        });
+      }
       const tool = String(args.tool || '').trim();
       if (!tool) return finish('error', '缺少工具名', { error: 'missing tool' });
       const toolArgs =

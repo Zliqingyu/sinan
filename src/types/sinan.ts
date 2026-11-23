@@ -410,7 +410,20 @@ export type RouteState =
   | { tab: 'settings'; view: 'audit' }
   | { tab: 'settings'; view: 'providers' }
   | { tab: 'settings'; view: 'channels' }
+  | { tab: 'settings'; view: 'mcp' }
+  | { tab: 'settings'; view: 'skills' }
   | { tab: 'settings'; view: 'vault'; kind: VaultKind };
+
+export interface SkillItem {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  enabled: boolean;
+  source: 'local' | 'custom';
+  origin?: string;
+  path?: string;
+}
 
 export interface ToastItem {
   id: string;

@@ -27,6 +27,7 @@ import {
   sanitizeRunId,
 } from './chatRuns.ts';
 import { buildToolSpecs } from './toolSpecs.ts';
+import { getEnabledSkillsPrompt } from './skills.ts';
 import { fetchUpstream } from './upstream.ts';
 import { summarizeForContext } from './contextSummary.ts';
 import { anthropicAuthHeaders, gatewayBearer, gatewaySessionHeaders, normalizeBase } from './gateway.ts';
@@ -116,6 +117,7 @@ function buildMessagesPayload(
   contextWindow: number | undefined,
   contextSummary: string,
   attachments: ChatAttachment[],
+  skillsBlock: string,
 ) {
   let lastSysIdx = -1;
   for (let i = history.length - 1; i >= 0; i--) {
@@ -157,6 +159,7 @@ function buildMessagesPayload(
     systemPrompt ? `## 会话预设指令\n${systemPrompt}` : '',
     computerSummaryBlock,
     contextSummary ? `## 更早对话摘要（已压缩）\n${contextSummary}` : '',
+    skillsBlock,
     deepThinking ? '思考策略：先仔细推理关键约束与依据，再给出清晰可执行的结论。' : '',
     webSearch
       ? '联网能力：已开启联网检索。涉及实时新闻、版本更新、未知网址或外部文档时，主动调用 web_search / web_fetch 核实并引用来源。'
@@ -197,6 +200,9 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     sessionId?: string;
     lang?: 'zh' | 'en';
   };
+
+  const clientPlatform: 'pc' | 'mobile' =
+    String(req.headers['x-sinan-platform'] || '').toLowerCase() === 'mobile' ? 'mobile' : 'pc';
 
   const provider = getProviderInternal(providerId);
   if (!provider) {
@@ -325,6 +331,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
     contextOverride,
     contextSummaryBlock,
     attachments,
+    getEnabledSkillsPrompt(clientPlatform),
   );
   const clampedTemp = Math.max(0, Math.min(2, Number(temperature) || 0.7));
 
@@ -636,6 +643,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedActions,
             provider,
             modelId,
+            clientPlatform,
           );
           loopMessages.push({
             role: 'tool',
@@ -827,6 +835,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedActions,
             provider,
             modelId,
+            clientPlatform,
           );
           toolResults.push({
             type: 'tool_result',
@@ -985,6 +994,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             collectedActions,
             provider,
             modelId,
+            clientPlatform,
           );
           inputItems.push({
             type: 'function_call_output',
@@ -1139,6 +1149,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           collectedActions,
           provider,
           modelId,
+          clientPlatform,
         );
         let parsedResp: Record<string, unknown> = { result: resultStr };
         try {

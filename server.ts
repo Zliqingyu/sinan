@@ -73,7 +73,26 @@ import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
 import { getMemoryGitConfig, setMemoryGitConfig, syncMemoryRepo } from './server/memoryGit.ts';
 import type { MemoryGitConfig } from './server/memoryGit.ts';
 import type { McpServerConfig } from './server/mcpClient.ts';
-import { deleteMcpServer, listMcpServers, maskMcpServers, upsertMcpServer } from './server/mcpServers.ts';
+import {
+  deleteMcpServer,
+  discoverLocalMcpPreviews,
+  importDiscoveredMcpServers,
+  importMcpCandidates,
+  listMcpServers,
+  maskMcpServers,
+  parseMcpImportPayload,
+  upsertMcpServer,
+} from './server/mcpServers.ts';
+import {
+  commitSkillImport,
+  deleteCustomSkill,
+  listSkills,
+  parseSkillTextImport,
+  patchSkill,
+  previewGitHubSkillImport,
+  upsertCustomSkill,
+  type SkillImportCandidate,
+} from './server/skills.ts';
 import {
   agentHome,
   applyMemoryProposal,
@@ -1304,14 +1323,24 @@ app.post('/api/providers/models', requireAuth, async (req, res) => {
   }
 });
 
-/* ---------------- MCP servers ---------------- */
+/* ---------------- MCP servers & Skills ---------------- */
+/** 手机端只能碰远程 MCP / 对话技能；本机 stdio 和本地目录只在 PC 端开放 */
+function clientPlatformFromReq(req: Request): 'pc' | 'mobile' {
+  return String(req.headers['x-sinan-platform'] || '').toLowerCase() === 'mobile' ? 'mobile' : 'pc';
+}
+
 app.get('/api/mcp/servers', requireAuth, (_req, res) => {
   res.json({ servers: maskMcpServers(listMcpServers()) });
 });
 
 app.post('/api/mcp/servers', requireAuth, (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
   const body = (req.body || {}) as Partial<McpServerConfig> & { id?: string };
   const remote = body.transport === 'http' || body.transport === 'sse';
+  if (clientPlatform === 'mobile' && !remote) {
+    res.status(403).json({ error: '手机端仅支持远程 HTTP / SSE MCP' });
+    return;
+  }
   if (!body.id || (remote ? !body.url : !body.command)) {
     res.status(400).json({ error: 'Missing id, command or url' });
     return;
@@ -1320,15 +1349,77 @@ app.post('/api/mcp/servers', requireAuth, (req, res) => {
   res.json({ server: maskMcpServers([saved])[0] });
 });
 
+app.post('/api/mcp/import', requireAuth, (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
+  const body = (req.body || {}) as { raw?: string; dryRun?: boolean; selectedIndices?: number[] };
+  if (typeof body.raw !== 'string' || !body.raw.trim()) {
+    res.status(400).json({ error: 'Missing import content' });
+    return;
+  }
+  try {
+    const candidates = parseMcpImportPayload(body.raw);
+    if (!candidates.length) {
+      res.status(400).json({ error: 'No valid MCP server found in input' });
+      return;
+    }
+    if (body.dryRun) {
+      res.json({
+        candidates: candidates.map((c) => ({
+          ...c,
+          env: Object.fromEntries(Object.keys(c.env).map((k) => [k, '***'])),
+          headers: Object.fromEntries(Object.keys(c.headers).map((k) => [k, '***'])),
+          blockedOnMobile: clientPlatform === 'mobile' && c.transport === 'stdio',
+        })),
+      });
+      return;
+    }
+    const chosen = Array.isArray(body.selectedIndices)
+      ? candidates.filter((_, idx) => body.selectedIndices!.includes(idx))
+      : candidates;
+    const { imported, skippedLocal } = importMcpCandidates(chosen, clientPlatform);
+    res.json({ servers: maskMcpServers(imported), skippedLocal });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Import failed' });
+  }
+});
+
+// 扫描本机已有客户端的 MCP 配置（Claude Code / Cursor / Gemini CLI / Codex / Magpie）
+app.get('/api/mcp/discover', requireAuth, (req, res) => {
+  if (clientPlatformFromReq(req) === 'mobile') {
+    res.status(403).json({ error: '仅 PC 端支持扫描本机 MCP 配置' });
+    return;
+  }
+  res.json({ discovered: discoverLocalMcpPreviews() });
+});
+
+app.post('/api/mcp/discover/import', requireAuth, (req, res) => {
+  if (clientPlatformFromReq(req) === 'mobile') {
+    res.status(403).json({ error: '仅 PC 端支持导入本机 MCP 配置' });
+    return;
+  }
+  const keys = Array.isArray(req.body?.keys) ? (req.body.keys as unknown[]).map(String) : [];
+  if (!keys.length) {
+    res.status(400).json({ error: 'No items selected' });
+    return;
+  }
+  const { imported } = importDiscoveredMcpServers(keys);
+  res.json({ servers: maskMcpServers(imported) });
+});
+
 app.delete('/api/mcp/servers/:id', requireAuth, (req, res) => {
   deleteMcpServer(req.params.id);
   res.json({ ok: true });
 });
 
 app.post('/api/mcp/servers/:id/tools', requireAuth, async (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
   const cfg = listMcpServers().find((s) => s.id === req.params.id);
   if (!cfg) {
     res.status(404).json({ error: 'Server not found' });
+    return;
+  }
+  if (clientPlatform === 'mobile' && cfg.transport !== 'http' && cfg.transport !== 'sse') {
+    res.status(403).json({ error: '手机端不支持测试或运行本地 stdio MCP' });
     return;
   }
   try {
@@ -1339,9 +1430,14 @@ app.post('/api/mcp/servers/:id/tools', requireAuth, async (req, res) => {
 });
 
 app.post('/api/mcp/servers/:id/call', requireAuth, async (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
   const cfg = listMcpServers().find((s) => s.id === req.params.id);
   if (!cfg) {
     res.status(404).json({ error: 'Server not found' });
+    return;
+  }
+  if (clientPlatform === 'mobile' && cfg.transport !== 'http' && cfg.transport !== 'sse') {
+    res.status(403).json({ error: '手机端不支持调用本地 stdio MCP' });
     return;
   }
   const { tool, arguments: args } = (req.body || {}) as { tool?: string; arguments?: Record<string, unknown> };
@@ -1354,6 +1450,106 @@ app.post('/api/mcp/servers/:id/call', requireAuth, async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Call failed' });
   }
+});
+
+/* ---------------- Skills ---------------- */
+app.get('/api/skills', requireAuth, (_req, res) => {
+  res.json({ skills: listSkills() });
+});
+
+app.post('/api/skills', requireAuth, (req, res) => {
+  const body = (req.body || {}) as {
+    id?: string;
+    name?: string;
+    description?: string;
+    content?: string;
+    enabled?: boolean;
+  };
+  if (!body.name?.trim() || !body.content?.trim()) {
+    res.status(400).json({ error: 'Name and content are required' });
+    return;
+  }
+  const skill = upsertCustomSkill({
+    id: typeof body.id === 'string' ? body.id : undefined,
+    name: body.name,
+    description: typeof body.description === 'string' ? body.description : '',
+    content: body.content,
+    enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+  });
+  res.json({ skill });
+});
+
+app.post('/api/skills/import/preview', requireAuth, async (req, res) => {
+  const body = (req.body || {}) as { kind?: 'github' | 'text'; input?: string; fileName?: string };
+  if (typeof body.input !== 'string' || !body.input.trim()) {
+    res.status(400).json({ error: 'Missing import source' });
+    return;
+  }
+  try {
+    const candidates =
+      body.kind === 'github'
+        ? await previewGitHubSkillImport(body.input)
+        : parseSkillTextImport(body.input, body.fileName);
+    if (!candidates.length) {
+      res.status(404).json({ error: 'No SKILL.md found' });
+      return;
+    }
+    res.json({ candidates });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Preview failed' });
+  }
+});
+
+app.post('/api/skills/import', requireAuth, (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
+  const body = (req.body || {}) as {
+    items?: SkillImportCandidate[];
+    target?: 'custom' | 'local';
+  };
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) {
+    res.status(400).json({ error: 'No skills selected' });
+    return;
+  }
+  const target = body.target === 'local' ? 'local' : 'custom';
+  if (target === 'local' && clientPlatform === 'mobile') {
+    res.status(403).json({ error: '手机端仅支持导入为对话技能，不支持写入 PC 本地目录' });
+    return;
+  }
+  try {
+    const result = commitSkillImport({ items, target, platform: clientPlatform });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Import failed' });
+  }
+});
+
+app.patch('/api/skills/:id', requireAuth, (req, res) => {
+  const clientPlatform = clientPlatformFromReq(req);
+  if (clientPlatform === 'mobile' && req.params.id.startsWith('local:')) {
+    res.status(403).json({ error: '手机端无法启用或修改 PC 本地目录 Skill' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    enabled?: boolean;
+    name?: string;
+    description?: string;
+    content?: string;
+  };
+  const updated = patchSkill(req.params.id, body);
+  if (!updated) {
+    res.status(404).json({ error: 'Skill not found' });
+    return;
+  }
+  res.json({ skill: updated });
+});
+
+app.delete('/api/skills/:id', requireAuth, (req, res) => {
+  if (!deleteCustomSkill(req.params.id)) {
+    res.status(404).json({ error: 'Skill not found or read-only' });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/providers/test', requireAuth, async (req, res) => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Compass, Monitor, Moon, Sun } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { AppPrefs, TabId } from '../types/sinan';
 
 export interface AppShellNavItem {
@@ -185,6 +186,8 @@ export const AppShell: React.FC<AppShellProps> = ({
                 ))}
               </div>
             </div>
+
+            <PWAInstallButton lang={prefs.lang} variant="compact" />
           </div>
         </aside>
       )}

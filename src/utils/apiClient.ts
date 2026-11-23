@@ -1,3 +1,5 @@
+import { getClientPlatform } from './platform';
+
 let memoryToken = '';
 
 // 打包成手机/桌面 App 时，界面不再和服务端同源，需要记住 hub 地址
@@ -80,6 +82,9 @@ export async function apiFetch<T = unknown>(
   const headers = new Headers(init.headers || {});
   if (memoryToken) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  if (!headers.has('X-Sinan-Platform')) {
+    headers.set('X-Sinan-Platform', getClientPlatform());
   }
   if (init.body && !headers.has('Content-Type') && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');

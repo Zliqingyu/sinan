@@ -9,6 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="司南" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>司南 Sinan · 多设备 Agent 控制台</title>
     <meta name="description" content="多设备 Agent 管理面板与自定义 API 多模型独立会话交互原型" />
@@ -26,11 +27,34 @@
   <body>
     <div id="root"></div>
     <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
+      (function () {
+        if (!('serviceWorker' in navigator)) return;
+        var isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        var isElectron = /electron/i.test(navigator.userAgent || '');
+        if (isNative || isElectron) return;
+        var cleanLegacy = ('caches' in window)
+          ? caches.keys().then(function (keys) {
+              var stale = keys.filter(function (k) { return k !== 'sinan-shell-v3'; });
+              if (!stale.length) return false;
+              return Promise.all(stale.map(function (k) { return caches.delete(k); })).then(function () {
+                return navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                });
+              }).then(function () { return true; });
+            }).catch(function () { return false; })
+          : Promise.resolve(false);
+
+        cleanLegacy.then(function (cleared) {
+          if (cleared && !sessionStorage.getItem('sinan:sw-v3-reloaded')) {
+            sessionStorage.setItem('sinan:sw-v3-reloaded', '1');
+            window.location.reload();
+            return;
+          }
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+            reg.update().catch(function () {});
+          }).catch(function () {});
         });
-      }
+      })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -10,6 +10,7 @@ import {
   Globe,
   KeyRound,
   Languages,
+  Library,
   Lock,
   Network,
   Plus,
@@ -21,7 +22,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
-import { McpServersSheet } from '../components/McpServersSheet';
 import { AppHeader, ToggleSwitch, channelBadgeStyle } from '../components/UiPrimitives';
 import { chLabel, lz, type Lang } from '../i18n/translations';
 import type {
@@ -47,6 +47,8 @@ import type {
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
 import { ChannelsView } from './settings/ChannelsView';
+import { McpServersView } from './McpServersView';
+import { SkillsView } from './SkillsView';
 import { PROTOCOLS } from './settings/hostTypes';
 import type { ManualHostInput, NetworkDiscovery } from './settings/hostTypes';
 import { VaultView } from './settings/VaultView';
@@ -310,7 +312,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [prefsSheetOpen, setPrefsSheetOpen] = useState(false);
   const [activeSessSheetOpen, setActiveSessSheetOpen] = useState(false);
   const [presetsSheetOpen, setPresetsSheetOpen] = useState(false);
-  const [mcpSheetOpen, setMcpSheetOpen] = useState(false);
   const [presetEditOpen, setPresetEditOpen] = useState(false);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState('');
@@ -411,6 +412,16 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       .then(setTsInfo)
       .catch(() => setTsInfo({ installed: false, connected: false, cli: false, peers: 0 }));
   }, []);
+
+  /* ---------------- 1.1 MCP Servers ---------------- */
+  if (route.view === 'mcp') {
+    return <McpServersView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
+
+  /* ---------------- 1.2 Skills ---------------- */
+  if (route.view === 'skills') {
+    return <SkillsView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
 
   /* ---------------- 1. API & Models ---------------- */
   if (route.view === 'providers') {
@@ -601,12 +612,24 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
 
           <button
             type="button"
-            onClick={() => setMcpSheetOpen(true)}
+            onClick={() => onNavigate({ tab: 'settings', view: 'mcp' })}
             className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
           >
             <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
             <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'MCP servers' : 'MCP 服务器'}
+            </div>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate({ tab: 'settings', view: 'skills' })}
+            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+          >
+            <Library className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'Skills' : '技能'}
             </div>
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
@@ -1136,13 +1159,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           ))}
         </div>
       </BottomSheet>
-
-      <McpServersSheet
-        lang={lang}
-        open={mcpSheetOpen}
-        onClose={() => setMcpSheetOpen(false)}
-        onToast={onToast}
-      />
 
       <ConfirmDialog
         open={presetEditOpen}

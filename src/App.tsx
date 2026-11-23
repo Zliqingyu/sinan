@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Cpu, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { useSinanStreaming } from './hooks/useSinanStreaming';
 import { useStandaloneStreaming } from './hooks/useStandaloneStreaming';
 import { HubConnectScreen } from './components/HubConnectScreen';
@@ -1659,6 +1660,7 @@ export default function App() {
           </nav>
         )}
 
+        <OfflineIndicator lang={prefs.lang} />
         <ToastHost toasts={toasts} hasTabbar={showTabbar} />
       </div>
     </AppShell>
