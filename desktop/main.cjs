@@ -38,7 +38,9 @@ async function pickPort() {
   } catch {
     // first run
   }
-  const candidates = [saved, 3000, 3001, 3002, 3100];
+  // 3000 留给开发服务器；桌面版用专用端口，旧版本存过 3000 的也迁走
+  const preferred = saved && saved !== 3000 ? saved : 0;
+  const candidates = [preferred, 8420, 8421, 8422, 3000, 3001];
   for (const port of candidates) {
     if (!port) continue;
     const ok = await canListen(port);

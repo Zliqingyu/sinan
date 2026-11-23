@@ -182,13 +182,13 @@ const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = (
       <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
       <div className="flex-1 min-w-0">
         <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-          {en ? 'Phone app uses this address' : '手机 App 填这个地址'}
+          {en ? 'Phone address' : '手机填这个地址'}
         </div>
         <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
           {urls[0]}
         </div>
         <div className="text-[10.5px] truncate" style={{ color: 'var(--fg-3)' }}>
-          {en ? 'Same LAN or Tailscale only' : '需与这台电脑在同一局域网或 Tailscale'}
+          {en ? 'LAN or Tailscale' : '同一局域网或 Tailscale'}
         </div>
       </div>
       <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>

@@ -198,6 +198,47 @@ function getRequestOrigin(req: Request): string {
   return `${safeProto}://${safeHost}`;
 }
 
+function lanAddressRank(ip: string): number {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n))) return -1;
+  const [a, b] = parts;
+  if (a === 169 && b === 254) return -1; // link-local, 手机连不上
+  if (a === 127) return -1;
+  if (a === 192 && b === 168) return 0;
+  if (a === 10) return 1;
+  if (a === 172 && b >= 16 && b <= 31) return 2;
+  if (a === 100 && b >= 64 && b <= 127) return 3; // Tailscale
+  return 5;
+}
+
+function lanAddresses(): string[] {
+  const seen = new Set<string>();
+  const list: Array<{ ip: string; rank: number }> = [];
+  for (const infos of Object.values(os.networkInterfaces())) {
+    for (const info of infos || []) {
+      if (!info || info.family !== 'IPv4' || info.internal) continue;
+      const rank = lanAddressRank(info.address);
+      if (rank < 0 || seen.has(info.address)) continue;
+      seen.add(info.address);
+      list.push({ ip: info.address, rank });
+    }
+  }
+  return list.sort((a, b) => a.rank - b.rank).map((x) => x.ip);
+}
+
+/** 配对命令给别的电脑用；请求来自 localhost 时换成局域网/Tailscale 地址。 */
+function getAdvertisedOrigin(req: Request): string {
+  const origin = getRequestOrigin(req);
+  try {
+    const host = new URL(origin).hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]') return origin;
+  } catch {
+    // fall through
+  }
+  const best = lanAddresses()[0];
+  return best ? `http://${best}:${listeningPort}` : origin;
+}
+
 function timingSafeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
@@ -485,12 +526,7 @@ app.get('/api/agent/install.ps1', (req, res) => {
 // 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
 let listeningPort = Number(process.env.PORT) || 3000;
 app.get('/api/system/addresses', requireAuth, (_req, res) => {
-  const urls: string[] = [];
-  for (const infos of Object.values(os.networkInterfaces())) {
-    for (const info of infos || []) {
-      if (info.family === 'IPv4' && !info.internal) urls.push(`http://${info.address}:${listeningPort}`);
-    }
-  }
+  const urls = lanAddresses().map((ip) => `http://${ip}:${listeningPort}`);
   res.json({ port: listeningPort, urls });
 });
 
@@ -660,7 +696,7 @@ app.get('/api/system/doctor', (_req, res) => {
 });
 
 app.get('/api/bootstrap', requireAuth, (req, res) => {
-  res.json({ ...getBootstrapState(getRequestOrigin(req)), version: SINAN_VERSION });
+  res.json({ ...getBootstrapState(getAdvertisedOrigin(req)), version: SINAN_VERSION });
 });
 
 app.put('/api/prefs', requireAuth, (req, res) => {
@@ -685,7 +721,7 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
 app.post('/api/pairing/refresh', requireAuth, (req, res) => {
   const ttlDays = Number(req.body?.ttlDays) || 1;
   const reusable = Boolean(req.body?.reusable);
-  const next = issuePairingCode(getRequestOrigin(req), { ttlDays, reusable });
+  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, reusable });
   res.json(next);
 });
 

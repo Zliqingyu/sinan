@@ -2623,7 +2623,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     {en ? 'No computers yet' : '还没有电脑'}
                   </div>
                   <div className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
-                    {en ? 'Four steps to bring the first one in.' : '按下面几步把第一台电脑接进来。'}
+                    {en ? 'Generate a code, run it on the other computer.' : '生成配对码，在另一台电脑上运行。'}
                   </div>
                 </div>
 
@@ -2632,7 +2632,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>1</span>
                       <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
-                        {en ? 'Generate a pairing code' : '生成配对码'}
+                        {en ? 'Pairing code' : '配对码'}
                       </span>
                       <span className="font-mono-tabular text-[13px] font-bold" style={{ color: 'var(--accent)' }}>{pairing.code}</span>
                       <button type="button" onClick={() => onRefreshPairingCode()} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
@@ -2657,14 +2657,14 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   <div className="px-3 py-2.5 flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>2</span>
                     <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
-                      {en ? 'Run the command on that computer; it connects out, no inbound port needed' : '在那台电脑上运行命令，它会主动连回来，不需要开放入站端口'}
+                      {en ? 'Run it on the other computer; it connects back.' : '在另一台电脑上运行，它会自己连回来。'}
                     </span>
                   </div>
 
                   <div className="px-3 py-2.5 flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>3</span>
                     <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-                      {en ? 'Optional: a model API — only Chat needs it, pairing does not' : '可选：模型 API——只有 Chat 需要，配对不需要'}
+                      {en ? 'Model API (Chat only)' : '模型 API（只有 Chat 需要）'}
                     </span>
                     <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'providers' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
                       {en ? 'Open' : '去设置'}
@@ -2674,7 +2674,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   <div className="px-3 py-2.5 flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>4</span>
                     <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-                      {en ? 'Optional: channels — LAN, relay, Tailscale or a self-hosted tunnel (frp / ssh -R)' : '可选：通道——局域网、中继、Tailscale 或自建隧道（frp / ssh -R）'}
+                      {en ? 'Channels (LAN / Tailscale / tunnel)' : '通道（局域网 / Tailscale / 隧道）'}
                     </span>
                     <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'channels' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
                       {en ? 'Channels' : '通道管理'}
@@ -2683,7 +2683,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 </div>
 
                 <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'Once paired, use Chat to ask that computer to do things.' : '配对成功后，去 Chat 里让它干活。'}
+                  {en ? 'Then use it from Chat.' : '配对后去 Chat 里用它。'}
                 </div>
               </div>
             ) : (
