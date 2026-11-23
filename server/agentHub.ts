@@ -15,7 +15,9 @@ import {
   redeemPairingCode,
   upsertDevice,
   upsertSinanSession,
+  getDbHandle,
 } from './db.ts';
+import { ensureAgentIdentity } from './machine/identity.ts';
 
 
 interface ConnectedAgent {
@@ -351,6 +353,13 @@ export function attachAgentSocket(
       };
 
       const saved = upsertDevice(device, { agentTokenHash: tokenHash, isReal: true });
+      if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
+        try {
+          ensureAgentIdentity(getDbHandle(), saved.id, msg.agentNodeId);
+        } catch {
+          // 机器身份失败不能影响 agent 配对
+        }
+      }
       boundDeviceId = saved.id;
       sessionBinding = tokenHash;
       activeAgents.set(saved.id, {
@@ -409,6 +418,13 @@ export function attachAgentSocket(
         { isReal: true },
       );
 
+      if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
+        try {
+          ensureAgentIdentity(getDbHandle(), updated.id, msg.agentNodeId);
+        } catch {
+          // 机器身份失败不能影响 agent 重连
+        }
+      }
       activeAgents.set(updated.id, {
         deviceId: updated.id,
         ws,

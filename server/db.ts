@@ -42,6 +42,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from './crypto.ts';
+import { runMachineMigrations } from './machine/migrations.ts';
 
 const DATA_DIR = path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) {
@@ -50,6 +51,25 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'sinan.db');
 const db = new DatabaseSync(DB_PATH);
+
+/** 内部使用：机器层模块需要复用同一个连接与事务。不要在 API 层直接操作它。 */
+export function getDbHandle(): DatabaseSync {
+  return db;
+}
+
+// 机器层迁移失败时 devices.machine_id 可能不存在。显式探测 schema 能力，
+// 不靠捕获 SQL 异常静默重试。结果按进程缓存（迁移只在本进程启动时执行一次）。
+let deviceMachineIdCapability: boolean | null = null;
+function devicesSupportMachineId(): boolean {
+  if (deviceMachineIdCapability !== null) return deviceMachineIdCapability;
+  try {
+    const cols = db.prepare('PRAGMA table_info(devices)').all() as Array<{ name: string }>;
+    deviceMachineIdCapability = cols.some((c) => c.name === 'machine_id');
+  } catch {
+    deviceMachineIdCapability = false;
+  }
+  return deviceMachineIdCapability;
+}
 
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -251,6 +271,8 @@ export function setKv(key: string, value: unknown): void {
 
 seedIfEmpty();
 cleanupDemoSeed();
+// 机器层：Schema 与回填在同一事务里；失败不阻塞旧功能。
+runMachineMigrations(db);
 
 /* ---------------- Auth ---------------- */
 export function getAuthStatus(): { configured: boolean; envManaged: boolean } {
@@ -365,10 +387,22 @@ export function upsertDevice(
   device: Device,
   opts?: { password?: string; totpSecret?: string; agentTokenHash?: string; isReal?: boolean },
 ): Device {
+  const supportsMachineId = devicesSupportMachineId();
   const existing = db
-    .prepare('SELECT password_enc, totp_enc, agent_token_hash, is_real, sort_order FROM devices WHERE id = ?')
+    .prepare(
+      `SELECT password_enc, totp_enc, agent_token_hash, is_real, sort_order${
+        supportsMachineId ? ', machine_id' : ''
+      } FROM devices WHERE id = ?`,
+    )
     .get(device.id) as
-    | { password_enc: string; totp_enc: string; agent_token_hash: string; is_real: number; sort_order: number }
+    | {
+        password_enc: string;
+        totp_enc: string;
+        agent_token_hash: string;
+        is_real: number;
+        sort_order: number;
+        machine_id?: string;
+      }
     | undefined;
 
   const { password: inlinePass, totpSecret: inlineTotp, ...cleanDev } = device;
@@ -402,9 +436,34 @@ export function upsertDevice(
       .nxt);
 
   const stored: Device = { ...cleanDev, password: '', isReal: isRealVal === 1 };
-  db.prepare(
-    'INSERT OR REPLACE INTO devices (id, data, password_enc, totp_enc, agent_token_hash, is_real, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(device.id, JSON.stringify(stored), passwordEnc, totpEnc, tokenHash, isRealVal, sortOrder);
+  if (supportsMachineId) {
+    // 机器层可用：UPSERT，更新分支不触碰 machine_id / sort_order，避免被重置。
+    db.prepare(
+      `INSERT INTO devices (id, data, password_enc, totp_enc, agent_token_hash, is_real, sort_order, machine_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         data = excluded.data,
+         password_enc = excluded.password_enc,
+         totp_enc = excluded.totp_enc,
+         agent_token_hash = excluded.agent_token_hash,
+         is_real = excluded.is_real`,
+    ).run(
+      device.id,
+      JSON.stringify(stored),
+      passwordEnc,
+      totpEnc,
+      tokenHash,
+      isRealVal,
+      sortOrder,
+      existing?.machine_id || '',
+    );
+  } else {
+    // 机器层迁移失败、旧 schema 无 machine_id：保持原来的 INSERT OR REPLACE 行为，
+    // 设备配对/重连/更新不被机器层失败阻塞。
+    db.prepare(
+      'INSERT OR REPLACE INTO devices (id, data, password_enc, totp_enc, agent_token_hash, is_real, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(device.id, JSON.stringify(stored), passwordEnc, totpEnc, tokenHash, isRealVal, sortOrder);
+  }
 
   return { ...stored, hasPassword: Boolean(passwordEnc), hasTotp: Boolean(totpEnc) };
 }

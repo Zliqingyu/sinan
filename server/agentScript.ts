@@ -31,6 +31,96 @@ if (STDIO) {
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
 
+// 持久机器身份：首次生成后写入文件；临时文件 + 原子 link 发布，避免并发覆盖或半截文件
+const NODE_ID_FILE = path.join(CFG_DIR, 'machine-id');
+const NODE_ID_RE = /^m_[0-9a-f]{32}$/;
+function legacyHostId() {
+  return 'm_' + crypto.createHash('sha1').update(os.hostname()).digest('hex').slice(0, 8);
+}
+function readNodeIdFile() {
+  try {
+    const v = fs.readFileSync(NODE_ID_FILE, 'utf8').trim();
+    if (NODE_ID_RE.test(v)) return { status: 'ok', id: v };
+    return { status: 'invalid' };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { status: 'missing' };
+    return { status: 'unreadable', error: err };
+  }
+}
+function publishNodeId(id) {
+  const tmp = NODE_ID_FILE + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  let tmpFileClosed = false;
+  try {
+    fs.mkdirSync(CFG_DIR, { recursive: true, mode: 0o700 });
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, id);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+      tmpFileClosed = true;
+    }
+    try {
+      // 同目录硬链接：原子发布，且已存在时不会覆盖并发写入者
+      fs.linkSync(tmp, NODE_ID_FILE);
+      return true;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return true;
+      // 文件系统不支持硬链接：fail closed，不直接创建最终文件（避免并发读到空/半截文件）
+      if (err && ['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV'].includes(err.code)) {
+        console.error(
+          '[sinan-agent] machine-id hardlink unsupported (' + err.code + '); identity not persisted'
+        );
+        return false;
+      }
+      throw err;
+    }
+  } catch (err) {
+    console.error(
+      '[sinan-agent] machine-id write failed:',
+      err && err.message ? err.message : err
+    );
+    return false;
+  } finally {
+    if (tmpFileClosed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
+  }
+}
+function loadOrCreateNodeId() {
+  const current = readNodeIdFile();
+  if (current.status === 'ok') return { status: 'persistent', id: current.id };
+  if (current.status === 'invalid') {
+    console.error(
+      '[sinan-agent] machine-id invalid; using legacy hostname id for this run (file left untouched)'
+    );
+    return { status: 'legacy', id: legacyHostId() };
+  }
+  if (current.status === 'unreadable') {
+    console.error(
+      '[sinan-agent] machine-id unreadable; using legacy hostname id for this run:',
+      current.error && current.error.message ? current.error.message : current.error
+    );
+    return { status: 'legacy', id: legacyHostId() };
+  }
+  const id = 'm_' + crypto.randomBytes(16).toString('hex');
+  const written = publishNodeId(id);
+  const after = readNodeIdFile();
+  if (after.status === 'ok') {
+    if (written && after.id !== id) {
+      console.error('[sinan-agent] machine-id adopted from concurrent writer');
+    }
+    return { status: 'persistent', id: after.id };
+  }
+  // 写入后仍无法读回有效值：不能宣称身份已持久化，退回弱身份且不上报 agentNodeId
+  console.error('[sinan-agent] machine-id not verifiable after write; using legacy hostname id for this run');
+  return { status: 'legacy', id: legacyHostId() };
+}
+const AGENT_IDENTITY = loadOrCreateNodeId();
+const AGENT_NODE_ID = AGENT_IDENTITY.status === 'persistent' ? AGENT_IDENTITY.id : '';
+
 function normalizeCfg(raw) {
   if (raw && Array.isArray(raw.hubs)) return raw;
   if (raw && raw.hub) return { hubs: [{ hub: raw.hub, deviceId: raw.deviceId, deviceToken: raw.deviceToken }] };
@@ -497,6 +587,7 @@ async function startLink(hub) {
       arch: process.arch,
       user: os.userInfo().username,
       machineId: 'm_' + crypto.createHash('sha1').update(os.hostname()).digest('hex').slice(0, 8),
+      ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
       workdirs,
       agents,
       agentVer: 'sinan-agent-mjs 1.0.0',
@@ -507,6 +598,7 @@ async function startLink(hub) {
     ws.sendJson({
       type: 'hello',
       deviceToken: entry.deviceToken,
+      ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
       workdirs,
       agents,
       uptime: Math.floor(os.uptime() / 60) + 'm',

@@ -66,7 +66,10 @@ import {
   upsertSinanSession,
   deleteSinanSession,
   upsertStandaloneSession,
+  getDbHandle,
 } from './server/db.ts';
+import { resolveDevice } from './server/machine/identity.ts';
+import { getMachineInitStatus, isMachineLayerEnabled } from './server/machine/migrations.ts';
 import { resolvePendingDeviceAction } from './server/computerTools.ts';
 import { listForwards, startForward, stopForward } from './server/portForward.ts';
 import { callMcpTool, listMcpTools } from './server/mcpClient.ts';
@@ -1377,6 +1380,26 @@ app.post('/api/providers/models', requireAuth, async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to list models' });
   }
+});
+
+/* ---------------- Machines (Step 1: identity resolve only) ---------------- */
+app.get('/api/machines/resolve', requireAuth, (req, res) => {
+  const db = getDbHandle();
+  const init = getMachineInitStatus();
+  if (init.status !== 'ok') {
+    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
+    return;
+  }
+  if (!isMachineLayerEnabled(db)) {
+    res.status(404).json({ error: 'machine_layer_disabled' });
+    return;
+  }
+  const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
+  if (!deviceId) {
+    res.status(400).json({ error: 'Missing deviceId' });
+    return;
+  }
+  res.json(resolveDevice(db, deviceId));
 });
 
 /* ---------------- MCP servers & Skills ---------------- */

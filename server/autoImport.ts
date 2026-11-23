@@ -3,7 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client as SshClient } from 'ssh2';
 import type { Device } from '../src/types/sinan.ts';
-import { addKnownHostIfMissing, getKnownHost, getKv, listDevices, setKv, upsertDevice } from './db.ts';
+import {
+  addKnownHostIfMissing,
+  getDbHandle,
+  getKnownHost,
+  getKv,
+  listDevices,
+  setKv,
+  upsertDevice,
+} from './db.ts';
+import { backfillUnboundDevices } from './machine/identity.ts';
+import { getMachineInitStatus, isMachineLayerEnabled } from './machine/migrations.ts';
 import { discoverNetwork } from './discovery.ts';
 import { discoverSshConfig } from './sshConfig.ts';
 import { deviceSlug, normalizeHostName } from './hostNames.ts';
@@ -247,6 +257,19 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
     existingNames.add(remoteName);
     existingIps.add(c.host);
     report.imported.push(device.name);
+  }
+
+  // auto-import 之后补一次身份回填：只处理 machine_id 为空的设备，幂等、不覆盖已有绑定
+  try {
+    const db = getDbHandle();
+    if (getMachineInitStatus().status === 'ok' && isMachineLayerEnabled(db)) {
+      backfillUnboundDevices(db);
+    }
+  } catch (err) {
+    console.warn(
+      '[machine] post-import backfill failed:',
+      err instanceof Error ? err.message : err,
+    );
   }
   return report;
 }
