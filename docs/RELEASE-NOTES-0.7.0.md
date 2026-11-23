@@ -1,0 +1,118 @@
+# 司南 0.7.0-beta.2 发布说明
+
+发布日期：2026-11-24
+版本：`0.7.0-beta.2`
+
+## 这版是什么
+
+司南从「SSH + Agent 控制台」升级为**以机器为中心的个人计算管理平台**。同一份 hub 有三种形态：
+
+- **桌面版**：Windows / macOS / Linux，自带本地 hub 和窗口
+- **服务器版**：无界面，跑在常开的电脑或 VPS 上，浏览器和手机连它
+- **手机端**：Android APK，连接任意 hub
+
+## 主要能力
+
+### 机器身份
+
+- 稳定的 `machine_id`，同一台机器可以有多条连接（SSH、Agent、隧道）
+- 强标识：Linux `machine-id`、macOS 平台 UUID、Windows SMBIOS UUID、Agent 持久节点 ID
+- 弱标识只做线索，不自动覆盖强身份
+- 身份冲突需要人工选择「保持分开」，不自动合并
+- 修复：远程 Agent 经 SSH 隧道连接时，不再被误并入 hub 本机
+
+### Facts
+
+- 六个分区：system / storage / network / services / containers / gpu
+- Linux、macOS、Windows 采集器
+- `latest_valid` 与 `latest_attempt` 分离；失败不清掉最后一次成功
+- 6 小时定时采集，每个分区保留 20 份，过期动态计算
+
+### 机器知识
+
+- Markdown 为唯一真相源，FTS5 检索
+- `proposed / approved / archived` 生命周期
+- 写入先提案，批准后才进入 Agent 上下文
+- 路径安全、原子写入、冲突检测、索引重建
+
+### 事件与审计
+
+- 机器事件注册表、可信来源、风险等级、脱敏
+- 去重、保留策略、游标分页、清理保护
+
+### Agent 与安全
+
+- Agent 出站连接，不需要目标机器开放入站端口
+- 配对码、设备令牌、WSS 会话加密
+- 单实例数据目录锁、Host / DNS rebinding 防护、SSRF 校验
+- 数据目录 700、数据库 600、密钥原子创建
+
+## 安装
+
+### Android
+
+安装 `sinan-0.7.0-beta.2-android.apk`。首次打开填写 hub 地址：
+
+- 局域网：`http://<电脑 IP>:3000`
+- Tailscale：`http://<机器名>:3000`
+- SSH 隧道：`http://127.0.0.1:<本地端口>`
+
+### Windows 桌面
+
+运行 `sinan-0.7.0-beta.2-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+
+### macOS 桌面
+
+打开 `sinan-0.7.0-beta.2-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+
+### Linux 桌面
+
+```bash
+chmod +x sinan-0.7.0-beta.2-linux-x86_64.AppImage
+./sinan-0.7.0-beta.2-linux-x86_64.AppImage
+```
+
+### 服务器版（Linux / macOS / Windows）
+
+需要 Node.js 22+，不包含 Node 运行时。
+
+```bash
+tar -xzf sinan-server-0.7.0-beta.2-linux.tar.gz
+cd sinan-server-0.7.0-beta.2
+./start.sh
+```
+
+Windows 解压 zip 后运行 `start.cmd`。
+
+装成开机服务：
+
+```bash
+./install-service.sh               # Linux systemd 用户服务
+./install-service-macos.sh         # macOS LaunchAgent
+powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
+```
+
+## 升级注意
+
+- 旧版 Agent（`sinan-agent-mjs 1.0.0`）没有持久强身份。升级 hub 后，请在目标电脑重新执行一次接入命令，安装 `1.1.0` Agent，才能获得强机器身份和完整 Facts / Knowledge 关联。
+- 旧数据会自动迁移；迁移失败会保留原库并标记失败，不会半迁移。
+- 服务器版升级：保留 `data/` 和 `.env`，覆盖 `server.cjs` 与 `dist/`，重启服务。
+
+## 验证情况
+
+- 自动化测试：132+ 通过
+- `tsc --noEmit` 通过
+- CI：Android APK、Android 模拟器 smoke、Windows / macOS / Linux 桌面、服务器包、发布汇总
+- Linux 桌面壳在 CI 中实际启动
+- SG ↔ HK 跨主机联调：配对、加密会话、命令、文件读写、Facts、Knowledge、Brief、Events
+- 服务器包解压即用，完整 E2E 25/25
+
+## 已知限制
+
+- Android 是 debug 签名；正式分发前需要 release keystore
+- Windows / macOS 安装包未签名；正式分发前需要代码签名证书
+- macOS 通用包、Windows / Linux 只在 CI 构建，没有在真实对应系统上长期运行
+- 没有真实手机做 LAN / Tailscale 长稳测试，Android 只做了模拟器启动 smoke
+- 服务器版不内置 Node.js
+- 自定义域名 / 公网 TLS 不在本版范围；推荐局域网、Tailscale 或 SSH 隧道
+- 不做 RAG / 向量库，不做中心化 SaaS，不做机器自动合并或拆分

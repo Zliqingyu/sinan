@@ -44,6 +44,45 @@ function isLoopbackDevice(data: Device): boolean {
   return ip === '127.0.0.1' || ip === 'localhost' || ip === '::1' || ip === '[::1]';
 }
 
+function hasAgentEvidence(data: Device): boolean {
+  return Boolean(
+    data.agentConnected ||
+      data.agentRemote ||
+      data.stdioAgent ||
+      (data.agentVer && data.agentVer !== '—'),
+  );
+}
+
+function deviceHostName(data: Device): string {
+  return normalizeHostName(String(data.remoteHostname || data.name || ''));
+}
+
+function isSameHostAsHub(data: Device): boolean {
+  const host = deviceHostName(data);
+  return Boolean(host) && host === normalizeHostName(os.hostname());
+}
+
+/**
+ * loopback 只用于“本机连接”。远程 Agent 走 SSH 隧道时 ip 也会是 127.0.0.1，
+ * 不能因此并进 hub 本机；只有同一主机名（或没有 Agent 证据的旧本机条目）才允许。
+ */
+function mayUseLoopbackLocalBinding(data: Device): boolean {
+  return isLoopbackDevice(data) && (!hasAgentEvidence(data) || isSameHostAsHub(data));
+}
+
+function isWrongLocalAgentBinding(
+  data: Device,
+  stored: string,
+  localMachineId: string | null,
+): boolean {
+  return Boolean(
+    localMachineId &&
+      stored === localMachineId &&
+      hasAgentEvidence(data) &&
+      !isSameHostAsHub(data),
+  );
+}
+
 export function hashIdentifier(value: string): string {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
@@ -347,11 +386,15 @@ export function resolveDevice(
   if (
     localMachineId &&
     machineExists(db, localMachineId) &&
-    isLoopbackDevice(data) &&
+    mayUseLoopbackLocalBinding(data) &&
     (!stored || stored === 'local' || stored === '__local__' || !machineExists(db, stored))
   ) {
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localMachineId, rawId);
     return { status: 'resolved', machineId: localMachineId, via: [] };
+  }
+  if (isWrongLocalAgentBinding(data, stored, localMachineId)) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', rawId);
+    stored = '';
   }
   if (stored === 'local' || stored === '__local__') {
     const local = getLocalMachineId(db);
@@ -480,17 +523,24 @@ export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: s
     | { data: string; machine_id: string }
     | undefined;
   if (!row) return { status: 'unresolved' };
+  let data: Device | null = null;
   let name = deviceId;
   try {
-    name = String((JSON.parse(row.data) as Device).name || deviceId);
+    data = JSON.parse(row.data) as Device;
+    name = String(data.name || deviceId);
   } catch {
     // ignore
   }
   const rawStored = String(row.machine_id || '').trim();
-  const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
+  let stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
   if (rawStored && !stored) {
     // 旧 agent 曾把 hostname 哈希写成 machine_id；不存在的绑定视为未绑定
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
+  }
+  // 旧版本 agent 经隧道连接时可能被错误并入 hub 本机；强身份到达后纠正。
+  if (data && isWrongLocalAgentBinding(data, stored, getLocalMachineId(db))) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
+    stored = '';
   }
 
   // 这个 node id 已经登记过：按已有归属处理，weak 线索不能改变它
@@ -562,13 +612,22 @@ function runBackfill(
     }
     const refs = collectDeviceIdentifiers(data);
     const rawStored = String(row.machine_id || '').trim();
-    const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
+    let stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
     if (rawStored && !stored) {
       // 修复历史脏绑定：m_<8位hostname> 之类不存在的 machine_id
       db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', row.id);
     }
     const localMachineId = getLocalMachineId(db);
-    if (localMachineId && machineExists(db, localMachineId) && isLoopbackDevice(data) && !stored) {
+    if (isWrongLocalAgentBinding(data, stored, localMachineId)) {
+      db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', row.id);
+      stored = '';
+    }
+    if (
+      localMachineId &&
+      machineExists(db, localMachineId) &&
+      mayUseLoopbackLocalBinding(data) &&
+      !stored
+    ) {
       db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localMachineId, row.id);
       for (const ref of refs) registerIdentifier(db, localMachineId, ref);
       bound += 1;

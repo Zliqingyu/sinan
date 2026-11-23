@@ -589,7 +589,7 @@ async function startLink(hub) {
       ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
       workdirs,
       agents,
-      agentVer: 'sinan-agent-mjs 1.0.0',
+      agentVer: 'sinan-agent-mjs 1.1.0',
       uptime: Math.floor(os.uptime() / 60) + 'm',
     });
   } else if (entry.deviceToken) {

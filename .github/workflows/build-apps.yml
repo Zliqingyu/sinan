@@ -105,6 +105,11 @@ jobs:
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Linux Electron shell smoke
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+          bash scripts/desktop-smoke.sh
       - uses: actions/upload-artifact@v4
         with:
           name: sinan-desktop-${{ matrix.os }}
@@ -112,3 +117,18 @@ jobs:
             desktop/release/*.exe
             desktop/release/*.dmg
             desktop/release/*.AppImage
+
+  release:
+    needs: [android, android-smoke, desktop, server]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Assemble release
+        run: node scripts/package-release.mjs artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinan-release
+          path: release/

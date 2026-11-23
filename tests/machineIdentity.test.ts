@@ -551,3 +551,80 @@ test('loopback 设备迁移时绑定到本机强身份，不产生同名弱机�
     .get('local-ssh', localId) as { c: number };
   assert.equal(Number(weakSameName.c), 0);
 });
+
+test('隧道里的远程 Agent 不会被并进 hub 本机', () => {
+  const { db } = makeDb([
+    device('tunnel-agent', {
+      name: 'remote-box',
+      remoteHostname: 'remote-box',
+      ip: '127.0.0.1',
+      channel: 'Relay',
+      agentConnected: true,
+      agentVer: 'sinan-agent-mjs 1.0.0',
+      manual: false,
+    }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const localId = getLocalMachineId(db);
+  assert.ok(localId);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('tunnel-agent') as { machine_id: string };
+  assert.notEqual(row.machine_id, localId, '不能绑定到 hub 本机');
+
+  const nodeId = `m_${'cd'.repeat(16)}`;
+  const result = ensureAgentIdentity(db, 'tunnel-agent', nodeId);
+  assert.equal(result.status, 'resolved');
+  if (result.status !== 'resolved') return;
+  assert.notEqual(result.machineId, localId);
+  const machine = db.prepare('SELECT name FROM machines WHERE id = ?').get(result.machineId) as {
+    name: string;
+  };
+  assert.equal(machine.name, 'remote-box');
+});
+
+test('已误绑到本机的隧道 Agent 在强身份到达后自动拆开', () => {
+  const { db } = makeDb([
+    device('tunnel-agent-fixed', {
+      name: 'remote-box-2',
+      remoteHostname: 'remote-box-2',
+      ip: '127.0.0.1',
+      channel: 'Relay',
+      agentConnected: true,
+      agentVer: 'sinan-agent-mjs 1.0.0',
+      manual: false,
+    }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const localId = getLocalMachineId(db);
+  db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localId, 'tunnel-agent-fixed');
+  const nodeId = `m_${'ef'.repeat(16)}`;
+  const result = ensureAgentIdentity(db, 'tunnel-agent-fixed', nodeId);
+  assert.equal(result.status, 'resolved');
+  if (result.status !== 'resolved') return;
+  assert.notEqual(result.machineId, localId);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('tunnel-agent-fixed') as { machine_id: string };
+  assert.equal(row.machine_id, result.machineId);
+});
+
+test('本机同名 Agent 仍绑定到 hub 本机', () => {
+  const { db } = makeDb([
+    device('same-host-agent', {
+      name: os.hostname(),
+      remoteHostname: os.hostname(),
+      ip: '127.0.0.1',
+      channel: 'Relay',
+      agentConnected: true,
+      agentVer: 'sinan-agent-mjs 1.0.0',
+      manual: false,
+    }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const localId = getLocalMachineId(db);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('same-host-agent') as { machine_id: string };
+  assert.equal(row.machine_id, localId);
+});

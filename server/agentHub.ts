@@ -353,7 +353,7 @@ export function attachAgentSocket(
         manual: sshHost?.manual,
         authType: sshHost?.authType,
         workdirs,
-        agentVer: String(msg.agentVer || 'sinan-agent-mjs 1.0.0'),
+        agentVer: String(msg.agentVer || 'sinan-agent-mjs 1.1.0'),
         uptime: String(msg.uptime || '0 分钟'),
         diag: sshHost?.keyPath ? '正常 · SSH + WSS 实时在线' : '正常 · WSS 实时在线',
         heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
