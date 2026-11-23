@@ -46,8 +46,15 @@ import {
   applyMemoryProposalApi,
   fetchMemoryOverview,
   rejectMemoryProposalApi,
+  abortError,
+  readSseBody,
   resolveDeviceActionApi,
+  RESUME_DELAYS_MS,
+  newRunId,
+  sleep,
   streamStandaloneChat,
+  type SseCursor,
+  type SseEvent,
 } from './utils/llmClient';
 import { DevicesTab } from './views/DevicesTab';
 import { SettingsTab } from './views/SettingsTab';
@@ -918,66 +925,97 @@ export default function App() {
       };
 
       void (async () => {
-        try {
-          const token = getAuthToken();
-          const resp = await fetch(apiUrl('/api/local-agent/stream'), {
-            method: 'POST',
-            signal: ctrl.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify({
-              agent: ses.localAgent,
-              prompt: userText,
-              resumeId: ses.agentSessionId,
-            }),
-          });
-          if (!resp.ok || !resp.body) {
-            const err = (await resp.json().catch(() => null)) as { error?: string } | null;
-            throw new Error(err?.error || `HTTP ${resp.status}`);
+        const runId = newRunId();
+        const token = getAuthToken();
+        const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+        const requestBody = JSON.stringify({
+          agent: ses.localAgent,
+          prompt: userText,
+          resumeId: ses.agentSessionId,
+          runId,
+        });
+        let content = '';
+        let sessionId = ses.agentSessionId || '';
+        let finished = false;
+        let fatal: Error | null = null;
+        const cursor: SseCursor = { lastEventId: 0 };
+        const handle = (evt: SseEvent): boolean => {
+          if (evt.type === 'delta') {
+            content = String(evt.content || content);
+            apply(content, sessionId);
+          } else if (evt.type === 'agent_session' && evt.id) {
+            sessionId = String(evt.id);
+          } else if (evt.type === 'done') {
+            content = String(evt.content || content);
+            finished = true;
+            apply(content, sessionId);
+            notifyHidden(en ? 'Reply ready' : '回复好了', content.replace(/\s+/g, ' ').slice(0, 100) || '...');
+            return true;
+          } else if (evt.type === 'error') {
+            fatal = new Error(evt.message || 'agent failed');
+            return true;
           }
-          const reader = resp.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          let content = '';
-          let sessionId = ses.agentSessionId || '';
-          let finished = false;
-          const handle = (evt: { type?: string; content?: string; id?: string; message?: string }) => {
-            if (evt.type === 'delta') {
-              content = String(evt.content || content);
-              apply(content, sessionId);
-            } else if (evt.type === 'agent_session' && evt.id) {
-              sessionId = String(evt.id);
-            } else if (evt.type === 'done') {
-              content = String(evt.content || content);
-              finished = true;
-              apply(content, sessionId);
-              notifyHidden(en ? 'Reply ready' : '回复好了', content.replace(/\s+/g, ' ').slice(0, 100) || '...');
-            } else if (evt.type === 'error') {
-              throw new Error(evt.message || 'agent failed');
+          return false;
+        };
+
+        try {
+          let usePost = true;
+          let lastError: unknown = null;
+          for (let attempt = 0; attempt <= RESUME_DELAYS_MS.length; attempt++) {
+            if (ctrl.signal.aborted) throw abortError();
+            let resp: globalThis.Response | null = null;
+            try {
+              resp = usePost
+                ? await fetch(apiUrl('/api/local-agent/stream'), {
+                    method: 'POST',
+                    signal: ctrl.signal,
+                    headers: { 'Content-Type': 'application/json', ...authHeaders },
+                    body: requestBody,
+                  })
+                : await fetch(
+                    apiUrl(`/api/chat/stream/${encodeURIComponent(runId)}?after=${cursor.lastEventId}`),
+                    { signal: ctrl.signal, headers: authHeaders },
+                  );
+            } catch (err) {
+              lastError = err;
             }
-          };
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let idx: number;
-            while ((idx = buffer.indexOf('\n')) >= 0) {
-              const line = buffer.slice(0, idx).trim();
-              buffer = buffer.slice(idx + 1);
-              if (!line.startsWith('data:')) continue;
-              try {
-                handle(JSON.parse(line.slice(5).trim()));
-              } catch (err) {
-                if (err instanceof SyntaxError) continue;
-                throw err;
+            if (resp) {
+              if (resp.ok && resp.body) {
+                usePost = false;
+                try {
+                  await readSseBody(resp.body, cursor, handle);
+                } catch (err) {
+                  if (ctrl.signal.aborted) throw err;
+                  lastError = err;
+                }
+                if (finished || fatal) break;
+              } else {
+                const err = (await resp.json().catch(() => null)) as { error?: string } | null;
+                lastError = new Error(err?.error || `HTTP ${resp.status}`);
+                if (!usePost && resp.status === 404 && cursor.lastEventId === 0) {
+                  usePost = true;
+                } else {
+                  break;
+                }
               }
             }
+            if (ctrl.signal.aborted) throw abortError();
+            await sleep(RESUME_DELAYS_MS[Math.min(attempt, RESUME_DELAYS_MS.length - 1)]);
           }
-          if (!finished) apply(content, sessionId);
+          if (fatal) throw fatal;
+          if (!finished) {
+            throw lastError instanceof Error ? lastError : new Error('agent failed');
+          }
         } catch (err) {
-          if ((err as Error).name !== 'AbortError') {
+          if ((err as Error).name === 'AbortError') {
+            if (ctrl.signal.aborted) {
+              void fetch(apiUrl(`/api/chat/runs/${encodeURIComponent(runId)}/stop`), {
+                method: 'POST',
+                headers: authHeaders,
+              }).catch(() => {});
+            }
+            apply(content, sessionId);
+          } else {
             const message = err instanceof Error ? err.message : 'agent failed';
             apply('', ses.agentSessionId || '', message);
             toast(message, 'err');

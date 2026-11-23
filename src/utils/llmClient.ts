@@ -304,6 +304,118 @@ async function runCompanionPreview(params: {
   }
 }
 
+/** 断线重连的退避间隔（毫秒）；服务端生成不会因为断线停止 */
+export const RESUME_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 8000];
+
+export interface SseCursor {
+  lastEventId: number;
+}
+
+export interface SseEvent {
+  type?: string;
+  content?: string;
+  reasoning?: string;
+  durationMs?: number;
+  message?: string;
+  id?: string;
+  tool?: ChatToolEvent;
+  sources?: WebSource[];
+  proposal?: MemoryProposal;
+  action?: PendingDeviceAction;
+  toolEvents?: ChatToolEvent[];
+  memoryProposals?: MemoryProposal[];
+  deviceActions?: PendingDeviceAction[];
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
+  contextLimitReached?: { summary: string; title: string };
+}
+
+export function abortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 与 server/chatRuns.ts 的 sanitizeRunId 对应；不依赖 secure context 的 randomUUID */
+export function newRunId(): string {
+  const c = globalThis.crypto;
+  if (c?.randomUUID) {
+    try {
+      return c.randomUUID();
+    } catch {
+      // http 页面没有 randomUUID，退回 getRandomValues
+    }
+  }
+  const bytes = new Uint8Array(12);
+  if (c?.getRandomValues) c.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return `r${Date.now().toString(36)}${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** 读一条 SSE 流；用 45 秒没有数据判定连接死掉，交给上层重连 */
+export async function readSseBody(
+  body: ReadableStream<Uint8Array>,
+  cursor: SseCursor,
+  onEvent: (evt: SseEvent) => boolean,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const idle = 45_000;
+  const readOnce = () =>
+    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('SSE idle timeout')), idle);
+      reader.read().then(
+        (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
+
+  try {
+    for (;;) {
+      const { value, done } = await readOnce();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+        if (!line || line.startsWith(':')) continue;
+        if (line.startsWith('id:')) {
+          const n = Number(line.slice(3).trim());
+          if (Number.isFinite(n) && n >= 0) cursor.lastEventId = n;
+          continue;
+        }
+        if (!line.startsWith('data:')) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        let evt: SseEvent;
+        try {
+          evt = JSON.parse(raw) as SseEvent;
+        } catch {
+          continue;
+        }
+        if (onEvent(evt)) {
+          await reader.cancel().catch(() => {});
+          return;
+        }
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 export async function streamStandaloneChat(params: {
   provider: ApiProviderConfig;
   modelId: string;
@@ -362,157 +474,168 @@ export async function streamStandaloneChat(params: {
 
   const start = performance.now();
   const en = lang === 'en';
+  const token = getAuthToken();
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const runId = newRunId();
   try {
-    const token = getAuthToken();
     const sendAttachments = await Promise.all((attachments || []).map(attachmentForSend));
-    const resp = await fetch(apiUrl('/api/chat/stream'), {
-      method: 'POST',
-      signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        providerId: provider.id,
-        modelId,
-        systemPrompt,
-        deepThinking,
-        webSearch,
-        companionMode,
-        targetDeviceId,
-        temperature,
-        attachments: sendAttachments,
-        history,
-        sessionId,
-        lang,
-      }),
+    const requestBody = JSON.stringify({
+      providerId: provider.id,
+      modelId,
+      systemPrompt,
+      deepThinking,
+      webSearch,
+      companionMode,
+      targetDeviceId,
+      temperature,
+      attachments: sendAttachments,
+      history,
+      sessionId,
+      lang,
+      runId,
     });
 
-    if (!resp.ok || !resp.body) {
-      const errJson = (await resp.json().catch(() => null)) as { error?: string } | null;
-      if (errJson?.error === 'NO_API_KEY') {
-        await runCompanionPreview({
-          userText,
-          provider,
-          modelId,
-          deepThinking,
-          webSearch,
-          companionMode,
-          targetDeviceId,
-          attachments,
-          presetName,
-          lang,
-          signal,
-          callbacks,
-        });
-        return;
-      }
-      throw new Error(errJson?.error || `HTTP ${resp.status}`);
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     let content = '';
     let reasoning = '';
     let sources: WebSource[] = [];
     const toolEvents: ChatToolEvent[] = [];
     const memoryProposals: MemoryProposal[] = [];
     const deviceActions: PendingDeviceAction[] = [];
+    const cursor: SseCursor = { lastEventId: 0 };
+    let finished = false;
+    let fatal: Error | null = null;
+    let donePayload: StreamDonePayload | null = null;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const raw = trimmed.slice(5).trim();
-        if (!raw) continue;
-        let evt: {
-          type?: string;
-          content?: string;
-          reasoning?: string;
-          durationMs?: number;
-          message?: string;
-          tool?: ChatToolEvent;
-          sources?: WebSource[];
-          proposal?: MemoryProposal;
-          action?: PendingDeviceAction;
-          toolEvents?: ChatToolEvent[];
-          memoryProposals?: MemoryProposal[];
-          deviceActions?: PendingDeviceAction[];
-          usage?: { promptTokens: number; completionTokens: number; totalTokens: number; estimated?: boolean };
-          contextLimitReached?: { summary: string; title: string };
-        };
-        try {
-          evt = JSON.parse(raw);
-        } catch {
-          continue;
+    const handleEvent = (evt: SseEvent): boolean => {
+      if (evt.type === 'delta') {
+        content = evt.content ?? content;
+        reasoning = evt.reasoning ?? reasoning;
+        callbacks.onChunk(content, reasoning || undefined);
+      } else if (evt.type === 'tool' && evt.tool) {
+        const idx = toolEvents.findIndex((t) => t.id === evt.tool!.id);
+        if (idx >= 0) toolEvents[idx] = evt.tool;
+        else toolEvents.push(evt.tool);
+        callbacks.onTool?.(evt.tool);
+      } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
+        sources = evt.sources;
+        callbacks.onSources?.(sources);
+      } else if (evt.type === 'proposal' && evt.proposal) {
+        if (!memoryProposals.some((p) => p.id === evt.proposal!.id)) {
+          memoryProposals.push(evt.proposal);
         }
-        if (evt.type === 'delta') {
-          content = evt.content ?? content;
-          reasoning = evt.reasoning ?? reasoning;
-          callbacks.onChunk(content, reasoning || undefined);
-        } else if (evt.type === 'tool' && evt.tool) {
-          const idx = toolEvents.findIndex((t) => t.id === evt.tool!.id);
-          if (idx >= 0) toolEvents[idx] = evt.tool;
-          else toolEvents.push(evt.tool);
-          callbacks.onTool?.(evt.tool);
-        } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
-          sources = evt.sources;
-          callbacks.onSources?.(sources);
-        } else if (evt.type === 'proposal' && evt.proposal) {
-          if (!memoryProposals.some((p) => p.id === evt.proposal!.id)) {
-            memoryProposals.push(evt.proposal);
+        callbacks.onProposal?.(evt.proposal);
+      } else if (evt.type === 'device_action' && evt.action) {
+        if (!deviceActions.some((a) => a.id === evt.action!.id)) {
+          deviceActions.push(evt.action);
+        }
+        callbacks.onDeviceAction?.(evt.action);
+      } else if (evt.type === 'done') {
+        donePayload = {
+          content: evt.content ?? content,
+          reasoning: evt.reasoning || reasoning || undefined,
+          sources: evt.sources?.length ? evt.sources : sources.length ? sources : undefined,
+          toolEvents: evt.toolEvents?.length ? evt.toolEvents : toolEvents.length ? toolEvents : undefined,
+          memoryProposals: evt.memoryProposals?.length
+            ? evt.memoryProposals
+            : memoryProposals.length
+              ? memoryProposals
+              : undefined,
+          deviceActions: evt.deviceActions?.length
+            ? evt.deviceActions
+            : deviceActions.length
+              ? deviceActions
+              : undefined,
+          durationMs: evt.durationMs ?? Math.round(performance.now() - start),
+          usage: evt.usage,
+          contextLimitReached: evt.contextLimitReached,
+        };
+        finished = true;
+        return true;
+      } else if (evt.type === 'error') {
+        fatal = new Error(evt.message || (en ? 'Upstream error' : '上游请求失败'));
+        return true;
+      }
+      return false;
+    };
+
+    let usePost = true;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt <= RESUME_DELAYS_MS.length; attempt++) {
+      if (signal.aborted) throw abortError();
+      let resp: globalThis.Response | null = null;
+      try {
+        resp = usePost
+          ? await fetch(apiUrl('/api/chat/stream'), {
+              method: 'POST',
+              signal,
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: requestBody,
+            })
+          : await fetch(apiUrl(`/api/chat/stream/${encodeURIComponent(runId)}?after=${cursor.lastEventId}`), {
+              signal,
+              headers: authHeaders,
+            });
+      } catch (err) {
+        lastError = err;
+      }
+      if (resp) {
+        if (resp.ok && resp.body) {
+          usePost = false;
+          try {
+            await readSseBody(resp.body, cursor, handleEvent);
+          } catch (err) {
+            if (signal.aborted) throw err;
+            lastError = err;
           }
-          callbacks.onProposal?.(evt.proposal);
-        } else if (evt.type === 'device_action' && evt.action) {
-          if (!deviceActions.some((a) => a.id === evt.action!.id)) {
-            deviceActions.push(evt.action);
+          if (finished || fatal) break;
+        } else {
+          const errJson = (await resp.json().catch(() => null)) as { error?: string } | null;
+          if (errJson?.error === 'NO_API_KEY') {
+            await runCompanionPreview({
+              userText,
+              provider,
+              modelId,
+              deepThinking,
+              webSearch,
+              companionMode,
+              targetDeviceId,
+              attachments,
+              presetName,
+              lang,
+              signal,
+              callbacks,
+            });
+            return;
           }
-          callbacks.onDeviceAction?.(evt.action);
-        } else if (evt.type === 'done') {
-          callbacks.onDone({
-            content: evt.content ?? content,
-            reasoning: evt.reasoning || reasoning || undefined,
-            sources: evt.sources?.length ? evt.sources : sources.length ? sources : undefined,
-            toolEvents: evt.toolEvents?.length ? evt.toolEvents : toolEvents.length ? toolEvents : undefined,
-            memoryProposals: evt.memoryProposals?.length
-              ? evt.memoryProposals
-              : memoryProposals.length
-                ? memoryProposals
-                : undefined,
-            deviceActions: evt.deviceActions?.length
-              ? evt.deviceActions
-              : deviceActions.length
-                ? deviceActions
-                : undefined,
-            durationMs: evt.durationMs ?? Math.round(performance.now() - start),
-            usage: evt.usage,
-            contextLimitReached: evt.contextLimitReached,
-          });
-          return;
-        } else if (evt.type === 'error') {
-          throw new Error(evt.message || (en ? 'Upstream error' : '上游请求失败'));
+          lastError = new Error(errJson?.error || `HTTP ${resp.status}`);
+          // 服务端没有这次生成（请求根本没到），退回 POST 重新开始
+          if (!usePost && resp.status === 404 && cursor.lastEventId === 0) {
+            usePost = true;
+          } else if (!usePost || resp.status === 404 || resp.status === 410) {
+            // 生成已过期或服务端拒绝，重试没有意义
+            if (resp.status === 404 || resp.status === 410) break;
+          } else {
+            break;
+          }
         }
       }
+      if (signal.aborted) throw abortError();
+      await sleep(RESUME_DELAYS_MS[Math.min(attempt, RESUME_DELAYS_MS.length - 1)]);
     }
-
-    callbacks.onDone({
-      content,
-      reasoning: reasoning || undefined,
-      sources: sources.length ? sources : undefined,
-      toolEvents: toolEvents.length ? toolEvents : undefined,
-      memoryProposals: memoryProposals.length ? memoryProposals : undefined,
-      deviceActions: deviceActions.length ? deviceActions : undefined,
-      durationMs: Math.round(performance.now() - start),
-    });
+    if (fatal) throw fatal;
+    if (!finished) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error(en ? 'Connection lost' : '连接中断');
+    }
+    callbacks.onDone(donePayload!);
   } catch (err) {
     if (signal.aborted) {
+      // 用户主动停止：告诉服务端别再烧 token
+      void fetch(apiUrl(`/api/chat/runs/${encodeURIComponent(runId)}/stop`), {
+        method: 'POST',
+        headers: authHeaders,
+      }).catch(() => {});
       callbacks.onDone({
         content: en ? '(Stopped)' : '（已停止）',
         durationMs: Math.round(performance.now() - start),

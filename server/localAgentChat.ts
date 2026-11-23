@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Request, Response } from 'express';
+import {
+  attachRun,
+  createRun,
+  getRun,
+  newRunId,
+  runSink,
+  sanitizeRunId,
+} from './chatRuns.ts';
 
 const SPECS = [
   { id: 'claude', name: 'Claude Code', bin: 'claude' },
@@ -114,18 +122,17 @@ export async function handleLocalAgentStream(req: Request, res: Response): Promi
     return;
   }
 
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-  });
-  const send = (obj: unknown) => {
-    try {
-      res.write(`data: ${JSON.stringify(obj)}\n\n`);
-    } catch {
-      // client closed
-    }
-  };
+  // 与 /api/chat/stream 一样按 runId 续传：手机切后台/断线后能接回，不必重跑 agent
+  const requestedRunId = sanitizeRunId(req.body?.runId);
+  const existingRun = requestedRunId ? getRun(requestedRunId) : null;
+  if (existingRun && !existingRun.ended) {
+    attachRun(existingRun, req, res);
+    return;
+  }
+  const run = createRun(requestedRunId || newRunId());
+  const sink = runSink(run);
+  attachRun(run, req, res);
+  const send = (obj: unknown) => sink.write(obj);
   const started = Date.now();
   const child = spawn(agent.path, args, {
     cwd,
@@ -192,14 +199,14 @@ export async function handleLocalAgentStream(req: Request, res: Response): Promi
       // ignore
     }
   }, 300_000);
-  req.on('close', () => {
+  run.onAbort = () => {
     clearTimeout(timer);
     try {
       child.kill('SIGTERM');
     } catch {
       // ignore
     }
-  });
+  };
   child.on('close', (code) => {
     clearTimeout(timer);
     if (buffer.trim()) handleLine(buffer);
@@ -213,11 +220,11 @@ export async function handleLocalAgentStream(req: Request, res: Response): Promi
     const content = streamed || output.trim();
     if (code === 0) send({ type: 'done', content });
     else send({ type: 'error', message: output.trim().slice(-500) || `Exited ${code}` });
-    res.end();
+    sink.end();
   });
   child.on('error', (err) => {
     clearTimeout(timer);
     send({ type: 'error', message: err.message });
-    res.end();
+    sink.end();
   });
 }

@@ -85,11 +85,10 @@ import {
   runNightlyDream,
   updateLivingMemoryProfile,
 } from './server/livingMemory.ts';
-import {
-  handleChatStreamRoute,
-  handleCompanionPreviewRoute,
-  testProviderConnection,
-} from './server/llmProxy.ts';
+import { handleChatStreamRoute } from './server/llmProxy.ts';
+import { handleCompanionPreviewRoute } from './server/companionPreview.ts';
+import { testProviderConnection } from './server/providerTest.ts';
+import { attachRun, getRun, stopRun } from './server/chatRuns.ts';
 import {
   attachSshTerminalSocket,
   probeTcpHost,
@@ -1428,6 +1427,20 @@ app.post('/api/local-agent/stream', requireAuth, (req, res) => {
 });
 
 app.post('/api/chat/stream', requireAuth, handleChatStreamRoute);
+// 断线续传：带上 runId 和已经收到的事件 id（Last-Event-ID 头或 ?after=）重连
+app.get('/api/chat/stream/:runId', requireAuth, (req, res) => {
+  const run = getRun(String(req.params.runId || ''));
+  if (!run) {
+    res.status(404).json({ error: 'Run not found or expired' });
+    return;
+  }
+  attachRun(run, req, res);
+});
+// 用户主动停止（断线不算停止，只有这里才算）
+app.post('/api/chat/runs/:runId/stop', requireAuth, (req, res) => {
+  const ok = stopRun(String(req.params.runId || ''));
+  res.json({ ok });
+});
 app.post('/api/chat/companion-preview', requireAuth, handleCompanionPreviewRoute);
 
 app.post('/api/chat/device-action', requireAuth, async (req, res) => {
