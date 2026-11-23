@@ -139,7 +139,11 @@ function openTunnel(
   });
 }
 
-export async function startForward(deviceId: string, rule: PortForwardRule): Promise<ForwardStatus> {
+export async function startForward(
+  deviceId: string,
+  rule: PortForwardRule,
+  onCreated?: () => void,
+): Promise<ForwardStatus> {
   const key = forwardKey(deviceId, rule);
   const existing = active.get(key);
   if (existing) return statusOf(existing);
@@ -206,6 +210,7 @@ export async function startForward(deviceId: string, rule: PortForwardRule): Pro
       client,
     };
     active.set(key, forward);
+    onCreated?.();
     client.on('close', () => {
       if (active.get(key) === forward) active.delete(key);
     });
@@ -238,6 +243,7 @@ export async function startForward(deviceId: string, rule: PortForwardRule): Pro
   }
 
   active.set(key, forward);
+  onCreated?.();
   client.on('close', () => {
     if (active.get(key) === forward) {
       active.delete(key);

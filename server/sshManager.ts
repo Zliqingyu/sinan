@@ -10,14 +10,33 @@ import {
   addKnownHostIfMissing,
   appendAudit,
   appendConnLog,
+  getDbHandle,
   getDeviceInternal,
   getKeychainInternal,
   getKnownHost,
   listDevices,
 } from './db.ts';
+import { recordMachineEvent } from './machine/events.ts';
 
 function nowLogTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour12: false });
+}
+
+function recordSshError(device: Device, code: string, message: string): void {
+  try {
+    recordMachineEvent(getDbHandle(), {
+      deviceId: device.id,
+      actorType: 'system',
+      actorId: 'ssh',
+      source: 'server',
+      kind: 'connection.error',
+      summary: `SSH ${code}`,
+      detail: { transport: 'ssh', code, message },
+      dedupeKey: `ssh-error:${device.id}:${code}:${Math.floor(Date.now() / 60000)}`,
+    });
+  } catch (err) {
+    console.warn('[machine-events] ssh hook failed:', err instanceof Error ? err.message : err);
+  }
 }
 
 export function probeTcpHost(host: string, port: number, timeoutMs = 4500): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
@@ -77,6 +96,7 @@ function buildConnectConfig(deviceId: string): {
       // 指纹变了：拒绝连接，并留痕（和 OpenSSH / Termius 的行为一致）
       appendConnLog({ t: nowLogTime(), line: `ssh    host key mismatch · ${addr}` });
       appendAudit({ t: '刚刚', dev: device.name, act: `主机指纹不匹配 (${addr})`, res: 'err' });
+      recordSshError(device, 'host_key_mismatch', `Host key mismatch for ${addr}`);
       return false;
     },
   };
@@ -151,6 +171,7 @@ export function connectSshClient(
             if (!wantsOtp) return secret;
             if (otp) return otp;
             appendConnLog({ t: nowLogTime(), line: `ssh    需要一次性验证码（未配置 TOTP）· ${built.device.ip}` });
+            recordSshError(built.device, 'totp_missing', 'One-time code required but TOTP is not configured');
             return '';
           }),
         );
@@ -163,6 +184,7 @@ export function connectSshClient(
           t: nowLogTime(),
           line: `ssh    error · ${built.device.ip} · ${err.message}`,
         });
+        recordSshError(built.device, 'connect_failed', err.message);
         try {
           jumpClient?.end();
         } catch {
@@ -224,6 +246,7 @@ export function attachSshTerminalSocket(
   cols = 80,
   rows = 24,
   onBroadcast?: (evt: { type: string; payload: unknown }) => void,
+  onReady?: () => void,
 ) {
   let closed = false;
   let sshClient: SshClient | null = null;
@@ -305,6 +328,7 @@ export function attachSshTerminalSocket(
           type: 'ssh:ready',
           banner: `${device.user || 'root'}@${device.ip}:${device.port || '22'}`,
         });
+        onReady?.();
 
         if (device.startupSnippet?.trim()) {
           stream.write(`${device.startupSnippet.trim()}\n`);
@@ -527,10 +551,26 @@ export async function sftpDownloadStream(
     const sftp = await openSftp(client);
     await new Promise<void>((resolve, reject) => {
       const src = sftp.createReadStream(target);
-      src.on('error', reject);
-      dest.on('error', reject);
+      let settled = false;
+      let finished = false;
+      const done = () => {
+        finished = true;
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      src.on('error', fail);
+      dest.on('error', fail);
+      dest.on('finish', done);
+      dest.on('close', () => {
+        if (!finished) fail(new Error('download aborted'));
+      });
       src.pipe(dest);
-      dest.on('finish', () => resolve());
     });
   } finally {
     client.end();

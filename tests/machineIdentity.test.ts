@@ -15,6 +15,7 @@ import {
   backfillUnboundDevices,
   ensureAgentIdentity,
   ensureLocalMachine,
+  ensureStrongIdentifier,
   hashIdentifier,
   keepSeparate,
   registerIdentifier,
@@ -476,4 +477,56 @@ test('迁移失败：事务整体回滚，不留下 machine_id 列与版本记�
     .prepare("SELECT value FROM kv_store WHERE key = 'machineLayerEnabled'")
     .get() as { value: string };
   assert.equal(JSON.parse(enabledKv.value), true);
+});
+
+test('agent 强身份修复不存在的旧 machine_id', () => {
+  const { db } = makeDb([device('dirty-agent')]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('m_deadbeef', 'dirty-agent');
+  const nodeId = `m_${'ab'.repeat(16)}`;
+  const result = ensureAgentIdentity(db, 'dirty-agent', nodeId);
+  assert.equal(result.status, 'resolved');
+  if (result.status !== 'resolved') return;
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('dirty-agent') as { machine_id: string };
+  assert.equal(row.machine_id, result.machineId);
+  assert.match(row.machine_id, /^m_[0-9a-f]{32}$/);
+  const machine = db.prepare('SELECT id FROM machines WHERE id = ?').get(result.machineId);
+  assert.ok(machine);
+});
+
+test('backfill 修复不存在的旧 machine_id', () => {
+  const { db } = makeDb([device('dirty-host')]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('m_12345678', 'dirty-host');
+  const report = backfillMachineBindings(db);
+  const row = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('dirty-host') as { machine_id: string };
+  assert.equal(row.machine_id, '', '无效旧绑定被清空，而不是继续指向不存在的机器');
+  assert.ok(report.review >= 1, '只有弱线索时进入 needs_review，不自动绑定');
+});
+
+test('SSH 强指纹绑定并升级 weak 机器的身份强度', () => {
+  const { db } = makeDb([device('ssh-fp')]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  backfillMachineBindings(db);
+  const before = db
+    .prepare('SELECT machine_id FROM devices WHERE id = ?')
+    .get('ssh-fp') as { machine_id: string };
+  assert.match(before.machine_id, /^m_[0-9a-f]{32}$/);
+  const result = ensureStrongIdentifier(db, 'ssh-fp', {
+    type: 'linux_machine_id',
+    value: '0123456789abcdef0123456789abcdef',
+    strength: 'strong',
+    source: 'ssh',
+  });
+  assert.equal(result.status, 'resolved');
+  if (result.status !== 'resolved') return;
+  assert.equal(result.machineId, before.machine_id);
+  const machine = db
+    .prepare('SELECT identity_strength FROM machines WHERE id = ?')
+    .get(result.machineId) as { identity_strength: string };
+  assert.equal(machine.identity_strength, 'strong');
 });

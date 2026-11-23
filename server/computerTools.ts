@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Device, DirNode, PendingDeviceAction } from '../src/types/sinan.ts';
 import { isAgentConnected, requestAgentExec, requestAgentFs, requestAgentPrompt } from './agentHub.ts';
-import { appendAudit, getDevicePublic, getKv, listDevices, setKv } from './db.ts';
+import { appendAudit, getDbHandle, getDevicePublic, getKv, listDevices, setKv } from './db.ts';
+import { classifyActionRisk } from './machine/eventTypes.ts';
+import { recordMachineEvent } from './machine/events.ts';
+import { getLocalMachineId } from './machine/identity.ts';
 import { getLocalHostMeta, runLocalAgentOnce } from './localAgentChat.ts';
 import { sftpListDir, sftpMkdir, sftpReadTextFile, sftpWriteFile, sshExecCommand } from './sshManager.ts';
 
@@ -25,6 +28,11 @@ function savePendingMap(map: Record<string, StoredPendingAction>): void {
   setKv(ACTION_KV_KEY, Object.fromEntries(entries));
 }
 
+/** 只读待处理动作，用于在真正执行前记录审批决定。 */
+function peekPendingAction(actionId: string): PendingDeviceAction | null {
+  return loadPendingMap()[actionId]?.action || null;
+}
+
 export function isLocalTargetId(id?: string): boolean {
   const norm = String(id || '').trim().toLowerCase();
   return norm === LOCAL_HOST_ID || norm === 'local' || norm === 'localhost' || norm === '本机';
@@ -34,7 +42,7 @@ export function buildLocalHostDevice(): Device {
   const meta = getLocalHostMeta();
   return {
     id: LOCAL_HOST_ID,
-    machineId: 'local',
+    machineId: getLocalMachineId(getDbHandle()) || 'local',
     name: `本机 (${meta.hostname})`,
     os: meta.os,
     arch: meta.arch,
@@ -261,6 +269,127 @@ export async function readComputerFile(
   return { deviceId: dev.id, deviceName: dev.name, path: filePath, ...data };
 }
 
+function actionRisk(
+  kind: 'command' | 'write_file' | 'mkdir' | 'run_agent',
+  command?: string,
+): 'low' | 'medium' | 'high' | 'critical' {
+  if (kind === 'command') return classifyActionRisk('command', command);
+  if (kind === 'run_agent') return classifyActionRisk('run_agent');
+  if (kind === 'write_file') return classifyActionRisk('write_file');
+  return classifyActionRisk('mkdir');
+}
+
+function requestedEventKind(kind: 'command' | 'write_file' | 'mkdir' | 'run_agent'): string {
+  if (kind === 'command') return 'execution.command.requested';
+  if (kind === 'run_agent') return 'execution.agent.requested';
+  return 'execution.file.requested';
+}
+
+function completedEventKind(kind: 'command' | 'write_file' | 'mkdir' | 'run_agent'): string {
+  if (kind === 'command') return 'execution.command.completed';
+  if (kind === 'run_agent') return 'execution.agent.completed';
+  return 'execution.file.completed';
+}
+
+function recordActionRequested(action: PendingDeviceAction): void {
+  try {
+    const detail: Record<string, unknown> = {
+      operation: action.kind,
+      cwd: action.cwd || '',
+    };
+    if (action.kind === 'run_agent') detail.agent = action.agent || '';
+    if (action.path) detail.path = action.path;
+    recordMachineEvent(getDbHandle(), {
+      deviceId: action.deviceId,
+      actorType: 'agent',
+      actorId: 'agent',
+      source: 'server',
+      kind: requestedEventKind(action.kind),
+      riskLevel: action.riskLevel || 'low',
+      approvalId: action.id,
+      summary:
+        action.kind === 'command'
+          ? 'Command requested'
+          : action.kind === 'run_agent'
+            ? 'Agent run requested'
+            : 'File write requested',
+      detail,
+      correlationId: action.id,
+      dedupeKey: `action:${action.id}:requested`,
+    });
+    // 服务端实际创建审批记录后，才产生 verification 的 approval.requested
+    recordMachineEvent(getDbHandle(), {
+      deviceId: action.deviceId,
+      actorType: 'system',
+      actorId: 'approval',
+      source: 'server',
+      kind: 'approval.requested',
+      riskLevel: action.riskLevel || 'low',
+      approvalId: action.id,
+      summary: 'Approval record created',
+      detail: {
+        operation: action.kind,
+        cwd: action.cwd || '',
+        path: action.path || '',
+      },
+      correlationId: action.id,
+      dedupeKey: `action:${action.id}:approval-requested`,
+    });
+  } catch (err) {
+    console.warn(
+      '[machine-events] action requested hook failed:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+function recordActionCompleted(action: PendingDeviceAction, approvedBy: string): void {
+  if (action.status === 'pending') return;
+  try {
+    const executionResult =
+      action.status === 'done'
+        ? 'success'
+        : action.status === 'rejected'
+          ? 'denied'
+          : action.status === 'failed'
+            ? 'failed'
+            : 'unknown';
+    const detail: Record<string, unknown> = {
+      operation: action.kind,
+      cwd: action.cwd || '',
+      exitCode: action.exitCode ?? null,
+      durationMs: Math.max(0, Date.now() - Date.parse(action.createdAt)),
+    };
+    if (action.kind === 'run_agent') detail.agent = action.agent || '';
+    if (action.path) detail.path = action.path;
+    recordMachineEvent(getDbHandle(), {
+      deviceId: action.deviceId,
+      actorType: approvedBy === 'user' ? 'user' : 'system',
+      actorId: approvedBy,
+      source: 'server',
+      kind: completedEventKind(action.kind),
+      riskLevel: action.riskLevel || 'low',
+      approvalId: action.id,
+      approvedBy,
+      executionResult,
+      summary:
+        action.kind === 'command'
+          ? `Command ${executionResult}`
+          : action.kind === 'run_agent'
+            ? `Agent run ${executionResult}`
+            : `File write ${executionResult}`,
+      detail,
+      correlationId: action.id,
+      dedupeKey: `action:${action.id}:completed`,
+    });
+  } catch (err) {
+    console.warn(
+      '[machine-events] action completion hook failed:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
 export function createPendingDeviceAction(
   params: {
     deviceId?: string;
@@ -295,6 +424,7 @@ export function createPendingDeviceAction(
     preview,
     reason: params.reason?.trim(),
     status: 'pending',
+    riskLevel: actionRisk(params.kind, params.command),
     createdAt: new Date().toISOString(),
   };
 
@@ -307,6 +437,7 @@ export function createPendingDeviceAction(
         : undefined,
   };
   savePendingMap(map);
+  recordActionRequested(action);
   return action;
 }
 
@@ -332,7 +463,7 @@ function runLocalHostShell(cmd: string, cwd?: string): Promise<{ output: string;
   });
 }
 
-export async function resolvePendingDeviceAction(
+async function resolvePendingDeviceActionCore(
   actionId: string,
   approve: boolean,
   allowLocalHost = true,
@@ -547,5 +678,64 @@ export async function resolvePendingDeviceAction(
     map[actionId] = { ...stored, action: failed };
     savePendingMap(map);
     return failed;
+  }
+}
+
+function recordActionAnswered(
+  action: PendingDeviceAction,
+  approve: boolean,
+  approvedBy: string,
+): void {
+  try {
+    recordMachineEvent(getDbHandle(), {
+      deviceId: action.deviceId,
+      actorType: approvedBy === 'user' ? 'user' : 'system',
+      actorId: approvedBy,
+      source: approvedBy === 'user' ? 'user' : 'server',
+      kind: 'approval.answered',
+      riskLevel: action.riskLevel || 'low',
+      approvalId: action.id,
+      approvedBy,
+      summary: approve ? 'Approval granted' : 'Approval rejected',
+      detail: { approve },
+      correlationId: action.id,
+      dedupeKey: `action:${action.id}:approval-answered`,
+    });
+  } catch (err) {
+    console.warn(
+      '[machine-events] action answered hook failed:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+const inFlightActions = new Map<string, { approve: boolean; promise: Promise<PendingDeviceAction> }>();
+
+export async function resolvePendingDeviceAction(
+  actionId: string,
+  approve: boolean,
+  allowLocalHost = true,
+  approvedBy = 'user',
+): Promise<PendingDeviceAction> {
+  const existing = inFlightActions.get(actionId);
+  if (existing) {
+    if (existing.approve === approve) return existing.promise;
+    throw new Error('Action decision is already in progress');
+  }
+  const task = (async () => {
+    // 审批决定先落库，再执行：长命令执行中崩溃也不会丢掉“用户已批准/拒绝”这条审计
+    const pending = peekPendingAction(actionId);
+    if (pending && pending.status === 'pending') {
+      recordActionAnswered(pending, approve, approvedBy);
+    }
+    const result = await resolvePendingDeviceActionCore(actionId, approve, allowLocalHost);
+    recordActionCompleted(result, approvedBy);
+    return result;
+  })();
+  inFlightActions.set(actionId, { approve, promise: task });
+  try {
+    return await task;
+  } finally {
+    if (inFlightActions.get(actionId)?.promise === task) inFlightActions.delete(actionId);
   }
 }

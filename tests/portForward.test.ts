@@ -85,9 +85,19 @@ test('本地端口转发经 SSH 到达目标', async () => {
     viaDeviceId: 'pf-test',
   };
 
-  const status = await startForward('pf-test', rule);
+  let created = 0;
+  const status = await startForward('pf-test', rule, () => {
+    created += 1;
+  });
   assert.equal(status.listening, `127.0.0.1:${localPort}`);
   assert.equal(listForwards().length, 1);
+  assert.equal(created, 1, '首次 start 才触发 created 回调');
+
+  const again = await startForward('pf-test', rule, () => {
+    created += 1;
+  });
+  assert.equal(again.listening, `127.0.0.1:${localPort}`);
+  assert.equal(created, 1, '重复 start 已存在规则不重复触发 created 回调');
 
   const reply = await new Promise<string>((resolve, reject) => {
     const sock = net.connect(localPort, '127.0.0.1');

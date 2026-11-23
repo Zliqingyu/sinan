@@ -17,7 +17,9 @@ import {
   upsertSinanSession,
   getDbHandle,
 } from './db.ts';
-import { ensureAgentIdentity } from './machine/identity.ts';
+import { ensureAgentIdentity, machineExists } from './machine/identity.ts';
+import { recordMachineEvent } from './machine/events.ts';
+import { recordAgentSinanEvent } from './machine/agentEvents.ts';
 
 
 interface ConnectedAgent {
@@ -35,7 +37,7 @@ interface ConnectedAgent {
 }
 
 const activeAgents = new Map<string, ConnectedAgent>();
-const termClients = new Map<string, { ws: WebSocket; deviceId: string }>();
+const termClients = new Map<string, { ws: WebSocket; deviceId: string; onReady?: () => void }>();
 
 const watchdogs = new Map<string, NodeJS.Timeout>();
 
@@ -119,6 +121,7 @@ export function attachAgentSocket(
 ) {
   let boundDeviceId: string | null = null;
   let sessionBinding = '';
+  let eventConnectionId = '';
 
   // 每次连接一把临时会话密钥（X25519 + HKDF + AES-GCM），长期设备令牌只用于握手
   let sessionKey: Buffer | null = null;
@@ -176,6 +179,19 @@ export function attachAgentSocket(
       }
       const dev = getDevicePublic(boundDeviceId);
       if (dev) {
+        if (eventConnectionId) {
+          recordMachineEvent(getDbHandle(), {
+            deviceId: dev.id,
+            actorType: 'system',
+            actorId: 'agent-hub',
+            source: 'server',
+            kind: 'connection.offline',
+            summary: 'Agent connection closed',
+            detail: { transport: 'wss', connectionId: eventConnectionId, reason: 'closed' },
+            correlationId: eventConnectionId,
+            dedupeKey: `conn:${dev.id}:${eventConnectionId}:offline`,
+          });
+        }
         const updated = upsertDevice({
           ...dev,
           status: 'offline',
@@ -285,7 +301,6 @@ export function attachAgentSocket(
       const hostname = String(msg.hostname || 'agent-node').replace(/[^a-zA-Z0-9._-]/g, '-');
       const osName = msg.os === 'win32' ? 'Windows' : msg.os === 'darwin' ? 'macOS' : 'Linux';
       const arch = String(msg.arch || 'amd64');
-      const machineId = String(msg.machineId || `m_${crypto.randomBytes(4).toString('hex')}`);
       const workdirs = Array.isArray(msg.workdirs)
         ? msg.workdirs.map((w) => String(w)).slice(0, 8)
         : ['~'];
@@ -306,6 +321,12 @@ export function attachAgentSocket(
         : getDevicePublic(hostname)
           ? `${hostname}-${crypto.randomBytes(2).toString('hex')}`
           : hostname;
+      // 连接不能定义机器身份；只沿用已有设备/SSH 条目的绑定，新设备交给 agentNodeId 强身份
+      const existingMachineId = sshHost?.machineId || getDevicePublic(hostname)?.machineId || '';
+      const machineId =
+        existingMachineId && machineExists(getDbHandle(), existingMachineId)
+          ? existingMachineId
+          : '';
 
       const device: Device = {
         id: devId,
@@ -353,6 +374,8 @@ export function attachAgentSocket(
       };
 
       const saved = upsertDevice(device, { agentTokenHash: tokenHash, isReal: true });
+      eventConnectionId = `conn_${crypto.randomBytes(8).toString('hex')}`;
+      // 先落机器身份，再写事件：全新设备首次配对时，事件写入依赖 machine_id
       if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
         try {
           ensureAgentIdentity(getDbHandle(), saved.id, msg.agentNodeId);
@@ -360,6 +383,28 @@ export function attachAgentSocket(
           // 机器身份失败不能影响 agent 配对
         }
       }
+      recordMachineEvent(getDbHandle(), {
+        deviceId: saved.id,
+        actorType: 'system',
+        actorId: 'agent-hub',
+        source: 'server',
+        kind: 'identity.paired',
+        summary: 'Agent paired',
+        detail: { transport: 'wss', agentVer: saved.agentVer, hostname: saved.remoteHostname || saved.name },
+        correlationId: eventConnectionId,
+        dedupeKey: `pair:${saved.id}:${eventConnectionId}`,
+      });
+      recordMachineEvent(getDbHandle(), {
+        deviceId: saved.id,
+        actorType: 'system',
+        actorId: 'agent-hub',
+        source: 'server',
+        kind: 'connection.online',
+        summary: 'Agent connection online',
+        detail: { transport: 'wss', connectionId: eventConnectionId, reason: 'paired' },
+        correlationId: eventConnectionId,
+        dedupeKey: `conn:${saved.id}:${eventConnectionId}:online`,
+      });
       boundDeviceId = saved.id;
       sessionBinding = tokenHash;
       activeAgents.set(saved.id, {
@@ -370,8 +415,9 @@ export function attachAgentSocket(
       });
       startWatchdog(saved.id, ws);
 
+      const paired = getDevicePublic(saved.id) || saved;
       send({ type: 'paired', deviceId: saved.id, deviceToken, sid, hubPub });
-      broadcast({ type: 'device:paired', payload: saved });
+      broadcast({ type: 'device:paired', payload: paired });
       const audits = appendAudit({ t: '刚刚', dev: saved.name, act: 'WSS Agent 接入', res: 'ok' });
       broadcast({ type: 'audits:updated', payload: audits });
       const logs = appendConnLog({ t: nowTime(), line: `wss    agent paired · ${saved.name}` });
@@ -418,6 +464,8 @@ export function attachAgentSocket(
         { isReal: true },
       );
 
+      eventConnectionId = `conn_${crypto.randomBytes(8).toString('hex')}`;
+      // 先落机器身份，再写在线事件；否则恢复/旧库中的未绑定设备会丢首条 online
       if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
         try {
           ensureAgentIdentity(getDbHandle(), updated.id, msg.agentNodeId);
@@ -425,6 +473,17 @@ export function attachAgentSocket(
           // 机器身份失败不能影响 agent 重连
         }
       }
+      recordMachineEvent(getDbHandle(), {
+        deviceId: updated.id,
+        actorType: 'system',
+        actorId: 'agent-hub',
+        source: 'server',
+        kind: 'connection.online',
+        summary: 'Agent connection online',
+        detail: { transport: 'wss', connectionId: eventConnectionId, reason: 'reconnect' },
+        correlationId: eventConnectionId,
+        dedupeKey: `conn:${updated.id}:${eventConnectionId}:online`,
+      });
       activeAgents.set(updated.id, {
         deviceId: updated.id,
         ws,
@@ -482,8 +541,11 @@ export function attachAgentSocket(
       if (client) {
         try {
           if (type === 'term:data') client.ws.send(JSON.stringify({ type: 'ssh:data', data: String(msg.data || '') }));
-          else if (type === 'term:ready') client.ws.send(JSON.stringify({ type: 'ssh:ready', banner: 'sinan-agent' }));
-          else client.ws.send(JSON.stringify({ type: 'ssh:exit' }));
+          else if (type === 'term:ready') {
+            client.ws.send(JSON.stringify({ type: 'ssh:ready', banner: 'sinan-agent' }));
+            client.onReady?.();
+            client.onReady = undefined;
+          } else client.ws.send(JSON.stringify({ type: 'ssh:exit' }));
         } catch {
           // client gone
         }
@@ -511,6 +573,18 @@ export function attachAgentSocket(
         if (eventId) send({ type: 'ack', id: eventId });
         return;
       }
+      // Agent 只能操作自己这台设备上的会话/事件，防止跨机器伪造
+      if (boundDeviceId && ses.device !== boundDeviceId) {
+        if (eventId) send({ type: 'ack', id: eventId });
+        return;
+      }
+
+      recordAgentSinanEvent(getDbHandle(), {
+        deviceId: ses.device,
+        sessionId: sesId,
+        agentTag: ses.agent,
+        msg,
+      });
 
       const kind = String(msg.kind || '');
       let nextSes: SinanSession = ses;
@@ -607,11 +681,17 @@ export function dispatchSinanToAgent(
 }
 
 /** 没有 SSH 时的终端：走已连接的 agent，由它在本机开一个 shell。 */
-export function attachAgentTerminalSocket(ws: WebSocket, deviceId: string, cols = 80, rows = 24): boolean {
+export function attachAgentTerminalSocket(
+  ws: WebSocket,
+  deviceId: string,
+  cols = 80,
+  rows = 24,
+  onReady?: () => void,
+): boolean {
   const conn = activeAgents.get(deviceId);
   if (!conn) return false;
   const id = crypto.randomUUID();
-  termClients.set(id, { ws, deviceId });
+  termClients.set(id, { ws, deviceId, onReady });
   const sendTerm = (obj: unknown) => {
     try {
       conn.ws.send(JSON.stringify(obj));

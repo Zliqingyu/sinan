@@ -586,7 +586,6 @@ async function startLink(hub) {
       os: process.platform,
       arch: process.arch,
       user: os.userInfo().username,
-      machineId: 'm_' + crypto.createHash('sha1').update(os.hostname()).digest('hex').slice(0, 8),
       ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
       workdirs,
       agents,

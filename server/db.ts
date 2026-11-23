@@ -43,18 +43,46 @@ import {
   verifyPassword,
 } from './crypto.ts';
 import { runMachineMigrations } from './machine/migrations.ts';
+import { acquireDataDirLock } from './instanceLock.ts';
+
+try {
+  // 新建的密钥、数据库、附件默认只给当前用户读写
+  process.umask(0o077);
+} catch {
+  // ignore
+}
 
 const DATA_DIR = path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+}
+try {
+  fs.chmodSync(DATA_DIR, 0o700);
+} catch {
+  // best effort
+}
+try {
+  acquireDataDirLock(DATA_DIR);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
 }
 
 const DB_PATH = path.join(DATA_DIR, 'sinan.db');
 const db = new DatabaseSync(DB_PATH);
+try {
+  fs.chmodSync(DB_PATH, 0o600);
+} catch {
+  // best effort
+}
 
 /** 内部使用：机器层模块需要复用同一个连接与事务。不要在 API 层直接操作它。 */
 export function getDbHandle(): DatabaseSync {
   return db;
+}
+
+export function getDataDir(): string {
+  return DATA_DIR;
 }
 
 // 机器层迁移失败时 devices.machine_id 可能不存在。显式探测 schema 能力，
@@ -338,14 +366,19 @@ export function listNetworkChannels(): NetworkChannelConfig[] {
 }
 
 export function listDevices(): Device[] {
+  const supportsMachineId = devicesSupportMachineId();
   const rows = db
-    .prepare('SELECT data, password_enc, is_real FROM devices ORDER BY is_real DESC, sort_order ASC')
-    .all() as Array<{ data: string; password_enc: string; is_real: number }>;
+    .prepare(
+      `SELECT data, password_enc, is_real${supportsMachineId ? ', machine_id' : ", '' AS machine_id"}
+       FROM devices ORDER BY is_real DESC, sort_order ASC`,
+    )
+    .all() as Array<{ data: string; password_enc: string; is_real: number; machine_id: string }>;
   return rows.map((r) => {
     const parsed = JSON.parse(r.data) as Device;
     const { password: _drop, ...safe } = parsed;
     return {
       ...safe,
+      machineId: String(r.machine_id || parsed.machineId || ''),
       password: '',
       hasPassword: Boolean(r.password_enc),
       isReal: r.is_real === 1 || Boolean(parsed.isReal),
@@ -354,14 +387,27 @@ export function listDevices(): Device[] {
 }
 
 export function getDevicePublic(id: string): Device | null {
+  const supportsMachineId = devicesSupportMachineId();
   const row = db
-    .prepare('SELECT data, password_enc, totp_enc, is_real FROM devices WHERE id = ?')
-    .get(id) as { data: string; password_enc: string; totp_enc: string; is_real: number } | undefined;
+    .prepare(
+      `SELECT data, password_enc, totp_enc, is_real${supportsMachineId ? ', machine_id' : ", '' AS machine_id"}
+       FROM devices WHERE id = ?`,
+    )
+    .get(id) as
+    | {
+        data: string;
+        password_enc: string;
+        totp_enc: string;
+        is_real: number;
+        machine_id: string;
+      }
+    | undefined;
   if (!row) return null;
   const parsed = JSON.parse(row.data) as Device;
   const { password: _drop, ...safe } = parsed;
   return {
     ...safe,
+    machineId: String(row.machine_id || parsed.machineId || ''),
     password: '',
     hasPassword: Boolean(row.password_enc),
     hasTotp: Boolean(row.totp_enc),
@@ -370,13 +416,25 @@ export function getDevicePublic(id: string): Device | null {
 }
 
 export function getDeviceInternal(id: string): { device: Device; password: string; totpSecret: string; isReal: boolean } | null {
+  const supportsMachineId = devicesSupportMachineId();
   const row = db
-    .prepare('SELECT data, password_enc, totp_enc, is_real FROM devices WHERE id = ?')
-    .get(id) as { data: string; password_enc: string; totp_enc: string; is_real: number } | undefined;
+    .prepare(
+      `SELECT data, password_enc, totp_enc, is_real${supportsMachineId ? ', machine_id' : ", '' AS machine_id"}
+       FROM devices WHERE id = ?`,
+    )
+    .get(id) as
+    | {
+        data: string;
+        password_enc: string;
+        totp_enc: string;
+        is_real: number;
+        machine_id: string;
+      }
+    | undefined;
   if (!row) return null;
   const parsed = JSON.parse(row.data) as Device;
   return {
-    device: parsed,
+    device: { ...parsed, machineId: String(row.machine_id || parsed.machineId || '') },
     password: row.password_enc ? decryptSecret(row.password_enc) : '',
     totpSecret: row.totp_enc ? decryptSecret(row.totp_enc) : '',
     isReal: row.is_real === 1 || Boolean(parsed.isReal),

@@ -47,6 +47,7 @@ interface AgentRun {
   type: AgentMode;
   nodeId: string;
   hasNodeId: boolean;
+  hasMachineId: boolean;
   stderr: string;
 }
 
@@ -81,13 +82,14 @@ function runAgent(home: string, mode: AgentMode, fault?: FaultMode): Promise<Age
       if (!line) return;
       clearTimeout(timer);
       try {
-        const msg = JSON.parse(line) as { agentNodeId?: string };
+        const msg = JSON.parse(line) as { agentNodeId?: string; machineId?: unknown };
         const nodeId = String(msg.agentNodeId || '');
         child.kill('SIGKILL');
         resolve({
           type: mode,
           nodeId,
           hasNodeId: Object.prototype.hasOwnProperty.call(msg, 'agentNodeId'),
+          hasMachineId: Object.prototype.hasOwnProperty.call(msg, 'machineId'),
           stderr: err,
         });
       } catch (e) {
@@ -109,6 +111,7 @@ test('machine-id 首次创建后持久化，pair 与 hello 都携带稳定 agent
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-agent-home-'));
   const first = await runAgent(home, 'pair');
   assert.equal(first.hasNodeId, true);
+  assert.equal(first.hasMachineId, false, '连接不得上报 machineId');
   assert.match(first.nodeId, /^m_[0-9a-f]{32}$/);
   const file = path.join(home, '.sinan-agent', 'machine-id');
   assert.equal(fs.readFileSync(file, 'utf8').trim(), first.nodeId);
@@ -120,6 +123,7 @@ test('machine-id 首次创建后持久化，pair 与 hello 都携带稳定 agent
 
   const hello = await runAgent(home, 'hello');
   assert.equal(hello.hasNodeId, true);
+  assert.equal(hello.hasMachineId, false, 'hello 也不得上报 machineId');
   assert.equal(hello.nodeId, first.nodeId, 'hello 使用同一持久身份');
 });
 

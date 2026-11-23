@@ -383,6 +383,73 @@ export function resolveDevice(
 }
 
 /** Agent 首次上报持久 node id 时调用：没有绑定就为它建档。 */
+export function ensureStrongIdentifier(
+  db: DatabaseSync,
+  deviceId: string,
+  ref: IdentifierRef,
+): ResolveResult {
+  if (ref.strength !== 'strong') return resolveDevice(db, deviceId);
+  const { type, hash } = normalizeIdentifier(ref);
+  const row = db.prepare('SELECT data, machine_id FROM devices WHERE id = ?').get(deviceId) as
+    | { data: string; machine_id: string }
+    | undefined;
+  if (!row) return { status: 'unresolved' };
+  let name = deviceId;
+  try {
+    name = String((JSON.parse(row.data) as Device).name || deviceId);
+  } catch {
+    // ignore
+  }
+  const rawStored = String(row.machine_id || '').trim();
+  const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
+  if (rawStored && !stored) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
+  }
+
+  const owner = db
+    .prepare('SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ?')
+    .get(type, hash) as { machine_id: string } | undefined;
+  if (owner?.machine_id) {
+    if (stored && stored !== owner.machine_id) {
+      return {
+        status: 'needs_review',
+        candidates: Array.from(new Set([stored, owner.machine_id])),
+        identifiers: [ref],
+      };
+    }
+    if (machineExists(db, owner.machine_id)) {
+      if (!stored) {
+        db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(owner.machine_id, deviceId);
+      }
+      return { status: 'resolved', machineId: owner.machine_id, via: [ref] };
+    }
+    return { status: 'unresolved' };
+  }
+
+  let machineId = stored;
+  if (!machineId) {
+    machineId = `m_${crypto.randomBytes(16).toString('hex')}`;
+    createMachine(db, machineId, name, 'strong');
+  }
+  const reg = registerIdentifier(db, machineId, ref);
+  if (!reg.ok) {
+    if (!stored) db.prepare('DELETE FROM machines WHERE id = ?').run(machineId);
+    const candidates = reg.existingMachineIds.length ? reg.existingMachineIds : [machineId];
+    return {
+      status: 'needs_review',
+      candidates: Array.from(new Set([machineId, ...candidates])),
+      identifiers: [ref],
+    };
+  }
+  if (!stored) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(machineId, deviceId);
+  }
+  db.prepare(
+    "UPDATE machines SET identity_strength = 'strong' WHERE id = ? AND identity_strength != 'strong'",
+  ).run(machineId);
+  return { status: 'resolved', machineId, via: [ref] };
+}
+
 export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: string): ResolveResult {
   const trimmed = String(value || '').trim();
   if (!/^m_[0-9a-f]{32}$/.test(trimmed)) return resolveDevice(db, deviceId);
@@ -404,7 +471,12 @@ export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: s
   } catch {
     // ignore
   }
-  const stored = String(row.machine_id || '').trim();
+  const rawStored = String(row.machine_id || '').trim();
+  const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
+  if (rawStored && !stored) {
+    // 旧 agent 曾把 hostname 哈希写成 machine_id；不存在的绑定视为未绑定
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
+  }
 
   // 这个 node id 已经登记过：按已有归属处理，weak 线索不能改变它
   const owner = db
@@ -474,14 +546,15 @@ function runBackfill(
       continue;
     }
     const refs = collectDeviceIdentifiers(data);
-    const stored = String(row.machine_id || '').trim();
+    const rawStored = String(row.machine_id || '').trim();
+    const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
+    if (rawStored && !stored) {
+      // 修复历史脏绑定：m_<8位hostname> 之类不存在的 machine_id
+      db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', row.id);
+    }
 
     if (stored) {
       if (onlyUnbound) continue;
-      if (!machineExists(db, stored)) {
-        review += 1;
-        continue;
-      }
       for (const ref of refs) registerIdentifier(db, stored, ref);
       continue;
     }
