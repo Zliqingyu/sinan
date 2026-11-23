@@ -735,8 +735,9 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
 
 app.post('/api/pairing/refresh', requireAuth, (req, res) => {
   const ttlDays = Number(req.body?.ttlDays) || 1;
+  const ttlMinutes = req.body?.ttlMinutes !== undefined ? Number(req.body.ttlMinutes) : undefined;
   const reusable = Boolean(req.body?.reusable);
-  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, reusable });
+  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable });
   res.json(next);
 });
 

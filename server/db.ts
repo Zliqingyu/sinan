@@ -826,9 +826,11 @@ export function deleteKeychainByIndex(idx: number): void {
 /* ---------------- Pairing ---------------- */
 export function issuePairingCode(
   baseUrl: string,
-  opts: { ttlDays?: number; reusable?: boolean; replace?: boolean } = {},
+  opts: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; replace?: boolean } = {},
 ): PairingInfo {
-  const ttlDays = Math.min(30, Math.max(1, Math.round(opts.ttlDays || 1)));
+  const requested = opts.ttlMinutes ?? (opts.ttlDays ?? 1) * 1440;
+  const minutes = Math.min(525600, Math.max(5, Math.round(requested)));
+  const ttlMs = minutes * 60 * 1000;
   const maxUses = opts.reusable ? 9999 : 1;
   const code = generatePairingCode();
   const now = Date.now();
@@ -838,12 +840,13 @@ export function issuePairingCode(
   if (opts.replace !== false) db.prepare('DELETE FROM pairing_codes').run();
   db.prepare(
     'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
-  ).run(code, now, now + ttlDays * 24 * 60 * 60 * 1000, maxUses);
+  ).run(code, now, now + ttlMs, maxUses);
   const cleanOrigin = baseUrl.replace(/\/$/, '');
+  const ttlText = minutes < 60 ? `${minutes} 分钟` : minutes < 1440 ? `${Math.round(minutes / 60)} 小时` : `${Math.round((minutes / 1440) * 10) / 10} 天`;
   const next: PairingInfo = {
     code,
-    ttl: opts.reusable ? `${ttlDays} 天内有效，可多次使用` : ttlDays > 1 ? `${ttlDays} 天内有效，仅一次` : '配对成功后失效',
-    expiresAt: now + ttlDays * 24 * 60 * 60 * 1000,
+    ttl: `${ttlText}内有效${opts.reusable ? '，可多次使用' : '，仅一次'}`,
+    expiresAt: now + ttlMs,
     newDevice: '',
     commands: {
       windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,

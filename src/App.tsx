@@ -1531,7 +1531,7 @@ export default function App() {
   );
 
   /* ---------------- 配对与真实探针 ---------------- */
-  const refreshPairingCode = useCallback((opts?: { ttlDays?: number; reusable?: boolean }) => {
+  const refreshPairingCode = useCallback((opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => {
     void (async () => {
       try {
         const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
@@ -1539,15 +1539,7 @@ export default function App() {
           body: JSON.stringify(opts || {}),
         });
         setPairing(next);
-        toast(
-          opts?.reusable
-            ? en
-              ? `Reusable code, valid ${opts?.ttlDays || 1} days`
-              : `已生成 ${opts?.ttlDays || 1} 天多次可用码`
-            : en
-              ? 'Pairing code updated'
-              : '配对码已更新',
-        );
+        toast(next.ttl || (en ? 'Pairing code updated' : '配对码已更新'));
       } catch (err) {
         toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
       }
