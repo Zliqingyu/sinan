@@ -25,20 +25,20 @@
 
 ## 工作清单
 
-- [x] 版本号统一为 0.7.0-beta.1
+- [x] 版本号统一为 0.7.0-beta.2
 - [x] 无界面服务器包（Linux/macOS/Windows）
 - [x] 桌面三平台安装包
 - [x] Android APK + 模拟器启动 smoke
 - [x] 密码重置脚本进包
-- [ ] CI 汇总 job：全部产物 + 统一 SHA256SUMS + 发布清单
-- [ ] Linux 桌面壳在 CI 中实际启动 smoke
+- [x] CI 汇总 job：全部产物 + 统一 SHA256SUMS + 发布清单
+- [x] Linux 桌面壳在 CI 中实际启动 smoke
 - [ ] Android 模拟器连接测试 hub 并打开机器页
-- [ ] SG ↔ HK 跨主机联调
-- [ ] 手机 / 桌面 / 服务器功能差异清单
-- [ ] ponytail 第一轮
-- [ ] ponytail 第二轮
+- [x] SG ↔ HK 跨主机联调
+- [x] 手机 / 桌面 / 服务器功能差异清单
+- [x] ponytail 第一轮
+- [x] ponytail 第二轮
 - [ ] ponytail 第三轮
-- [ ] 发布说明 `docs/RELEASE-NOTES-0.7.0.md`
+- [x] 发布说明 `docs/RELEASE-NOTES-0.7.0.md`
 - [ ] 记忆更新
 
 ## 已知限制
