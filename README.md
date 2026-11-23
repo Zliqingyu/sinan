@@ -89,7 +89,8 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 
 - **手机聊天 + 遥控**：聊天走手机，需要动电脑时切「允许执行」，命令和 agent 直接在那台机器上跑，结果流式回传。
 - **多台电脑一起操作**：`device_id` 填 `*` 就是所有在线电脑同时执行。
-- **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
+- **本机也是设备**：电脑端会把自己列进设备（本机 + 主机名），可以直接在本机发起智能体会话、读写文件、跑命令；手机端会被服务端拒绝操作 hub 所在电脑。
+- **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。「远程智能体」和「会话」合并成一个工作台，顶部菜单切换。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
 - **文件与终端**：列目录、读文件、上传下载（带进度条，走 SFTP 流式传输）、重命名、删除、改权限；终端支持多标签，带手机快捷键条。
 - **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
 - **接入远程智能体**：在设备上点「接入」，A 用 SSH 直接跑 B 上的 agent，B 不需要知道 A 的地址、不开端口、不装服务；对方没有 Node 会自动装便携版到 `~/.sinan-agent/node`。也可以在 A 的「添加设备」里填 B 显示的地址 + 配对码，由 B 主动连回来。同一台机器只有一条设备。详见 [docs/REMOTE.md](docs/REMOTE.md)。
@@ -105,7 +106,8 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **端口转发**：本地监听（`127.0.0.1:8080 → 10.8.0.34:5000`）、远端转发（在那台电脑上开端口）或 SOCKS5，经任意已配对电脑出去。
 - **跳板机**：主机配置里选另一台主机做跳板，先连跳板再转发到目标。
 - **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。
-- **MCP**：图形界面管理本地 stdio 和远程 HTTP / SSE MCP，聊天里直接调工具；手机端只显示远程；env 和请求头加密存储。
+- **MCP**：图形界面管理本地 stdio 和远程 HTTP / SSE MCP，聊天里直接调工具；支持从 Claude Code / Cursor / Gemini CLI / Codex / Magpie 的配置一键扫描导入，也能粘贴 `mcpServers` JSON、MCP URL 或 Chatbox `chatbox://mcp/install` 链接；手机端只能使用远程 HTTP / SSE，env 和请求头加密存储。
+- **Skills**：设置 → 技能，扫描 `~/.claude/skills`、`~/.agents/skills`、`~/.codex/skills` 和 Magpie 技能库；支持 GitHub 仓库 / 单个 SKILL.md、Magpie `library.json`、Markdown / JSON 文本导入，导入前预览；同名文件不覆盖（自动加后缀）。手机端只能把 Skill 导入成对话技能，不写电脑目录。
 - **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
 - **断线续传**：回答生成和连接解耦。手机切后台、网络闪断、锁屏后回到前台会自动用 `runId` 重连，补上漏掉的内容继续显示；只有点「停止」才会真正中止上游（`GET /api/chat/stream/:runId` + `POST /api/chat/runs/:runId/stop`）。
 - **BYOK**：填 Base URL + API Key，点「获取模型」选一个就能用；要用本地 Ollama 这类内网端点，启动时加 `SINAN_ALLOW_PRIVATE_PROVIDERS=1`。
