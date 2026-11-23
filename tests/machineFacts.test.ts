@@ -177,6 +177,106 @@ test('本机 machine 走本地只读采集，不依赖 devices 行', async () =>
   assert.match(String(snapshot.data.uname || ''), /Linux/);
 });
 
+test('Windows collectors parse PowerShell JSON', async () => {
+  const win = (stdout: string): import('../server/machine/facts/collectors.ts').FactRunner => ({
+    platform: 'win32',
+    async run() {
+      return { status: 'ok', stdout };
+    },
+  });
+  const system = await facts.collectSection(
+    handle,
+    machineId,
+    'system',
+    win(JSON.stringify({ Caption: 'Microsoft Windows 11 Pro', Version: '10.0.22631', BuildNumber: '22631', OSArchitecture: '64-bit' })),
+  );
+  assert.equal(system.status, 'success');
+  assert.match(String(system.data.uname), /Windows 11/);
+
+  const storage = await facts.collectSection(
+    handle,
+    machineId,
+    'storage',
+    win(JSON.stringify({ DeviceID: 'C:', Size: 1000000, FreeSpace: 400000, FileSystem: 'NTFS' })),
+  );
+  assert.equal(storage.status, 'success');
+  assert.equal((storage.data.filesystems as Array<Record<string, unknown>>)[0].mount, 'C:');
+
+  const network = await facts.collectSection(
+    handle,
+    machineId,
+    'network',
+    win(JSON.stringify({ InterfaceAlias: 'Ethernet', IPAddress: '192.0.2.10', PrefixLength: 24, AddressFamily: 'IPv4' })),
+  );
+  assert.equal(network.status, 'success');
+  assert.equal((network.data.addresses as Array<Record<string, unknown>>)[0].address, '192.0.2.10');
+
+  const services = await facts.collectSection(
+    handle,
+    machineId,
+    'services',
+    win(JSON.stringify(['Spooler', 'W32Time'])),
+  );
+  assert.deepEqual(services.data.running, ['Spooler', 'W32Time']);
+
+  const gpu = await facts.collectSection(
+    handle,
+    machineId,
+    'gpu',
+    win(JSON.stringify({ Name: 'NVIDIA RTX', AdapterRAM: 8589934592, DriverVersion: '1.2.3' })),
+  );
+  assert.equal((gpu.data.gpus as Array<Record<string, unknown>>)[0].name, 'NVIDIA RTX');
+});
+
+test('macOS collectors parse sw_vers / ifconfig / launchctl / system_profiler', async () => {
+  const outputs: Record<string, string> = {
+    'sw_vers': 'ProductName:\tmacOS\nProductVersion:\t14.5\nBuildVersion:\t23F79\n',
+    'uname -m': 'arm64\n',
+    'sysctl -n hw.memsize': '17179869184\n',
+    'sysctl -n hw.ncpu': '8\n',
+    'ifconfig -a': 'en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255\n\tinet6 fe80::1%en0 prefixlen 64 secured scopeid 0x4\n',
+    'launchctl list': 'PID\tStatus\tLabel\n123\t0\tcom.example.agent\n-\t0\tcom.example.idle\n',
+    'system_profiler SPDisplaysDataType -json': JSON.stringify({ SPDisplaysDataType: [{ sppci_model: 'Apple M2', spdisplays_vram: '8 GB' }] }),
+  };
+  const mac: import('../server/machine/facts/collectors.ts').FactRunner = {
+    platform: 'darwin',
+    async run(command) {
+      const stdout = outputs[command.trim()];
+      return stdout ? { status: 'ok', stdout } : { status: 'unsupported', stdout: '' };
+    },
+  };
+  const system = await facts.collectSection(handle, machineId, 'system', mac);
+  assert.equal(system.status, 'success');
+  assert.equal(system.data.cpuCount, 8);
+  const network = await facts.collectSection(handle, machineId, 'network', mac);
+  assert.equal((network.data.addresses as Array<Record<string, unknown>>)[0].prefix, 24);
+  const services = await facts.collectSection(handle, machineId, 'services', mac);
+  assert.deepEqual(services.data.running, ['com.example.agent']);
+  const gpu = await facts.collectSection(handle, machineId, 'gpu', mac);
+  assert.equal((gpu.data.gpus as Array<Record<string, unknown>>)[0].memory_total_mb, 8192);
+});
+
+test('未标记平台的 SSH 设备会先探测 Windows/macOS 再采集', async () => {
+  const runner: import('../server/machine/facts/collectors.ts').FactRunner = {
+    async run(command) {
+      if (command === 'uname -s') return { status: 'unsupported', stdout: '' };
+      if (command.includes('$env:OS')) return { status: 'ok', stdout: 'Windows_NT\n' };
+      return {
+        status: 'ok',
+        stdout: JSON.stringify({
+          Caption: 'Microsoft Windows Server',
+          Version: '10.0',
+          BuildNumber: '20348',
+          OSArchitecture: '64-bit',
+        }),
+      };
+    },
+  };
+  const system = await facts.collectSection(handle, machineId, 'system', runner);
+  assert.equal(system.status, 'success');
+  assert.match(String(system.data.uname), /Windows Server/);
+});
+
 test('facts 表不可用时拒绝采集和读取', async () => {
   handle.exec('DROP TABLE machine_facts');
   await assert.rejects(

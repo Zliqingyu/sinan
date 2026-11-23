@@ -118,7 +118,7 @@ resolveDevice(deviceId: string): ResolveResult
 |---|---|
 | Agent | `~/.sinan-agent/machine-id` 持久化（临时文件 + fsync + 原子 link 发布）；文件缺失才创建，损坏/不可读/写入不可验证时退回 legacy hostname 身份并明确告警，不覆盖原文件；**legacy fallback 不上报 `agentNodeId`，不登记为 strong 身份** |
 | 本机节点 | `kv_store.localMachineId`，首次生成后持久 |
-| SSH / 手动 | 本版只登记 hostname 等弱标识；系统指纹（Linux machine-id、macOS IOPlatformUUID、Windows SMBIOS UUID）留作后续独立任务 |
+| SSH / 手动 | 本版会尝试读取 Linux `/etc/machine-id` 作强指纹；macOS IOPlatformUUID、Windows SMBIOS UUID 仍留作后续任务 |
 | 旧数据 | 启动回填，幂等，不覆盖旧字段 |
 
 回填在事务中执行：收集候选标识 → 用上面的 `resolve` 规则判定 → `resolved` 才写回 `devices.machine_id`，`unresolved` 才新建机器，`needs_review` 只记录冲突、不绑定。新建机器优先用 strong 标识；只有 weak 标识时机器标记 `identity_strength=weak`，等用户确认。
@@ -169,6 +169,7 @@ CREATE INDEX IF NOT EXISTS idx_facts_machine_section
 ```
 
 - 采集器插件化：`system / storage / network / services / containers / gpu`，按平台注册。
+- 平台分支：Linux 用 coreutils/systemctl/ip；macOS 用 `sw_vers`/`ifconfig`/`launchctl`/`system_profiler`；Windows 用 PowerShell `Get-CimInstance`/`Get-NetIPAddress`/`Get-Service`。SSH 设备未标明系统时会先探测 `uname -s`，失败再试 PowerShell/cmd。
 - 只跑固定只读白名单命令，不拼接用户输入，超时 5s。
 - 调度每 6 小时；手动采集不受调度限制。
 - 保留最近 20 份；每份 `expires_ms` 默认 +6h。
@@ -426,7 +427,7 @@ server/machine/
 | 1 | 身份：machines + identifiers + devices.machine_id + 回填 + resolve | 换主机名/IP 不断历史；指纹只加标识；'' 不是机器；迁移幂等 |
 | 2 | 事件：表、风险继承、脱敏、接入、清理 | 危险操作 365 天；拒绝也记录；无终端全文 |
 | 3 | 知识：Markdown、路径安全、FTS、重建、确认 | `../` 与符号链接被拒；Agent 只能 proposed |
-| 4 | 事实：Linux 采集器、快照、调度、失败分类、详情页 | 过期状态正确；失败分类可区分 |
+| 4 | 事实：Linux/macOS/Windows 采集器、快照、调度、失败分类、详情页 | 过期状态正确；失败分类可区分 |
 | 5 | Agent：绑定、三级 Brief、四工具、知识提案 | 回答引用事实+知识+历史 |
 
 Step 5 最后做：身份、知识、事件不可靠时接入 Agent 只会放大错误。
@@ -467,7 +468,7 @@ Step 5 最后做：身份、知识、事件不可靠时接入 Agent 只会放大
 | 事件清理 | 按 occurred_ms + retention_days；尊重 retain_until；清理留审计 |
 | Step 2 状态 | Machine Events 已实现：注册表/写入/查询/去重/清理/API；独立迁移事务；不做 UI 与历史回填 |
 | Step 3 状态 | Knowledge 已实现：安全路径、原子写、frontmatter、FTS/rebuild/dirty、approve/archive/delete、编辑/新建 UI；Agent 只能 proposed |
-| Step 4 状态 | Facts 已实现：6 个 Linux 收集器、失败分类、latest_valid/latest_attempt、6h 调度、API；按 Agent 优先/SSH 回退执行固定命令 |
+| Step 4 状态 | Facts 已实现：6 个采集器，支持 Linux / macOS / Windows；失败分类、latest_valid/latest_attempt、6h 调度、API；按 Agent 优先/SSH 回退执行固定命令 |
 | Step 5 状态 | Agent 已接入：StandaloneSession.machineId、三级 Brief、machine_get/facts/knowledge_search/note_propose；未绑定机器不暴露工具，绑定后 computer_* 限制在该机器 |
 | UI 状态 | DevicesTab 设备详情 Machine 标签页：连接/事实/知识/事件 + 采集 + 事实历史/完整详情 + 知识搜索/新建/编辑/预览/通过/归档/删除 + 元数据编辑 + Agent Brief 预览 + 索引重建/事件清理/机器 purge + 未绑定手动绑定 + 身份冲突“保持分开”；设备列表有待处理收件箱和本机-only 引导；独立机器列表/合并拆分 UI 仍属 v1 非目标 |
 | 多开 | 一个 data 目录一个 Hub 进程；`.sinan.lock` 拒绝第二个进程，不同 data 目录可并行 |

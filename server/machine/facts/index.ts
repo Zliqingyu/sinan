@@ -9,12 +9,13 @@ import {
   getCollector,
   type CollectorResult,
   type CommandResult,
+  type FactPlatform,
   type FactRunner,
   type FactSection,
   type FactStatus,
 } from './collectors.ts';
 
-export type { FactSection, FactStatus } from './collectors.ts';
+export type { FactPlatform, FactSection, FactStatus } from './collectors.ts';
 
 export interface FactSnapshot {
   id: number;
@@ -76,7 +77,11 @@ function classifyExec(result: { exitCode: number | null; output: string }): Comm
     return { status: 'timeout', stdout: '', stderr: output };
   }
   if (result.exitCode === 0) return { status: 'ok', stdout: output };
-  if (/command not found|not found in \$PATH|No such file or directory/i.test(output)) {
+  if (
+    /command not found|not found in \$PATH|No such file or directory|is not recognized as an internal|The term .* is not recognized/i.test(
+      output,
+    )
+  ) {
     return { status: 'unsupported', stdout: '', stderr: output };
   }
   if (/permission denied|operation not permitted/i.test(output)) {
@@ -85,8 +90,39 @@ function classifyExec(result: { exitCode: number | null; output: string }): Comm
   return { status: 'unreachable', stdout: '', stderr: output };
 }
 
-function agentRunner(deviceId: string): FactRunner {
+const platformCache = new WeakMap<FactRunner, Promise<FactPlatform>>();
+
+async function detectPlatform(runner: FactRunner): Promise<FactPlatform> {
+  const declared = runner.platform;
+  if (declared === 'win32' || declared === 'darwin') return declared;
+  const cached = platformCache.get(runner);
+  if (cached) return cached;
+  const task = (async (): Promise<FactPlatform> => {
+    const uname = await runner.run('uname -s');
+    if (uname.status === 'ok') {
+      const text = uname.stdout.toLowerCase();
+      if (text.includes('darwin')) return 'darwin';
+      if (text.includes('linux')) return 'linux';
+      if (/mingw|cygwin|msys/.test(text)) return 'win32';
+    }
+    const ps = await runner.run('powershell -NoProfile -NonInteractive -Command "$env:OS"');
+    if (ps.status === 'ok' && /windows/i.test(ps.stdout)) return 'win32';
+    const ver = await runner.run('cmd /c ver');
+    if (ver.status === 'ok' && /windows/i.test(ver.stdout)) return 'win32';
+    return declared || 'linux';
+  })();
+  platformCache.set(runner, task);
+  return task;
+}
+
+function withPlatform(runner: FactRunner, platform: FactPlatform): FactRunner {
+  if (runner.platform === platform) return runner;
+  return { ...runner, platform };
+}
+
+function agentRunner(deviceId: string, platform: FactPlatform): FactRunner {
   return {
+    platform,
     async run(command) {
       try {
         return classifyExec(await requestAgentExec(deviceId, command, undefined, 5000));
@@ -102,8 +138,9 @@ function agentRunner(deviceId: string): FactRunner {
   };
 }
 
-function sshRunner(deviceId: string): FactRunner {
+function sshRunner(deviceId: string, platform: FactPlatform): FactRunner {
   return {
+    platform,
     async run(command) {
       try {
         return classifyExec(await sshExecCommand(deviceId, command, undefined, 5000));
@@ -122,11 +159,14 @@ function sshRunner(deviceId: string): FactRunner {
 function runnerForDevice(deviceId: string): FactRunner | null {
   const device = getDevicePublic(deviceId);
   if (!device) return null;
-  const ssh = device.keyPath ? sshRunner(device.id) : null;
+  const platform: FactPlatform =
+    device.os === 'Windows' ? 'win32' : device.os === 'macOS' ? 'darwin' : 'linux';
+  const ssh = device.keyPath ? sshRunner(device.id, platform) : null;
   if (!device.agentConnected) return ssh;
-  const agent = agentRunner(device.id);
+  const agent = agentRunner(device.id, platform);
   if (!ssh) return agent;
   return {
+    platform,
     async run(command) {
       const result = await agent.run(command);
       // Agent 通道不可达时回退 SSH；命令本身的 unsupported/permission 不重试
@@ -135,13 +175,16 @@ function runnerForDevice(deviceId: string): FactRunner | null {
   };
 }
 
-function localRunner(): FactRunner {
+function localRunner(platform: FactPlatform): FactRunner {
+  const executable = platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : '/bin/sh';
   return {
+    platform,
     run(command) {
+      const args = platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
       return new Promise<CommandResult>((resolve) => {
         execFile(
-          '/bin/sh',
-          ['-c', command],
+          executable,
+          args,
           { timeout: 5000, maxBuffer: 1024 * 1024 },
           (err, stdout, stderr) => {
             if (!err) {
@@ -156,7 +199,10 @@ function localRunner(): FactRunner {
               resolve({ status: 'timeout', stdout: '', stderr: message });
             } else if (/permission denied|operation not permitted/i.test(message)) {
               resolve({ status: 'permission', stdout: '', stderr: message });
-            } else if (String(code) === '127' || /not found/i.test(message)) {
+            } else if (
+              String(code) === '127' ||
+              /not found|is not recognized as an internal|The term .* is not recognized/i.test(message)
+            ) {
               resolve({ status: 'unsupported', stdout: '', stderr: message });
             } else {
               resolve({ status: 'unreachable', stdout: '', stderr: message });
@@ -169,7 +215,11 @@ function localRunner(): FactRunner {
 }
 
 function runnerForMachine(db: DatabaseSync, machineId: string): FactRunner | null {
-  if (machineId === getLocalMachineId(db)) return localRunner();
+  if (machineId === getLocalMachineId(db)) {
+    return localRunner(
+      process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux',
+    );
+  }
   const devices = listDevices().filter((d) => d.machineId === machineId && !d.sec?.revoked);
   const runners = devices
     .map((d) => runnerForDevice(d.id))
@@ -178,6 +228,7 @@ function runnerForMachine(db: DatabaseSync, machineId: string): FactRunner | nul
   if (runners.length === 1) return runners[0];
   // 同一台机器可能有多条连接：一条不可达时换下一条
   return {
+    platform: runners[0]?.platform || 'linux',
     async run(command) {
       let last: CommandResult = { status: 'unreachable', stdout: '', stderr: 'no connection' };
       for (const runner of runners) {
@@ -305,13 +356,14 @@ export async function collectSection(
   if (!machineExists(db, machineId)) throw new Error('machine_not_found');
   const collector = getCollector(section);
   if (!collector) throw new Error('unsupported_section');
-  const effectiveRunner =
+  const baseRunner =
     runner ||
     runnerForMachine(db, machineId) || {
       async run(): Promise<CommandResult> {
         return { status: 'unreachable', stdout: '', stderr: 'no connection' };
       },
     };
+  const effectiveRunner = withPlatform(baseRunner, await detectPlatform(baseRunner));
   let result: CollectorResult;
   try {
     result = await collector.collect(effectiveRunner);
@@ -335,13 +387,20 @@ export async function collectFacts(
   const wanted = (sections?.length ? sections : SECTION_LIST).filter((s) =>
     SECTION_LIST.includes(s),
   );
+  const baseRunner =
+    runner ||
+    runnerForMachine(db, machineId) || {
+      async run(): Promise<CommandResult> {
+        return { status: 'unreachable', stdout: '', stderr: 'no connection' };
+      },
+    };
   if (runner) {
-    return Promise.all(wanted.map((section) => collectSection(db, machineId, section, runner)));
+    return Promise.all(wanted.map((section) => collectSection(db, machineId, section, baseRunner)));
   }
   const key = `${machineId}|${wanted.join(',')}`;
   const existing = inFlightCollections.get(key);
   if (existing) return existing;
-  const task = Promise.all(wanted.map((section) => collectSection(db, machineId, section))).finally(
+  const task = Promise.all(wanted.map((section) => collectSection(db, machineId, section, baseRunner))).finally(
     () => {
       if (inFlightCollections.get(key) === task) inFlightCollections.delete(key);
     },
