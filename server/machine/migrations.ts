@@ -7,6 +7,7 @@ export const MACHINE_BACKFILL_VERSION = '2026-11-machine-02';
 export const MACHINE_EVENTS_VERSION = '2026-11-machine-03';
 export const MACHINE_FACTS_VERSION = '2026-11-machine-04';
 export const MACHINE_KNOWLEDGE_VERSION = '2026-11-machine-05';
+export const MACHINE_EXT_EXEC_VERSION = '2026-11-machine-06';
 
 export interface MachineInitStatus {
   status: 'pending' | 'ok' | 'failed';
@@ -169,6 +170,31 @@ function createSchema(db: DatabaseSync): void {
 }
 
 /**
+ * 旧版本的“扩展执行”开关只改界面、不参与执行判定。
+ * 现在判定真正生效，升级时把已有设备设为开启，避免 Agent 突然全部被禁用；
+ * 用户之后仍可在设备安全页逐台关闭。
+ */
+function enableExistingExtendedExecution(db: DatabaseSync): void {
+  const rows = db.prepare('SELECT id, data FROM devices').all() as Array<{
+    id: string;
+    data: string;
+  }>;
+  const update = db.prepare('UPDATE devices SET data = ? WHERE id = ?');
+  for (const row of rows) {
+    let data: { sec?: Record<string, unknown> };
+    try {
+      data = JSON.parse(row.data) as { sec?: Record<string, unknown> };
+    } catch {
+      continue;
+    }
+    const sec = { extExec: true, roOutside: true, revoked: false, ...(data.sec || {}) };
+    sec.extExec = true;
+    data.sec = sec;
+    update.run(JSON.stringify(data), row.id);
+  }
+}
+
+/**
  * 机器层初始化。Schema 与回填在同一个事务里：
  * 任何一步失败都会整体回滚，不留下半张表、半列或版本记录。
  * 失败不阻塞 Hub 启动，旧 Devices 功能照常。
@@ -205,6 +231,11 @@ export function runMachineMigrations(db: DatabaseSync): {
     if (!hasVersion(db, MACHINE_SCHEMA_VERSION)) {
       recordVersion(db, MACHINE_SCHEMA_VERSION);
       applied.push(MACHINE_SCHEMA_VERSION);
+    }
+    if (!hasVersion(db, MACHINE_EXT_EXEC_VERSION)) {
+      enableExistingExtendedExecution(db);
+      recordVersion(db, MACHINE_EXT_EXEC_VERSION);
+      applied.push(MACHINE_EXT_EXEC_VERSION);
     }
     // 状态写入必须与 Schema/回填同一个事务：避免 COMMIT 成功后 kv 写入失败，
     // 造成“实际已迁移但状态标 failed”的不一致。

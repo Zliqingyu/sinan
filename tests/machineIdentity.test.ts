@@ -649,3 +649,21 @@ test('SSH 隧道里的远程主机不会被并进 hub 本机', () => {
     .get('tunnel-ssh') as { machine_id: string };
   assert.notEqual(row.machine_id, localId);
 });
+
+test('升级迁移开启已有设备的扩展执行，保留其它安全设置', () => {
+  const { db } = makeDb([
+    device('legacy-exec', {
+      sec: { extExec: false, roOutside: false, revoked: false },
+    }),
+  ]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const row = db.prepare('SELECT data FROM devices WHERE id = ?').get('legacy-exec') as {
+    data: string;
+  };
+  const data = JSON.parse(row.data) as {
+    sec: { extExec: boolean; roOutside: boolean; revoked: boolean };
+  };
+  assert.equal(data.sec.extExec, true);
+  assert.equal(data.sec.roOutside, false);
+  assert.equal(data.sec.revoked, false);
+});

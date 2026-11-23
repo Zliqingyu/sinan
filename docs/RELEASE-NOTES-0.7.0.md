@@ -1,7 +1,7 @@
-# 司南 0.7.0-beta.2 发布说明
+# 司南 0.7.0-beta.3 发布说明
 
 发布日期：2026-11-24
-版本：`0.7.0-beta.2`
+版本：`0.7.0-beta.3`
 
 ## 这版是什么
 
@@ -51,7 +51,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.2-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.3-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -59,17 +59,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.2-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.3-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.2-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.3-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.2-linux-x86_64.AppImage
-./sinan-0.7.0-beta.2-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.3-linux-x86_64.AppImage
+./sinan-0.7.0-beta.3-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -77,8 +77,8 @@ chmod +x sinan-0.7.0-beta.2-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.2-linux.tar.gz
-cd sinan-server-0.7.0-beta.2
+tar -xzf sinan-server-0.7.0-beta.3-linux.tar.gz
+cd sinan-server-0.7.0-beta.3
 ./start.sh
 ```
 
@@ -94,14 +94,15 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 升级注意
 
-- 旧版 Agent（`sinan-agent-mjs 1.0.0`）没有持久强身份。升级 hub 后，请在目标电脑重新执行一次接入命令，安装 `1.1.0` Agent，才能获得强机器身份和完整 Facts / Knowledge 关联。旧 Agent 的连接不会再被误并入 hub 本机，但机器关联会保持未绑定。
-- 「扩展执行」默认关闭，且现在会真正生效。需要在设备 → 安全里手动开启，Agent 才能在这台设备上改文件或执行命令；「白名单外只读」也会真正阻断工作目录外的写入。
+- 旧版 Agent（`sinan-agent-mjs 1.0.0`）升级时，重新执行一次接入命令即可**覆盖安装**。不需要重新配对：现有设备令牌、配置和机器身份文件都会保留，安装脚本会重启旧进程使其加载新代码。
+- 「扩展执行」现在默认开启，升级时旧设备也会自动迁移为开启，避免 Agent 突然全部被禁用；之后可在设备 → 安全里逐台关闭。「白名单外只读」默认开启，仍会阻断工作目录外的写入。
+- Android debug APK 改用固定签名。以后的新 APK 可以直接覆盖安装并保留 WebView 数据和 hub 地址。**从 beta.2 或更早的临时签名版本升级需要先卸载一次**，之后不再需要。
+- Windows / macOS / Linux 桌面版重复安装会覆盖程序文件，用户数据目录保留；服务器版覆盖 `server.cjs` 与 `dist/` 即可，`data/` 和 `.env` 不动。
 - 旧数据会自动迁移；迁移失败会保留原库并标记失败，不会半迁移。
-- 服务器版升级：保留 `data/` 和 `.env`，覆盖 `server.cjs` 与 `dist/`，重启服务。
 
 ## 验证情况
 
-- 自动化测试：142 通过
+- 自动化测试：145 通过
 - `tsc --noEmit` 通过
 - CI：Android APK、Android 模拟器 smoke、Windows / macOS / Linux 桌面、服务器包、发布汇总
 - Linux 桌面壳在 CI 中实际启动
@@ -110,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 已知限制
 
-- Android 是 debug 签名；正式分发前需要 release keystore
+- Android 使用固定的公开 debug 签名，便于覆盖升级；正式分发前需要替换为私有 release keystore
 - Windows / macOS 安装包未签名；正式分发前需要代码签名证书
 - macOS 通用包、Windows / Linux 只在 CI 构建，没有在真实对应系统上长期运行
 - 没有真实手机做 LAN / Tailscale 长稳测试，Android 只做了模拟器启动 smoke

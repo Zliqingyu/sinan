@@ -358,7 +358,7 @@ export function attachAgentSocket(
         diag: sshHost?.keyPath ? '正常 · SSH + WSS 实时在线' : '正常 · WSS 实时在线',
         heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
         agents,
-        sec: { extExec: false, roOutside: true, revoked: false },
+        sec: { extExec: true, roOutside: true, revoked: false },
         endpoints: sshHost?.endpoints?.length
           ? sshHost.endpoints
           : [
@@ -860,8 +860,9 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 mkdir -p "$HOME/.sinan-agent"
-curl -fsSL "${origin}/api/agent/agent.mjs" -o "$HOME/.sinan-agent/agent.mjs"
-chmod +x "$HOME/.sinan-agent/agent.mjs"
+curl -fsSL "${origin}/api/agent/agent.mjs" -o "$HOME/.sinan-agent/agent.mjs.new"
+chmod +x "$HOME/.sinan-agent/agent.mjs.new"
+mv -f "$HOME/.sinan-agent/agent.mjs.new" "$HOME/.sinan-agent/agent.mjs"
 NODE_BIN="$(command -v node)"
 SERVICE_OK=0
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
@@ -877,7 +878,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
-  if systemctl --user daemon-reload && systemctl --user enable --now sinan-agent; then
+  if systemctl --user daemon-reload && systemctl --user enable sinan-agent && systemctl --user restart sinan-agent; then
     SERVICE_OK=1
   fi
 fi
@@ -885,9 +886,12 @@ if [ "$SERVICE_OK" = "1" ]; then
   loginctl enable-linger "$USER" >/dev/null 2>&1 || echo "[sinan-agent] tip: run 'sudo loginctl enable-linger $USER' to keep the agent after logout"
   echo "[sinan-agent] installed as a systemd user service"
 else
+  pkill -f "$HOME/.sinan-agent/agent.mjs" 2>/dev/null || true
+  sleep 1
   nohup "$NODE_BIN" "$HOME/.sinan-agent/agent.mjs" --hub "${wsUrl}" --code "${code}" >> "$HOME/.sinan-agent/agent.log" 2>&1 &
   echo "[sinan-agent] started in background; log: $HOME/.sinan-agent/agent.log"
 fi
+echo "[sinan-agent] existing pairing and machine identity were preserved"
 `;
 }
 
@@ -899,13 +903,16 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 }
 $dir = Join-Path $env:USERPROFILE ".sinan-agent"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Stop-ScheduledTask -TaskName "SinanAgent" -ErrorAction SilentlyContinue
 $script = Join-Path $dir "agent.mjs"
-Invoke-WebRequest -Uri "${origin}/api/agent/agent.mjs" -OutFile $script
+$tmp = Join-Path $dir "agent.mjs.new"
+Invoke-WebRequest -Uri "${origin}/api/agent/agent.mjs" -OutFile $tmp
+Move-Item -Force $tmp $script
 $node = (Get-Command node).Source
 $action = New-ScheduledTaskAction -Execute $node -Argument ('"' + $script + '" --hub "${wsUrl}" --code "${code}"')
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 Register-ScheduledTask -TaskName "SinanAgent" -Action $action -Trigger $trigger -Force | Out-Null
 Start-ScheduledTask -TaskName "SinanAgent"
-Write-Host "[sinan-agent] installed as a logon task; it keeps running after this window closes"
+Write-Host "[sinan-agent] installed as a logon task; existing pairing and machine identity were preserved"
 `;
 }

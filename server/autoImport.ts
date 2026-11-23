@@ -143,7 +143,7 @@ function buildDevice(c: Candidate, keyPath: string, latencyMs: number): Device {
     diag: c.source === 'ssh-config' ? 'SSH 配置自动发现' : c.source === 'tailscale' ? 'Tailscale 自动发现' : '局域网自动发现',
     heartbeat: Array(24).fill(0),
     agents: [],
-    sec: { extExec: false, roOutside: true, revoked: false },
+    sec: { extExec: true, roOutside: true, revoked: false },
     endpoints: [
       { label: 'SSH', url: `ssh://${c.host}:${c.port}`, channel: 'SSH', active: true, latencyMs },
     ],

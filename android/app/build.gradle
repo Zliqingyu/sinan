@@ -7,8 +7,8 @@ android {
         applicationId "app.sinan.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 26
-        versionName "0.7.0-beta.2"
+        versionCode 27
+        versionName "0.7.0-beta.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +16,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            // 固定 debug key：CI 每次构建签名一致，新 APK 才能覆盖安装并保留 WebView 数据。
+            storeFile file('../keystore/local-debug.p12')
+            storePassword System.getenv('DEBUG_KEYSTORE_PASSWORD')
+            keyAlias 'local-debug'
+            keyPassword System.getenv('DEBUG_KEYSTORE_PASSWORD')
+            storeType 'PKCS12'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
