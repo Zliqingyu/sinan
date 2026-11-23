@@ -111,7 +111,15 @@ export default function App() {
   const refreshLocalHost = useCallback(async () => {
     try {
       const r = await apiFetch<{
-        host?: { id: string; hostname: string; os: Device['os']; arch: string; homedir: string; workdir: string };
+        host?: {
+          id: string;
+          hostname: string;
+          os: Device['os'];
+          arch: string;
+          homedir: string;
+          workdir: string;
+          machineId?: string;
+        };
         agents: Array<{ id: string; name: string; path: string }>;
       }>('/api/system/local-host');
       setLocalAgents(r.agents || []);
@@ -127,6 +135,7 @@ export default function App() {
     arch: string;
     homedir: string;
     workdir: string;
+    machineId?: string;
   } | null>(null);
   const [appVersion, setAppVersion] = useState('0.0.0');
   const [devices, setDevices] = useState<Device[]>([]);
@@ -909,7 +918,7 @@ export default function App() {
     if (isMobile || !localHostMeta) return null;
     return {
       id: LOCAL_HOST_ID,
-      machineId: 'local',
+      machineId: localHostMeta.machineId || 'local',
       name: en ? `This PC (${localHostMeta.hostname})` : `本机 (${localHostMeta.hostname})`,
       os: localHostMeta.os,
       arch: localHostMeta.arch,

@@ -78,6 +78,11 @@ test('真实 server 启动、认证、机器 API、404 与单实例锁释放', a
       assert.ok(((await brief.json()) as { text?: string }).text);
     }
 
+    const localHost = await fetch(`${base}/api/system/local-host`, { headers });
+    assert.equal(localHost.status, 200);
+    const localBody = (await localHost.json()) as { host?: { machineId?: string } };
+    assert.match(localBody.host?.machineId || '', /^m_[0-9a-f]{32}$/);
+
     assert.equal((await fetch(`${base}/api/machines/conflicts`, { headers })).status, 200);
     assert.equal((await fetch(`${base}/api/machines/inbox`, { headers })).status, 200);
     assert.equal((await fetch(`${base}/api/machines/nope/dossier`, { headers })).status, 404);

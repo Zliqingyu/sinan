@@ -69,7 +69,7 @@ import {
   upsertStandaloneSession,
   getDbHandle,
 } from './server/db.ts';
-import { backfillUnboundDevices, keepSeparate, machineExists, resolveDevice } from './server/machine/identity.ts';
+import { backfillUnboundDevices, getLocalMachineId, keepSeparate, machineExists, resolveDevice } from './server/machine/identity.ts';
 import { collectSshFingerprint } from './server/machine/fingerprints.ts';
 import { getMachineInitStatus, isMachineLayerEnabled } from './server/machine/migrations.ts';
 import { buildMachineBrief } from './server/machine/context.ts';
@@ -2291,10 +2291,11 @@ app.get('/api/system/local-agents', requireAuth, async (_req, res) => {
 });
 
 app.get('/api/system/local-host', requireAuth, async (_req, res) => {
+  const host = { ...getLocalHostMeta(), machineId: getLocalMachineId(getDbHandle()) || '' };
   try {
-    res.json({ host: getLocalHostMeta(), agents: await listLocalAgents() });
+    res.json({ host, agents: await listLocalAgents() });
   } catch {
-    res.json({ host: getLocalHostMeta(), agents: [] });
+    res.json({ host, agents: [] });
   }
 });
 
