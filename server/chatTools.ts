@@ -10,6 +10,7 @@ import type { SseSink } from './chatRuns.ts';
 import {
   createPendingDeviceAction,
   listComputerFiles,
+  isLocalTargetId,
   listComputersSummary,
   readComputerFile,
   resolvePendingDeviceAction,
@@ -280,7 +281,7 @@ export async function executeChatTool(
     }
 
     if (name === 'computer_list_devices') {
-      const devices = listComputersSummary();
+      const devices = listComputersSummary(clientPlatform !== 'mobile');
       return finish('done', `${devices.length} 台设备`, { devices });
     }
 
@@ -289,8 +290,12 @@ export async function executeChatTool(
         const denied = denyRead(chatControlMode());
         if (denied) return finish('error', denied, { error: 'chat control mode: off' });
       }
+      const allowLocal = clientPlatform !== 'mobile';
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
-      const listing = await listComputerFiles(devId, String(args.path || '.'));
+      if (!allowLocal && isLocalTargetId(devId)) {
+        return finish('error', '手机端不支持操作本机', { error: 'Mobile client cannot target PC local host' });
+      }
+      const listing = await listComputerFiles(devId, String(args.path || '.'), allowLocal);
       const count = listing.node.dirs.length + listing.node.files.length;
       return finish('done', `${listing.deviceName} · ${count} 项`, listing);
     }
@@ -300,8 +305,12 @@ export async function executeChatTool(
         const denied = denyRead(chatControlMode());
         if (denied) return finish('error', denied, { error: 'chat control mode: off' });
       }
+      const allowLocal = clientPlatform !== 'mobile';
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
-      const file = await readComputerFile(devId, String(args.path || ''));
+      if (!allowLocal && isLocalTargetId(devId)) {
+        return finish('error', '手机端不支持读取本机', { error: 'Mobile client cannot target PC local host' });
+      }
+      const file = await readComputerFile(devId, String(args.path || ''), allowLocal);
       return finish('done', `${file.deviceName} · ${file.path}`, {
         ...file,
         content: file.content.slice(0, 8000),
@@ -309,11 +318,19 @@ export async function executeChatTool(
     }
 
     if (name === 'computer_run_command') {
+      const allowLocal = clientPlatform !== 'mobile';
       const rawTarget = (typeof args.device_id === 'string' && args.device_id.trim()) || defaultDeviceId || '';
+      if (!allowLocal && isLocalTargetId(rawTarget)) {
+        return finish('error', '手机端不支持操作本机', { error: 'Mobile client cannot target PC local host' });
+      }
       const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
       const targets = all
-        ? listComputersSummary()
-            .filter((c) => !c.revoked && (c.transport === 'wss-agent' || c.transport === 'ssh'))
+        ? listComputersSummary(allowLocal)
+            .filter(
+              (c) =>
+                !c.revoked &&
+                (c.transport === 'wss-agent' || c.transport === 'ssh' || (allowLocal && c.transport === 'local-host')),
+            )
             .map((c) => c.id)
         : [rawTarget];
       if (!targets.length) {
@@ -325,19 +342,22 @@ export async function executeChatTool(
 
       const created: PendingDeviceAction[] = [];
       for (const devId of targets) {
-        const action = createPendingDeviceAction({
-          deviceId: devId,
-          kind: 'command',
-          command: String(args.command || ''),
-          cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
-          reason: typeof args.reason === 'string' ? args.reason : undefined,
-        });
+        const action = createPendingDeviceAction(
+          {
+            deviceId: devId,
+            kind: 'command',
+            command: String(args.command || ''),
+            cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
+            reason: typeof args.reason === 'string' ? args.reason : undefined,
+          },
+          allowLocal,
+        );
         if (needsConfirmForExec(mode)) {
           created.push(action);
           collectedActions.push(action);
           writeSse(res, { type: 'device_action', action });
         } else {
-          const done = await resolvePendingDeviceAction(action.id, true);
+          const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
           collectedActions.push(done);
           writeSse(res, { type: 'device_action', action: done });
           created.push(done);
@@ -360,14 +380,18 @@ export async function executeChatTool(
     }
 
     if (name === 'computer_run_agent') {
+      const allowLocal = clientPlatform !== 'mobile';
       const agentName = String(args.agent || 'claude');
       const prompt = String(args.prompt || '');
       if (!prompt) return finish('error', '缺少 prompt', { error: 'missing prompt' });
       const rawTarget = (typeof args.device_id === 'string' && args.device_id.trim()) || defaultDeviceId || '';
+      if (!allowLocal && isLocalTargetId(rawTarget)) {
+        return finish('error', '手机端不支持调用本机智能体', { error: 'Mobile client cannot target PC local host' });
+      }
       const all = rawTarget === '*' || rawTarget.toLowerCase() === 'all';
       const targets = all
-        ? listComputersSummary()
-            .filter((c) => !c.revoked && c.transport === 'wss-agent')
+        ? listComputersSummary(allowLocal)
+            .filter((c) => !c.revoked && (c.transport === 'wss-agent' || (allowLocal && c.transport === 'local-host')))
             .map((c) => c.id)
         : [rawTarget];
       if (!targets.length) {
@@ -379,20 +403,23 @@ export async function executeChatTool(
 
       const created: PendingDeviceAction[] = [];
       for (const devId of targets) {
-        const action = createPendingDeviceAction({
-          deviceId: devId,
-          kind: 'run_agent',
-          agent: agentName,
-          command: prompt,
-          cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
-          reason: typeof args.reason === 'string' ? args.reason : undefined,
-        });
+        const action = createPendingDeviceAction(
+          {
+            deviceId: devId,
+            kind: 'run_agent',
+            agent: agentName,
+            command: prompt,
+            cwd: typeof args.cwd === 'string' ? args.cwd : undefined,
+            reason: typeof args.reason === 'string' ? args.reason : undefined,
+          },
+          allowLocal,
+        );
         if (needsConfirmForExec(mode)) {
           created.push(action);
           collectedActions.push(action);
           writeSse(res, { type: 'device_action', action });
         } else {
-          const done = await resolvePendingDeviceAction(action.id, true);
+          const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
           collectedActions.push(done);
           writeSse(res, { type: 'device_action', action: done });
           created.push(done);
@@ -415,17 +442,24 @@ export async function executeChatTool(
     }
 
     if (name === 'computer_write_file') {
+      const allowLocal = clientPlatform !== 'mobile';
       const mode = chatControlMode();
       const denied = denyWrite(mode);
       if (denied) return finish('error', denied, { error: `chat control mode: ${mode}` });
       const devId = typeof args.device_id === 'string' && args.device_id ? args.device_id : defaultDeviceId;
-      const action = createPendingDeviceAction({
-        deviceId: devId,
-        kind: 'write_file',
-        path: String(args.path || ''),
-        content: String(args.content || ''),
-        reason: typeof args.reason === 'string' ? args.reason : undefined,
-      });
+      if (!allowLocal && isLocalTargetId(devId)) {
+        return finish('error', '手机端不支持写入本机', { error: 'Mobile client cannot target PC local host' });
+      }
+      const action = createPendingDeviceAction(
+        {
+          deviceId: devId,
+          kind: 'write_file',
+          path: String(args.path || ''),
+          content: String(args.content || ''),
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+        },
+        allowLocal,
+      );
       if (needsConfirmForWrite(mode)) {
         collectedActions.push(action);
         writeSse(res, { type: 'device_action', action });
@@ -436,7 +470,7 @@ export async function executeChatTool(
           instruction: 'An approval card is shown. Explain the file edit and ask the user to confirm.',
         });
       }
-      const done = await resolvePendingDeviceAction(action.id, true);
+      const done = await resolvePendingDeviceAction(action.id, true, allowLocal);
       collectedActions.push(done);
       writeSse(res, { type: 'device_action', action: done });
       return finish(

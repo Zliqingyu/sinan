@@ -163,7 +163,7 @@ export function buildToolSpecs(opts: {
         parameters: {
           type: 'object',
           properties: {
-            device_id: { type: 'string', description: 'Device id/name, or * for all online computers. Omit to use the session default.' },
+            device_id: { type: 'string', description: 'Device id/name (or "__local__" for this PC on desktop), or * for all online computers. Omit to use the session default.' },
             command: { type: 'string', description: 'Shell command to execute.' },
             cwd: { type: 'string', description: 'Optional working directory.' },
             reason: { type: 'string', description: 'Why this command is needed.' },
@@ -174,12 +174,16 @@ export function buildToolSpecs(opts: {
       {
         name: 'computer_run_agent',
         description:
-          'Run a coding agent installed on a connected computer (claude / codex / gemini / pi) with a prompt, and return its final output. Always creates an approval card first; the agent runs on the user\'s machine with their permissions.',
+          'Run a coding agent installed on a connected computer or on this PC (device_id="__local__" on desktop) with a prompt, and return its final output. The agent runs on the user\'s machine with their permissions.',
         parameters: {
           type: 'object',
           properties: {
-            device_id: { type: 'string', description: 'Device id/name, or * for all online computers (WSS only). Omit to use the session default.' },
-            agent: { type: 'string', enum: ['claude', 'codex', 'gemini', 'pi'], description: 'Which CLI agent to run.' },
+            device_id: { type: 'string', description: 'Device id/name (or "__local__" for this PC on desktop), or * for all online computers. Omit to use the session default.' },
+            agent: {
+              type: 'string',
+              enum: ['claude', 'pi', 'codex', 'gemini', 'opencode', 'grok', 'kimi', 'copilot', 'dsh', 'omp', 'agy', 'mcode', 'hermes'],
+              description: 'Which CLI agent to run.',
+            },
             prompt: { type: 'string', description: 'Instruction for that agent.' },
             cwd: { type: 'string', description: 'Optional working directory on that computer.' },
             reason: { type: 'string', description: 'Why this is needed.' },
