@@ -55,6 +55,7 @@ import type {
   StandaloneMessage,
   StandaloneSession,
 } from '../types/sinan';
+import { useIsMobileClient } from '../utils/platform';
 
 interface StandaloneTabProps {
   lang: Lang;
@@ -167,6 +168,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onToast,
 }) => {
   const en = lang === 'en';
+  const isMobile = useIsMobileClient();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState('');

@@ -33,7 +33,7 @@ import { installAgentOverSsh } from './server/agentInstall.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
 import { generateSshKey, inspectPrivateKey } from './server/sshKeys.ts';
-import { handleLocalAgentStream, listLocalAgents } from './server/localAgentChat.ts';
+import { getLocalHostMeta, handleLocalAgentStream, listLocalAgents } from './server/localAgentChat.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -1618,6 +1618,14 @@ app.get('/api/system/local-agents', requireAuth, async (_req, res) => {
   }
 });
 
+app.get('/api/system/local-host', requireAuth, async (_req, res) => {
+  try {
+    res.json({ host: getLocalHostMeta(), agents: await listLocalAgents() });
+  } catch {
+    res.json({ host: getLocalHostMeta(), agents: [] });
+  }
+});
+
 app.post('/api/local-agent/stream', requireAuth, (req, res) => {
   void handleLocalAgentStream(req, res);
 });
@@ -1646,8 +1654,11 @@ app.post('/api/chat/device-action', requireAuth, async (req, res) => {
     res.status(400).json({ error: 'Missing actionId' });
     return;
   }
+  const hdrPlatform = String(req.headers['x-sinan-platform'] || '').toLowerCase();
+  const bodyPlatform = String(req.body?.clientPlatform || '').toLowerCase();
+  const allowLocalHost = hdrPlatform !== 'mobile' && bodyPlatform !== 'mobile';
   try {
-    const updated = await resolvePendingDeviceAction(actionId, approve);
+    const updated = await resolvePendingDeviceAction(actionId, approve, allowLocalHost);
     res.json(updated);
   } catch (err) {
     res.status(404).json({ error: err instanceof Error ? err.message : 'Action failed' });

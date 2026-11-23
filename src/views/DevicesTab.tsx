@@ -32,9 +32,18 @@ import {
 } from '../components/UiPrimitives';
 import { XtermTerminal } from '../components/XtermTerminal';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
-import type { AuditEntry, Device, DirNode, PairingInfo, RouteState, SinanSession, SnippetItem } from '../types/sinan';
+import type {
+  AppPrefs,
+  AuditEntry,
+  Device,
+  DirNode,
+  PairingInfo,
+  RouteState,
+  SinanSession,
+  SnippetItem,
+} from '../types/sinan';
 import { apiFetch, getAuthToken } from '../utils/apiClient';
-import { CLI_AGENTS } from '../data/cliAgents';
+import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
 import { AddDeviceView } from './device/AddDeviceView';
 
 interface DevicesTabProps {
@@ -45,6 +54,8 @@ interface DevicesTabProps {
   audits: AuditEntry[];
   pairing: PairingInfo;
   snippets?: SnippetItem[];
+  prefs?: AppPrefs;
+  isMobile?: boolean;
   channelFilter: string;
   onChangeChannelFilter: (ch: string) => void;
   onNavigate: (r: RouteState) => void;
@@ -54,6 +65,8 @@ interface DevicesTabProps {
   onCopy: (text: string, msg?: string) => void;
   onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
   enabledAgents?: string[];
+  onRefreshLocalHost?: () => Promise<void> | void;
+  onCreateLocalChat?: (agentId: string, initialPrompt?: string) => void;
   onProbeDevice?: (id: string) => Promise<{ ok: boolean; latencyMs: number; error?: string; mode?: string }>;
   onUpdateDevice: (id: string, updater: (d: Device) => Device) => void;
   onRemoveDevice: (id: string) => void;
@@ -173,6 +186,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   audits,
   pairing,
   snippets = [],
+  prefs,
+  isMobile: _isMobile,
   channelFilter,
   onChangeChannelFilter,
   onNavigate,
@@ -182,6 +197,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onCopy,
   onRefreshPairingCode,
   enabledAgents = ['claude', 'pi', 'codex', 'gemini'],
+  onRefreshLocalHost,
+  onCreateLocalChat,
   onProbeDevice,
   onUpdateDevice,
   onRemoveDevice,
@@ -254,6 +271,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [pairMinutes, setPairMinutes] = useState(10080);
   const [pairReusable, setPairReusable] = useState(true);
   const [pairCustomHours, setPairCustomHours] = useState('24');
+
   const [termTabs, setTermTabs] = useState<string[]>([]);
   const [activeTermId, setActiveTermId] = useState('');
   const [termPickerOpen, setTermPickerOpen] = useState(false);
@@ -328,6 +346,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       route.view === 'detail' &&
       route.section === 'files' &&
       currentDevice &&
+      currentDevice.id !== LOCAL_HOST_ID &&
       (currentDevice.agentConnected || currentDevice.isReal || currentDevice.manual)
     ) {
       void loadRemoteDir(currentDevice.id, remotePathMap[currentDevice.id] || '.');
@@ -336,7 +355,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   }, [route.view, route.view === 'detail' ? route.section : '', currentDevice?.id]);
 
   useEffect(() => {
-    if (!agentSessModal) return;
+    if (!agentSessModal || agentSessModal.devId === LOCAL_HOST_ID) return;
     if (!['claude', 'pi', 'codex'].includes(agentSessAgentId)) return;
     let active = true;
     void apiFetch<{ sessions: Array<{ id: string; project: string; mtime: number; preview?: string }> }>(
@@ -370,7 +389,12 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     if (!currentDevice) return;
     setAgentsScanBusy(true);
     try {
-      await apiFetch(`/api/devices/${encodeURIComponent(currentDevice.id)}/scan-agents`, { method: 'POST' });
+      if (currentDevice.id === LOCAL_HOST_ID) {
+        await onRefreshLocalHost?.();
+        onToast(en ? 'Local agents refreshed' : '已重新扫描本机智能体');
+      } else {
+        await apiFetch(`/api/devices/${encodeURIComponent(currentDevice.id)}/scan-agents`, { method: 'POST' });
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'scan failed', 'err');
     } finally {
@@ -551,11 +575,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   /* ---------------- 3. Device Detail View ---------------- */
   if (route.view === 'detail' && currentDevice) {
     const dev = currentDevice;
+    const isLocalHost = dev.id === LOCAL_HOST_ID;
+    const devEnabledAgents = prefs ? getEnabledAgentsForDevice(prefs, dev.id) : enabledAgents;
     const off = dev.status === 'offline';
     const section = route.section || 'over';
     const devAudits = audits.filter((a) => a.dev === dev.name).slice(0, 4);
     const devSessions = sessions.filter((s) => s.device === dev.id);
-    const useRemoteFs = Boolean(dev.agentConnected || dev.isReal || dev.manual);
+    const useRemoteFs = !isLocalHost && Boolean(dev.agentConnected || dev.isReal || dev.manual);
 
     const fileIndices = filePathMap[dev.id] || [];
     const getNode = (): DirNode | null => {
@@ -647,38 +673,62 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
 
             <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => onNavigate({ tab: 'devices', view: 'term', id: dev.id })}
-                className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
-                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-              >
-                <Terminal className="w-4 h-4" />
-                <span>{en ? 'Terminal' : 'SSH 终端'}</span>
-              </button>
-              {!dev.agentConnected && (
+              {isLocalHost ? (
                 <button
                   type="button"
-                  disabled={off || joiningAgent}
-                  onClick={() => void joinAgentOverSsh()}
-                  className="min-h-[44px] px-3.5 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                  style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                  onClick={() => {
+                    if (onCreateLocalChat) {
+                      const firstId =
+                        CLI_AGENTS.find((a) => a.name === dev.agents[0]?.name)?.id ||
+                        devEnabledAgents[0] ||
+                        'claude';
+                      onCreateLocalChat(firstId, '');
+                    } else {
+                      openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code');
+                    }
+                  }}
+                  className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
+                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>{joiningAgent ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}</span>
+                  <Terminal className="w-4 h-4" />
+                  <span>{en ? 'Open Local Chat' : '发起本机会话'}</span>
                 </button>
-              )}
-              {dev.agentConnected && (
-                <button
-                  type="button"
-                  disabled={off}
-                  onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
-                  className="min-h-[44px] px-3.5 rounded-xl border font-medium text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{en ? 'New Session' : '新会话'}</span>
-                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate({ tab: 'devices', view: 'term', id: dev.id })}
+                    className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
+                    style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                  >
+                    <Terminal className="w-4 h-4" />
+                    <span>{en ? 'Terminal' : 'SSH 终端'}</span>
+                  </button>
+                  {!dev.agentConnected && (
+                    <button
+                      type="button"
+                      disabled={off || joiningAgent}
+                      onClick={() => void joinAgentOverSsh()}
+                      className="min-h-[44px] px-3.5 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                      style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{joiningAgent ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}</span>
+                    </button>
+                  )}
+                  {dev.agentConnected && (
+                    <button
+                      type="button"
+                      disabled={off}
+                      onClick={() => openAgentSessionModal(dev, dev.agents[0]?.name || 'Claude Code')}
+                      className="min-h-[44px] px-3.5 rounded-xl border font-medium text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                      style={{ borderColor: 'var(--divider)', background: 'var(--input)', color: 'var(--fg)' }}
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{en ? 'New Session' : '新会话'}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -802,12 +852,14 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           {section === 'agents' && (() => {
             const installedNames = new Set((dev.agents || []).map((a) => a.name));
             const installable = new Set(['claude', 'codex', 'gemini', 'opencode', 'copilot']);
-            const canInstallOverSsh = Boolean(dev.manual && !dev.agentConnected && !off);
+            const canInstallOverSsh = Boolean(!isLocalHost && dev.manual && !dev.agentConnected && !off);
             return (
               <div className="rounded-2xl border" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
                 <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
-                    {en ? 'Agents on this computer' : '这台电脑上的 Agent'}
+                    {isLocalHost
+                      ? (en ? 'Local agents on this PC' : '本机已启用的智能体')
+                      : (en ? 'Agents on this computer' : '这台电脑上的 Agent')}
                   </span>
                   <button
                     type="button"
@@ -839,7 +891,20 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       >
                         {en ? 'Installed' : '已安装'}
                       </span>
-                      {dev.agentConnected ? (
+                      {isLocalHost ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matchedId = CLI_AGENTS.find((c) => c.name === a.name)?.id || 'claude';
+                            if (onCreateLocalChat) onCreateLocalChat(matchedId, '');
+                            else openAgentSessionModal(dev, a.name);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium shrink-0 cursor-pointer"
+                          style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                        >
+                          {en ? 'Chat' : '去对话'}
+                        </button>
+                      ) : dev.agentConnected ? (
                         <button
                           type="button"
                           disabled={off}
@@ -856,7 +921,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       )}
                     </div>
                   ))}
-                  {CLI_AGENTS.filter((a) => enabledAgents.includes(a.id) && a.runnable && !installedNames.has(a.name)).map(
+                  {!isLocalHost && CLI_AGENTS.filter((a) => devEnabledAgents.includes(a.id) && a.runnable && !installedNames.has(a.name)).map(
                     (a) => {
                       const busy = installingAgent === a.id;
                       const canInstall = canInstallOverSsh && installable.has(a.id);
@@ -984,7 +1049,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </div>
           )}
 
-          {section === 'sessions' && dev.agentConnected && (
+          {section === 'sessions' && dev.agentConnected && !isLocalHost && (
             <div className="mt-3 rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
@@ -1112,7 +1177,29 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
           {section === 'files' && (
             <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-              {useRemoteFs ? (
+              {isLocalHost ? (
+                <div className="space-y-2.5 py-2">
+                  <div className="text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {en ? 'Local Workspaces' : '本机工作目录'}
+                  </div>
+                  <div className="space-y-1.5">
+                    {dev.workdirs.map((w) => (
+                      <div
+                        key={w}
+                        className="px-3 py-2 rounded-xl border font-mono-tabular text-[12px] truncate"
+                        style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                      >
+                        {w}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[12px] m-0" style={{ color: 'var(--fg-3)' }}>
+                    {en
+                      ? 'You can ask Chat or a local agent directly to inspect or edit files on this PC.'
+                      : '可在「会话」中直接让模型或本机智能体读写当前电脑的目录和文件。'}
+                  </p>
+                </div>
+              ) : useRemoteFs ? (
                 <>
                   <input
                     ref={uploadInputRef}
@@ -1548,6 +1635,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           )}
 
           {section === 'sec' && (
+            isLocalHost ? (
+              <div className="rounded-2xl border p-4 text-[13px]" style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}>
+                {en
+                  ? 'This is the local Hub host. Permissions follow the current desktop user and Chat Control settings.'
+                  : '这是当前运行的司南本机节点，权限受当前系统账户和「会话控制模式」约束，不支持从远程列表吊销或移除。'}
+              </div>
+            ) : (
             <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -1652,6 +1746,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
+            )
           )}
           </div>
         </div>
@@ -1752,7 +1847,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
                 style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               >
-                {CLI_AGENTS.filter((a) => a.runnable && enabledAgents.includes(a.id)).map((a) => (
+                {CLI_AGENTS.filter((a) => a.runnable && devEnabledAgents.includes(a.id)).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
@@ -2492,8 +2587,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <button type="button" onClick={() => onRefreshPairingCode()} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
                         {en ? 'Refresh' : '刷新'}
                       </button>
-                      <button type="button" onClick={() => setPairSheetOpen(true)} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
-                        {en ? 'Options' : '有效期'}
+                      <button type="button" onClick={() => onRefreshPairingCode({ ttlDays: 7, reusable: true })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
+                        {en ? '7-day' : '7 天码'}
                       </button>
                     </div>
                     <div className="pl-7 space-y-1">
@@ -2524,7 +2619,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   <div className="px-3 py-2.5 flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>3</span>
                     <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-                      {en ? 'Model API (Chat only)' : '模型 API（只有 Chat 需要）'}
+                      {en ? 'Model API (Chat only)' : '模型 API（只有会话需要）'}
                     </span>
                     <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'providers' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
                       {en ? 'Open' : '去设置'}
@@ -2543,7 +2638,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 </div>
 
                 <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'Then use it from Chat.' : '配对后去 Chat 里用它。'}
+                  {en ? 'Then use it from Chat.' : '配对后去会话里用它。'}
                 </div>
               </div>
             ) : (

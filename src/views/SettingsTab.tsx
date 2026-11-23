@@ -4,6 +4,7 @@ import {
   Bell,
   ArrowLeftRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Cpu,
@@ -46,6 +47,7 @@ import type {
   VaultKind,
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
+import { useIsMobileClient } from '../utils/platform';
 import { ChannelsView } from './settings/ChannelsView';
 import { McpServersView } from './McpServersView';
 import { SkillsView } from './SkillsView';
@@ -54,7 +56,7 @@ import type { ManualHostInput, NetworkDiscovery } from './settings/hostTypes';
 import { VaultView } from './settings/VaultView';
 import { apiFetch, getHubBase, openExternal } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
-import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS } from '../data/cliAgents';
+import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS, getEnabledAgentsForDevice } from '../data/cliAgents';
 
 function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
   if (!latest) return false;
@@ -80,6 +82,8 @@ interface SettingsTabProps {
   route: Extract<RouteState, { tab: 'settings' }>;
   devices: Device[];
   sessions: SinanSession[];
+  localAgents?: Array<{ id: string; name: string; path: string }>;
+  onRefreshLocalAgents?: () => Promise<void> | void;
   audits: AuditEntry[];
   keychain: KeychainItem[];
   pfRules: PortForwardRule[];
@@ -235,6 +239,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   route,
   devices,
   sessions,
+  localAgents = [],
+  onRefreshLocalAgents,
   audits,
   keychain,
   pfRules,
@@ -310,6 +316,10 @@ const [backupBusy, setBackupBusy] = useState(false);
 const [backupErr, setBackupErr] = useState('');
 const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [prefsSheetOpen, setPrefsSheetOpen] = useState(false);
+  const isMobile = useIsMobileClient();
+  const [showAllAgents, setShowAllAgents] = useState(false);
+  const [selectedAgentDevId, setSelectedAgentDevId] = useState<string>('__default__');
+  const [localAgentsRefreshing, setLocalAgentsRefreshing] = useState(false);
   const [activeSessSheetOpen, setActiveSessSheetOpen] = useState(false);
   const [presetsSheetOpen, setPresetsSheetOpen] = useState(false);
   const [presetEditOpen, setPresetEditOpen] = useState(false);
@@ -421,6 +431,268 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   /* ---------------- 1.2 Skills ---------------- */
   if (route.view === 'skills') {
     return <SkillsView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
+
+  /* ---------------- 1.3 Manage Agents (Global Default & Per-Device) ---------------- */
+  if (route.view === 'agents') {
+    const activeDevValid =
+      selectedAgentDevId === '__default__' || devices.some((d) => d.id === selectedAgentDevId);
+    const curTargetId = activeDevValid ? selectedAgentDevId : '__default__';
+    const hasOverride =
+      curTargetId !== '__default__' && Boolean(prefs.enabledAgentsByDevice?.[curTargetId]);
+    const enabledList =
+      curTargetId === '__default__'
+        ? prefs.enabledAgents || DEFAULT_ENABLED_AGENTS
+        : getEnabledAgentsForDevice(prefs, curTargetId);
+    const enabledSet = new Set(enabledList);
+    const defaultSet = new Set(DEFAULT_ENABLED_AGENTS);
+    const primaryAgents = CLI_AGENTS.filter((a) => defaultSet.has(a.id) || enabledSet.has(a.id));
+    const extraCount = CLI_AGENTS.length - primaryAgents.length;
+    const visibleAgents = showAllAgents ? CLI_AGENTS : primaryAgents;
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader
+          title={en ? 'Manage Agents' : '管理智能体'}
+          lang={lang}
+          onBack={onBack}
+        />
+        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
+          <div className="max-w-3xl mx-auto w-full space-y-3">
+            <div className="flex items-center gap-2">
+              <select
+                aria-label={en ? 'Target device' : '选择设备'}
+                value={curTargetId}
+                onChange={(e) => setSelectedAgentDevId(e.target.value)}
+                className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border text-[13.5px]"
+                style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              >
+                <option value="__default__">{en ? 'Default (all devices)' : '默认（所有设备）'}</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              {hasOverride && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMap = { ...(prefs.enabledAgentsByDevice || {}) };
+                    delete nextMap[curTargetId];
+                    onUpdatePrefs({ enabledAgentsByDevice: nextMap });
+                    onToast(en ? 'Reset to default' : '已恢复使用默认配置');
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border text-[12.5px] font-medium shrink-0 cursor-pointer"
+                  style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--accent)' }}
+                >
+                  {en ? 'Reset' : '恢复默认'}
+                </button>
+              )}
+            </div>
+
+            <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              {visibleAgents.map((a) => {
+                const enabled = enabledSet.has(a.id);
+                return (
+                  <div key={a.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] truncate" style={{ color: 'var(--fg)' }}>
+                        {a.name}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+                        {a.id}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={enabled}
+                      label={a.name}
+                      onChange={(next) => {
+                        const set = next
+                          ? [...new Set([...enabledList, a.id])]
+                          : enabledList.filter((x) => x !== a.id);
+                        if (!set.length) {
+                          onToast(en ? 'Keep at least one agent' : '至少保留一个智能体');
+                          return;
+                        }
+                        if (curTargetId === '__default__') {
+                          onUpdatePrefs({ enabledAgents: set });
+                        } else {
+                          onUpdatePrefs({
+                            enabledAgentsByDevice: {
+                              ...(prefs.enabledAgentsByDevice || {}),
+                              [curTargetId]: set,
+                            },
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {extraCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllAgents((v) => !v)}
+                className="w-full h-10 rounded-xl border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'var(--raised)',
+                  borderColor: 'var(--divider)',
+                  color: 'var(--fg-2)',
+                }}
+              >
+                <span>
+                  {showAllAgents
+                    ? (en ? 'Show less' : '收起')
+                    : (en ? `Show more (${extraCount})` : `显示更多 (${extraCount})`)}
+                </span>
+                <ChevronDown
+                  className="w-4 h-4 transition-transform"
+                  style={{ transform: showAllAgents ? 'rotate(180deg)' : undefined }}
+                />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 1.35 Manage Local Agents (PC Only) ---------------- */
+  if (route.view === 'local-agents') {
+    const installedMap = new Map(localAgents.map((a) => [a.id, a]));
+    const activeLocal = prefs.localEnabledAgents?.length
+      ? prefs.localEnabledAgents
+      : localAgents.length
+        ? localAgents.map((a) => a.id)
+        : DEFAULT_ENABLED_AGENTS;
+    const activeLocalSet = new Set(activeLocal);
+    const defaultSet = new Set(DEFAULT_ENABLED_AGENTS);
+    const primaryLocal = CLI_AGENTS.filter(
+      (a) => installedMap.has(a.id) || defaultSet.has(a.id) || activeLocalSet.has(a.id),
+    );
+    const extraLocalCount = CLI_AGENTS.length - primaryLocal.length;
+    const visibleLocal = showAllAgents ? CLI_AGENTS : primaryLocal;
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader
+          title={en ? 'Manage Local Agents' : '管理本地智能体'}
+          lang={lang}
+          onBack={onBack}
+          right={
+            !isMobile && onRefreshLocalAgents ? (
+              <button
+                type="button"
+                disabled={localAgentsRefreshing}
+                onClick={() => {
+                  setLocalAgentsRefreshing(true);
+                  void Promise.resolve(onRefreshLocalAgents())
+                    .then(() => onToast(en ? 'Scanned local CLIs' : '已重新扫描本机 CLI'))
+                    .finally(() => setLocalAgentsRefreshing(false));
+                }}
+                aria-label={en ? 'Rescan' : '重新扫描'}
+                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-45"
+                style={{ color: 'var(--accent)' }}
+              >
+                <RefreshCw className={`w-[19px] h-[19px] ${localAgentsRefreshing ? 'sn-spin' : ''}`} />
+              </button>
+            ) : undefined
+          }
+        />
+        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
+          <div className="max-w-3xl mx-auto w-full space-y-3">
+            {isMobile ? (
+              <div
+                className="rounded-2xl border p-4 text-[13px]"
+                style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+              >
+                {en
+                  ? 'Local agents only run when Sinan is opened on your PC desktop.'
+                  : '本地智能体仅在电脑端（PC）管理与调用，手机端默认已隔离。'}
+              </div>
+            ) : (
+              <>
+                <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+                  {visibleLocal.map((a) => {
+                    const installed = installedMap.get(a.id);
+                    const enabled = activeLocalSet.has(a.id);
+                    return (
+                      <div key={a.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[14px] truncate" style={{ color: 'var(--fg)' }}>
+                              {a.name}
+                            </span>
+                            {installed ? (
+                              <span
+                                className="px-1.5 py-0.5 rounded font-mono-tabular text-[10.5px] shrink-0"
+                                style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}
+                              >
+                                {en ? 'Installed' : '已装'}
+                              </span>
+                            ) : (
+                              <span
+                                className="px-1.5 py-0.5 rounded font-mono-tabular text-[10.5px] shrink-0"
+                                style={{ background: 'var(--input)', color: 'var(--fg-3)' }}
+                              >
+                                {en ? 'Missing' : '未装'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono-tabular truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                            {installed ? installed.path : a.id}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={enabled}
+                          label={a.name}
+                          onChange={(next) => {
+                            const set = next
+                              ? [...new Set([...activeLocal, a.id])]
+                              : activeLocal.filter((x) => x !== a.id);
+                            if (!set.length) {
+                              onToast(en ? 'Keep at least one agent' : '至少保留一个本地智能体');
+                              return;
+                            }
+                            onUpdatePrefs({ localEnabledAgents: set });
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {extraLocalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllAgents((v) => !v)}
+                    className="w-full h-10 rounded-xl border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{
+                      background: 'var(--raised)',
+                      borderColor: 'var(--divider)',
+                      color: 'var(--fg-2)',
+                    }}
+                  >
+                    <span>
+                      {showAllAgents
+                        ? (en ? 'Show less' : '收起')
+                        : (en ? `Show more (${extraLocalCount})` : `显示更多 (${extraLocalCount})`)}
+                    </span>
+                    <ChevronDown
+                      className="w-4 h-4 transition-transform"
+                      style={{ transform: showAllAgents ? 'rotate(180deg)' : undefined }}
+                    />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   /* ---------------- 1. API & Models ---------------- */
@@ -637,37 +909,40 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
 
         {/* Agents */}
         <div className="text-[12px] font-semibold mt-4 mb-1.5 px-1" style={{ color: 'var(--fg-2)' }}>
-          Agents
+          {en ? 'Agents' : '智能体'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-          {CLI_AGENTS.map((a) => {
-            const enabled = (prefs.enabledAgents || DEFAULT_ENABLED_AGENTS).includes(a.id);
-            return (
-              <div key={a.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] truncate" style={{ color: 'var(--fg)' }}>
-                    {a.name}
-                  </div>
-                  <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
-                    {a.id}
-                  </div>
-                </div>
-                <ToggleSwitch
-                  checked={enabled}
-                  label={a.name}
-                  onChange={(next) => {
-                    const cur = prefs.enabledAgents || DEFAULT_ENABLED_AGENTS;
-                    const set = next ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id);
-                    if (!set.length) {
-                      onToast(en ? 'Keep at least one agent' : '至少保留一个 Agent');
-                      return;
-                    }
-                    onUpdatePrefs({ enabledAgents: set });
-                  }}
-                />
+          <button
+            type="button"
+            onClick={() => onNavigate({ tab: 'settings', view: 'agents' })}
+            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+          >
+            <Terminal className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'Manage Agents' : '管理智能体'}
+            </div>
+            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
+              {(prefs.enabledAgents || DEFAULT_ENABLED_AGENTS).length} / {CLI_AGENTS.length}
+            </span>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
+
+          {!isMobile && (
+            <button
+              type="button"
+              onClick={() => onNavigate({ tab: 'settings', view: 'local-agents' })}
+              className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+            >
+              <Cpu className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+              <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {en ? 'Manage Local Agents' : '管理本地智能体'}
               </div>
-            );
-          })}
+              <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
+                {localAgents.length} {en ? 'installed' : '已装'}
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+            </button>
+          )}
         </div>
 
         {/* Termius-style Vault */}

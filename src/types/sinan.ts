@@ -1,5 +1,7 @@
 export type TabId = 'devices' | 'sinan' | 'chat' | 'settings';
 
+export type WorkspaceMode = 'agents' | 'chat';
+
 export type DeviceChannel =
   | 'LAN'
   | 'Tunnel'
@@ -393,6 +395,10 @@ export interface AppPrefs {
   autoRotateChat?: boolean;
   /** 界面上展示/可选用的 CLI，默认 claude/pi/codex/gemini */
   enabledAgents?: string[];
+  /** 按设备单独配置的启用智能体 */
+  enabledAgentsByDevice?: Record<string, string[]>;
+  /** 电脑端本机启用的本地智能体 */
+  localEnabledAgents?: string[];
 }
 
 export type VaultKind = 'hosts' | 'keychain' | 'pf' | 'snippets' | 'known' | 'logs';
@@ -412,6 +418,8 @@ export type RouteState =
   | { tab: 'settings'; view: 'channels' }
   | { tab: 'settings'; view: 'mcp' }
   | { tab: 'settings'; view: 'skills' }
+  | { tab: 'settings'; view: 'agents' }
+  | { tab: 'settings'; view: 'local-agents' }
   | { tab: 'settings'; view: 'vault'; kind: VaultKind };
 
 export interface SkillItem {

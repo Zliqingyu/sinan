@@ -11,7 +11,9 @@ import {
   Copy,
   Download,
   FolderOpen,
+  Globe,
   Maximize2,
+  MessagesSquare,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -26,18 +28,43 @@ import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
 import { AppHeader } from '../components/UiPrimitives';
 import { QUICK_PROMPTS } from '../data/mockData';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
-import type { AgentDef, AuditEntry, Device, RouteState, SinanSession } from '../types/sinan';
+import type {
+  AgentDef,
+  ApiProviderConfig,
+  AppPrefs,
+  AuditEntry,
+  Device,
+  RouteState,
+  SinanSession,
+  StandaloneSession,
+  WorkspaceMode,
+} from '../types/sinan';
+import { LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
+import { useIsMobileClient } from '../utils/platform';
 
 interface SinanTabProps {
   lang: Lang;
   route: Extract<RouteState, { tab: 'sinan' }>;
+  workspaceMode: WorkspaceMode;
+  onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
+  chatEnabled?: boolean;
   devices: Device[];
   agents: AgentDef[];
   sessions: SinanSession[];
   audits: AuditEntry[];
+  prefs?: AppPrefs;
   streamingSessionId: string | null;
   sesFilter: { device: string; agent: string; q: string };
   onChangeFilter: (patch: Partial<{ device: string; agent: string; q: string }>) => void;
+  standaloneSessions: StandaloneSession[];
+  standaloneStreamingId: string | null;
+  providers: ApiProviderConfig[];
+  localAgents: Array<{ id: string; name: string; path: string }>;
+  onOpenStandaloneSession: (id: string) => void;
+  onCreateLocalChatSession?: (agentId: string, initialPrompt?: string) => void;
+  onCreateStandaloneSession: () => void;
+  onDeleteStandaloneSession: (id: string) => void;
+  onOpenProvidersManager: () => void;
   onNavigate: (r: RouteState) => void;
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
@@ -55,13 +82,26 @@ interface SinanTabProps {
 export const SinanTab: React.FC<SinanTabProps> = ({
   lang,
   route,
+  workspaceMode,
+  onChangeWorkspaceMode,
+  chatEnabled = true,
   devices,
   agents,
   sessions,
   audits,
+  prefs,
   streamingSessionId,
   sesFilter,
   onChangeFilter,
+  standaloneSessions,
+  standaloneStreamingId,
+  providers,
+  localAgents,
+  onOpenStandaloneSession,
+  onCreateLocalChatSession,
+  onCreateStandaloneSession,
+  onDeleteStandaloneSession,
+  onOpenProvidersManager,
   onNavigate,
   onBack,
   onToast,
@@ -76,12 +116,19 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   onDeleteSession,
 }) => {
   const en = lang === 'en';
+  const isMobile = useIsMobileClient();
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [devSheetOpen, setDevSheetOpen] = useState(false);
   const [agSheetOpen, setAgSheetOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState<'run' | 'audit' | null>(null);
   const [newSesOpen, setNewSesOpen] = useState(false);
   const [folderFilter, setFolderFilter] = useState('all');
   const [delSesId, setDelSesId] = useState<string | null>(null);
+  const [chatSourceFilter, setChatSourceFilter] = useState('all');
+  const [chatFolderFilter, setChatFolderFilter] = useState('all');
+  const [chatSearch, setChatSearch] = useState('');
+  const [chatSourceSheetOpen, setChatSourceSheetOpen] = useState(false);
+  const [delChatId, setDelChatId] = useState<string | null>(null);
   const [newDevId, setNewDevId] = useState('');
   const [newCwd, setNewCwd] = useState('');
   const [newAgId, setNewAgId] = useState('claude');
@@ -97,6 +144,15 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModeMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modeMenuOpen]);
 
   const activeSession = useMemo(() => {
     if (route.view !== 'chat') return null;
@@ -760,7 +816,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
     );
   }
 
-  /* ---------------- 2. Sinan 会话列表页 ---------------- */
+  /* ---------------- 2. 合并主视图（远程智能体 / 会话） ---------------- */
   const folderNames = Array.from(new Set(sessions.map((x) => (x.folder || '').trim()).filter(Boolean)));
   const filteredSessions = sessions.filter((s) => {
     if (folderFilter !== 'all' && (s.folder || '').trim() !== folderFilter) return false;
@@ -791,242 +847,615 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         : '全部 Agent'
       : agents.find((a) => a.id === sesFilter.agent)?.name || sesFilter.agent;
 
+  const chatFolderNames = Array.from(
+    new Set(standaloneSessions.map((s) => (s.folder || '').trim()).filter(Boolean)),
+  );
+  const filteredStandaloneSessions = standaloneSessions.filter((s) => {
+    if (chatFolderFilter !== 'all' && (s.folder || '').trim() !== chatFolderFilter) return false;
+    if (chatSourceFilter === 'local' && !s.localAgent) return false;
+    if (chatSourceFilter !== 'all' && chatSourceFilter !== 'local' && s.providerId !== chatSourceFilter) {
+      return false;
+    }
+    if (chatSearch.trim()) {
+      const needle = chatSearch.trim().toLowerCase();
+      const provName = providers.find((p) => p.id === s.providerId)?.name || '';
+      const localName = localAgents.find((a) => a.id === s.localAgent)?.name || '';
+      const hay = [
+        lz(lang, s.title),
+        s.modelId,
+        provName,
+        localName,
+        ...s.messages.map((m) => m.content),
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  });
+
+  const chatSourceLabel =
+    chatSourceFilter === 'all'
+      ? en
+        ? 'Models'
+        : '全部模型'
+      : chatSourceFilter === 'local'
+        ? en
+          ? 'Local Agent'
+          : '本机智能体'
+        : providers.find((p) => p.id === chatSourceFilter)?.name || chatSourceFilter;
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
+    <div className="flex-1 min-h-0 flex flex-col relative" style={{ background: 'var(--bg)' }}>
       <AppHeader
-        title="Sinan"
+        title={
+          <button
+            type="button"
+            onClick={() => setModeMenuOpen((v) => !v)}
+            aria-expanded={modeMenuOpen}
+            aria-haspopup="menu"
+            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-xl transition-colors cursor-pointer hover:bg-[var(--input)] active:scale-[0.98]"
+            style={{ color: 'var(--fg)' }}
+          >
+            <span className="text-[17px] font-semibold tracking-tight">
+              {workspaceMode === 'chat'
+                ? en
+                  ? 'Chat'
+                  : '会话'
+                : en
+                  ? 'Remote agents'
+                  : '远程智能体'}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 shrink-0 transition-transform duration-150 ${modeMenuOpen ? 'rotate-180' : ''}`}
+              style={{ color: 'var(--fg-2)' }}
+            />
+          </button>
+        }
         lang={lang}
         right={
-          <div className="flex items-center gap-1 pr-1">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen('run')}
-              aria-label={en ? 'Running tasks' : '运行中任务'}
-              className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: 'var(--running)' }}
-            >
-              <Activity className="w-[20px] h-[20px]" />
-              {runningCount > 0 && (
-                <span
-                  className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"
-                  style={{ background: 'var(--running)', color: '#fff' }}
-                >
-                  {runningCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen('audit')}
-              aria-label={en ? 'Audit log' : '审计记录'}
-              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: 'var(--fg-2)' }}
-            >
-              <Clock className="w-[20px] h-[20px]" />
-            </button>
-            <button
-              type="button"
-              onClick={openNewSessionModal}
-              className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-            >
-              <Plus className="w-4 h-4" />
-              <span>{en ? 'New' : '新建'}</span>
-            </button>
-          </div>
+          workspaceMode === 'agents' ? (
+            <div className="flex items-center gap-1 pr-1">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen('run')}
+                aria-label={en ? 'Running tasks' : '运行中任务'}
+                className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                style={{ color: 'var(--running)' }}
+              >
+                <Activity className="w-[20px] h-[20px]" />
+                {runningCount > 0 && (
+                  <span
+                    className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"
+                    style={{ background: 'var(--running)', color: '#fff' }}
+                  >
+                    {runningCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen('audit')}
+                aria-label={en ? 'Audit log' : '审计记录'}
+                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                style={{ color: 'var(--fg-2)' }}
+              >
+                <Clock className="w-[20px] h-[20px]" />
+              </button>
+              <button
+                type="button"
+                onClick={openNewSessionModal}
+                className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>{en ? 'New' : '新建'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 pr-1">
+              <button
+                type="button"
+                onClick={onOpenProvidersManager}
+                aria-label={en ? 'API & Models' : 'API 与模型'}
+                title={en ? 'API & Models' : 'API 与模型'}
+                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                style={{ color: 'var(--fg-2)' }}
+              >
+                <Globe className="w-[19px] h-[19px]" />
+              </button>
+              <button
+                type="button"
+                onClick={onCreateStandaloneSession}
+                className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>{en ? 'New' : '新建'}</span>
+              </button>
+            </div>
+          )
         }
       />
 
-      <div className="sn-scroll flex-1 pb-6">
-        <div className="max-w-4xl mx-auto w-full">
-        {/* 筛选与搜索栏 */}
-        <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDevSheetOpen(true)}
-            className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            style={{
-              borderColor: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--divider)',
-              background: sesFilter.device !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
-              color: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
-            }}
-          >
-            <span className="max-w-[78px] truncate">{devChipLabel}</span>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </button>
-
-          {folderNames.length > 0 && (
-            <select
-              value={folderFilter}
-              onChange={(e) => setFolderFilter(e.target.value)}
-              className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
-              style={{ background: 'var(--raised)', borderColor: folderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)', color: folderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }}
-            >
-              <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
-              {folderNames.map((f) => (
-                <option key={f} value={f}>{f}</option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setAgSheetOpen(true)}
-            className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            style={{
-              borderColor: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--divider)',
-              background: sesFilter.agent !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
-              color: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
-            }}
-          >
-            <span className="max-w-[76px] truncate">{agChipLabel}</span>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </button>
-
+      {modeMenuOpen && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setModeMenuOpen(false)} />
           <div
-            className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+            role="menu"
+            aria-label={en ? 'Switch workspace mode' : '切换模式'}
+            className="absolute left-3 top-[54px] z-40 w-[300px] max-w-[calc(100vw-24px)] rounded-2xl border p-1.5 space-y-1"
+            style={{
+              background: 'var(--raised)',
+              borderColor: 'var(--divider)',
+              boxShadow: 'var(--shadow-2)',
+            }}
           >
-            <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-            <input
-              type="search"
-              value={sesFilter.q}
-              onChange={(e) => onChangeFilter({ q: e.target.value })}
-              placeholder={en ? 'Search sessions' : '搜会话'}
-              aria-label={en ? 'Search sessions' : '搜索会话'}
-              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px]"
-              style={{ color: 'var(--fg)' }}
-            />
-          </div>
-        </div>
-
-        {/* 会话列表卡片 */}
-        <div
-          className="mx-4 md:mx-6 rounded-2xl border overflow-hidden divide-y"
-          style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
-        >
-          {filteredSessions.length ? (
-            filteredSessions.map((s) => {
-              const dev = devices.find((d) => d.id === s.device);
-              const ag = agents.find((a) => a.id === s.agent);
-              const st = sesStatusMeta(lang, s.status);
-              let preview = '';
-              for (let i = s.messages.length - 1; i >= 0; i--) {
-                const m = s.messages[i];
-                if (m.t === 'user' || m.t === 'agent') {
-                  preview = m.text;
-                  break;
-                }
-                if (m.t === 'tool') {
-                  preview = `[${m.name}] ${m.cmd}`;
-                  break;
-                }
-              }
-              const avBg =
-                ag?.color === 'ok'
-                  ? 'var(--ok-weak)'
-                  : ag?.color === 'run'
-                    ? 'var(--running-weak)'
-                    : ag?.color === 'warn'
-                      ? 'var(--warn-weak)'
-                      : 'var(--accent-weak)';
-              const avFg =
-                ag?.color === 'ok'
-                  ? 'var(--ok)'
-                  : ag?.color === 'run'
-                    ? 'var(--running)'
-                    : ag?.color === 'warn'
-                      ? 'var(--warn)'
-                      : 'var(--accent)';
-
+            {(
+              [
+                {
+                  id: 'agents' as const,
+                  icon: Compass,
+                  title: en ? 'Remote agents' : '远程智能体',
+                  desc: en ? 'Control CLI agents on paired devices' : '操控已配对电脑上的 CLI 智能体',
+                  count: runningCount > 0 ? runningCount : sessions.length,
+                },
+                {
+                  id: 'chat' as const,
+                  icon: MessagesSquare,
+                  title: en ? 'Chat' : '会话',
+                  desc: en ? 'Multi-model API & local conversations' : '自定义 API 多模型与本机智能体会话',
+                  count: standaloneSessions.length,
+                },
+              ] as const
+            )
+              .filter((opt) => opt.id !== 'chat' || chatEnabled)
+              .map((opt) => {
+              const active = workspaceMode === opt.id;
+              const Icon = opt.icon;
               return (
-                <div
-                  key={s.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onNavigate({ tab: 'sinan', view: 'chat', id: s.id })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onNavigate({ tab: 'sinan', view: 'chat', id: s.id });
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => {
+                    onChangeWorkspaceMode(opt.id);
+                    setModeMenuOpen(false);
                   }}
-                  className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
+                  className="w-full px-2.5 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer hover:bg-[var(--input)]"
+                  style={{
+                    background: active ? 'var(--accent-weak)' : 'transparent',
+                  }}
                 >
                   <span
-                    className="w-10 h-10 rounded-xl shrink-0 grid place-items-center font-mono-tabular text-[12px] font-bold"
-                    style={{ background: avBg, color: avFg }}
+                    className="w-9 h-9 rounded-xl shrink-0 grid place-items-center"
+                    style={{
+                      background: active ? 'var(--raised)' : 'var(--input)',
+                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    }}
                   >
-                    {ag?.short || '?'}
+                    <Icon className="w-[18px] h-[18px]" />
                   </span>
-
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="flex-1 min-w-0 font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
-                        {lz(lang, s.name)}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
-                        {lz(lang, s.updated)}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[12px]">
-                      <span className="font-mono-tabular shrink-0" style={{ color: 'var(--fg-3)' }}>
-                        {dev ? dev.name : s.device} · {ag ? ag.name : s.agent}
-                      </span>
-                      <span className="truncate" style={{ color: 'var(--fg-2)' }}>
-                        {preview.replace(/\s+/g, ' ')}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="shrink-0 flex flex-col items-end gap-1.5 mt-0.5">
-                    <span
-                      className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
-                      style={{ background: st.bg, color: st.fg }}
-                    >
-                      {s.status === 'running' && (
-                        <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
-                      )}
-                      {st.text}
-                    </span>
-                    {s.unread > 0 && (
+                    <div className="flex items-center gap-1.5">
                       <span
-                        className="min-w-[18px] h-[18px] px-1 rounded-full font-mono-tabular text-[11px] font-bold grid place-items-center"
-                        style={{ background: 'var(--err)', color: 'var(--on-err)' }}
+                        className="text-[13.5px] font-semibold truncate"
+                        style={{ color: active ? 'var(--accent)' : 'var(--fg)' }}
                       >
-                        {s.unread}
+                        {opt.title}
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={en ? 'Remove from list' : '从列表移除'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDelSesId(s.id);
-                      }}
-                      className="w-7 h-7 -mr-1 inline-flex items-center justify-center rounded-lg cursor-pointer"
-                      style={{ color: 'var(--fg-3)' }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <span
+                        className="font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md"
+                        style={{
+                          background: active ? 'var(--raised)' : 'var(--input)',
+                          color: 'var(--fg-3)',
+                        }}
+                      >
+                        {opt.count}
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] truncate mt-0.5" style={{ color: 'var(--fg-2)' }}>
+                      {opt.desc}
+                    </div>
                   </div>
-                </div>
+                  <Check
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--accent)', opacity: active ? 1 : 0 }}
+                  />
+                </button>
               );
-            })
-          ) : (
-            <div className="py-12 text-center space-y-2.5">
-              <Compass className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
-              <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
-                {en ? 'No matching sessions' : '无匹配会话'}
-              </div>
+            })}
+          </div>
+        </>
+      )}
+
+      <div className="sn-scroll flex-1 pb-6">
+        <div className="max-w-4xl mx-auto w-full">
+        {workspaceMode === 'agents' ? (
+          <>
+            {/* 筛选与搜索栏 */}
+            <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onChangeFilter({ device: 'all', agent: 'all', q: '' })}
-                className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
-                style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                onClick={() => setDevSheetOpen(true)}
+                className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  borderColor: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--divider)',
+                  background: sesFilter.device !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
+                  color: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                }}
               >
-                {en ? 'Clear Filters' : '清除筛选'}
+                <span className="max-w-[78px] truncate">{devChipLabel}</span>
+                <ChevronDown className="w-3.5 h-3.5" />
               </button>
+
+              {folderNames.length > 0 && (
+                <select
+                  value={folderFilter}
+                  onChange={(e) => setFolderFilter(e.target.value)}
+                  className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
+                  style={{ background: 'var(--raised)', borderColor: folderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)', color: folderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }}
+                >
+                  <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
+                  {folderNames.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setAgSheetOpen(true)}
+                className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  borderColor: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--divider)',
+                  background: sesFilter.agent !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
+                  color: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                }}
+              >
+                <span className="max-w-[76px] truncate">{agChipLabel}</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              <div
+                className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+              >
+                <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                <input
+                  type="search"
+                  value={sesFilter.q}
+                  onChange={(e) => onChangeFilter({ q: e.target.value })}
+                  placeholder={en ? 'Search sessions' : '搜会话'}
+                  aria-label={en ? 'Search sessions' : '搜索会话'}
+                  className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px]"
+                  style={{ color: 'var(--fg)' }}
+                />
+              </div>
             </div>
-          )}
-        </div>
+
+            {/* 远程智能体会话列表卡片 */}
+            <div
+              className="mx-4 md:mx-6 rounded-2xl border overflow-hidden divide-y"
+              style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+            >
+              {filteredSessions.length ? (
+                filteredSessions.map((s) => {
+                  const dev = devices.find((d) => d.id === s.device);
+                  const ag = agents.find((a) => a.id === s.agent);
+                  const st = sesStatusMeta(lang, s.status);
+                  let preview = '';
+                  for (let i = s.messages.length - 1; i >= 0; i--) {
+                    const m = s.messages[i];
+                    if (m.t === 'user' || m.t === 'agent') {
+                      preview = m.text;
+                      break;
+                    }
+                    if (m.t === 'tool') {
+                      preview = `[${m.name}] ${m.cmd}`;
+                      break;
+                    }
+                  }
+                  const avBg =
+                    ag?.color === 'ok'
+                      ? 'var(--ok-weak)'
+                      : ag?.color === 'run'
+                        ? 'var(--running-weak)'
+                        : ag?.color === 'warn'
+                          ? 'var(--warn-weak)'
+                          : 'var(--accent-weak)';
+                  const avFg =
+                    ag?.color === 'ok'
+                      ? 'var(--ok)'
+                      : ag?.color === 'run'
+                        ? 'var(--running)'
+                        : ag?.color === 'warn'
+                          ? 'var(--warn)'
+                          : 'var(--accent)';
+
+                  return (
+                    <div
+                      key={s.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onNavigate({ tab: 'sinan', view: 'chat', id: s.id })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') onNavigate({ tab: 'sinan', view: 'chat', id: s.id });
+                      }}
+                      className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
+                    >
+                      <span
+                        className="w-10 h-10 rounded-xl shrink-0 grid place-items-center font-mono-tabular text-[12px] font-bold"
+                        style={{ background: avBg, color: avFg }}
+                      >
+                        {ag?.short || '?'}
+                      </span>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="flex-1 min-w-0 font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
+                            {lz(lang, s.name)}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                            {lz(lang, s.updated)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[12px]">
+                          <span className="font-mono-tabular shrink-0" style={{ color: 'var(--fg-3)' }}>
+                            {dev ? dev.name : s.device} · {ag ? ag.name : s.agent}
+                          </span>
+                          <span className="truncate" style={{ color: 'var(--fg-2)' }}>
+                            {preview.replace(/\s+/g, ' ')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 flex flex-col items-end gap-1.5 mt-0.5">
+                        <span
+                          className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
+                          style={{ background: st.bg, color: st.fg }}
+                        >
+                          {s.status === 'running' && (
+                            <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
+                          )}
+                          {st.text}
+                        </span>
+                        {s.unread > 0 && (
+                          <span
+                            className="min-w-[18px] h-[18px] px-1 rounded-full font-mono-tabular text-[11px] font-bold grid place-items-center"
+                            style={{ background: 'var(--err)', color: 'var(--on-err)' }}
+                          >
+                            {s.unread}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={en ? 'Remove from list' : '从列表移除'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDelSesId(s.id);
+                          }}
+                          className="w-7 h-7 -mr-1 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                          style={{ color: 'var(--fg-3)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="py-12 text-center space-y-2.5">
+                  <Compass className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
+                  <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {en ? 'No matching sessions' : '无匹配会话'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChangeFilter({ device: 'all', agent: 'all', q: '' })}
+                    className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
+                    style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                  >
+                    {en ? 'Clear Filters' : '清除筛选'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {/* 会话模式筛选与搜索栏（与远程智能体对齐） */}
+            <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setChatSourceSheetOpen(true)}
+                className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  borderColor: chatSourceFilter !== 'all' ? 'var(--accent)' : 'var(--divider)',
+                  background: chatSourceFilter !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
+                  color: chatSourceFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                }}
+              >
+                <span className="max-w-[92px] truncate">{chatSourceLabel}</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              {chatFolderNames.length > 0 && (
+                <select
+                  value={chatFolderFilter}
+                  onChange={(e) => setChatFolderFilter(e.target.value)}
+                  className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
+                  style={{
+                    background: 'var(--raised)',
+                    borderColor: chatFolderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)',
+                    color: chatFolderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                  }}
+                >
+                  <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
+                  {chatFolderNames.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              )}
+
+              <div
+                className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5"
+                style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
+              >
+                <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+                <input
+                  type="search"
+                  value={chatSearch}
+                  onChange={(e) => setChatSearch(e.target.value)}
+                  placeholder={en ? 'Search chats' : '搜会话'}
+                  aria-label={en ? 'Search chats' : '搜索会话'}
+                  className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px]"
+                  style={{ color: 'var(--fg)' }}
+                />
+              </div>
+            </div>
+
+            {/* 会话列表卡片 */}
+            <div
+              className="mx-4 md:mx-6 rounded-2xl border overflow-hidden divide-y"
+              style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+            >
+              {filteredStandaloneSessions.length ? (
+                filteredStandaloneSessions.map((s) => {
+                  const prov = providers.find((p) => p.id === s.providerId);
+                  const localAg = localAgents.find((a) => a.id === s.localAgent);
+                  const isBusy = standaloneStreamingId === s.id;
+                  const lastMsg = [...s.messages].reverse().find((m) => m.content.trim());
+                  const preview = lastMsg
+                    ? lastMsg.content.replace(/\s+/g, ' ')
+                    : en
+                      ? 'Tap to start conversation'
+                      : '点击进入沉浸式会话';
+                  const sourceText = localAg
+                    ? localAg.name
+                    : prov
+                      ? `${prov.name} · ${s.modelId}`
+                      : s.modelId || (en ? 'Model' : '模型');
+                  const badgeShort = (localAg ? localAg.name : s.modelId || prov?.name || 'AI')
+                    .replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '')
+                    .slice(0, 2)
+                    .toUpperCase() || 'AI';
+
+                  return (
+                    <div
+                      key={s.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onOpenStandaloneSession(s.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') onOpenStandaloneSession(s.id);
+                      }}
+                      className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
+                    >
+                      <span
+                        className="w-10 h-10 rounded-xl shrink-0 grid place-items-center font-mono-tabular text-[12px] font-bold"
+                        style={{
+                          background: localAg ? 'var(--running-weak)' : 'var(--accent-weak)',
+                          color: localAg ? 'var(--running)' : 'var(--accent)',
+                        }}
+                      >
+                        {badgeShort}
+                      </span>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="flex-1 min-w-0 font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
+                            {lz(lang, s.title)}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                            {lz(lang, s.updatedAt)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[12px]">
+                          <span className="font-mono-tabular shrink-0 max-w-[46%] truncate" style={{ color: 'var(--fg-3)' }}>
+                            {sourceText}
+                          </span>
+                          <span className="truncate" style={{ color: 'var(--fg-2)' }}>
+                            {preview}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 flex flex-col items-end gap-1.5 mt-0.5">
+                        {isBusy ? (
+                          <span
+                            className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
+                            style={{ background: 'var(--running-weak)', color: 'var(--running)' }}
+                          >
+                            <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
+                            {en ? 'Streaming' : '生成中'}
+                          </span>
+                        ) : (
+                          <span
+                            className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold"
+                            style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
+                          >
+                            {s.messages.length} {en ? 'msgs' : '条'}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={en ? 'Delete chat' : '删除会话'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDelChatId(s.id);
+                          }}
+                          className="w-7 h-7 -mr-1 inline-flex items-center justify-center rounded-lg cursor-pointer"
+                          style={{ color: 'var(--fg-3)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="py-12 text-center space-y-2.5 px-4">
+                  <MessagesSquare className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
+                  <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                    {standaloneSessions.length === 0
+                      ? en
+                        ? 'No chats yet'
+                        : '还没有会话'
+                      : en
+                        ? 'No matching chats'
+                        : '无匹配会话'}
+                  </div>
+                  {standaloneSessions.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={onCreateStandaloneSession}
+                      className="min-h-[38px] px-4 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{en ? 'New Chat' : '新建会话'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatSourceFilter('all');
+                        setChatFolderFilter('all');
+                        setChatSearch('');
+                      }}
+                      className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
+                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
+                    >
+                      {en ? 'Clear Filters' : '清除筛选'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
         </div>
       </div>
 
@@ -1255,6 +1684,91 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         }}
       />
 
+      <ConfirmDialog
+        open={!!delChatId}
+        title={en ? 'Delete chat?' : '删除会话？'}
+        description={
+          en
+            ? 'This conversation and its messages will be deleted from this hub.'
+            : '该会话及其消息记录将从本控制台移除。'
+        }
+        confirmLabel={en ? 'Delete' : '删除'}
+        lang={lang}
+        danger
+        onCancel={() => setDelChatId(null)}
+        onConfirm={() => {
+          if (delChatId) onDeleteStandaloneSession(delChatId);
+          setDelChatId(null);
+        }}
+      />
+
+      {/* 按模型/来源筛选会话 */}
+      <BottomSheet
+        open={chatSourceSheetOpen}
+        title={en ? 'Filter by Model Source' : '按模型来源筛选'}
+        lang={lang}
+        onClose={() => setChatSourceSheetOpen(false)}
+      >
+        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setChatSourceFilter('all');
+              setChatSourceSheetOpen(false);
+            }}
+            className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+          >
+            <Check
+              className="w-4 h-4 shrink-0"
+              style={{ color: 'var(--accent)', opacity: chatSourceFilter === 'all' ? 1 : 0 }}
+            />
+            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'All Models' : '全部模型'}
+            </span>
+          </button>
+          {!isMobile && localAgents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setChatSourceFilter('local');
+                setChatSourceSheetOpen(false);
+              }}
+              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+            >
+              <Check
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent)', opacity: chatSourceFilter === 'local' ? 1 : 0 }}
+              />
+              <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {en ? 'Local Agent' : '本机智能体'}
+              </span>
+            </button>
+          )}
+          {providers.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                setChatSourceFilter(p.id);
+                setChatSourceSheetOpen(false);
+              }}
+              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
+            >
+              <Check
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent)', opacity: chatSourceFilter === p.id ? 1 : 0 }}
+              />
+              <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {p.name}
+              </span>
+              <span className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {p.models.length} {en ? 'models' : '个模型'}
+              </span>
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
       {/* 新建会话对话框 */}
       <ConfirmDialog
         open={newSesOpen}
@@ -1264,6 +1778,10 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         onCancel={() => setNewSesOpen(false)}
         onConfirm={() => {
           setNewSesOpen(false);
+          if (newDevId === LOCAL_HOST_ID && onCreateLocalChatSession) {
+            onCreateLocalChatSession(newAgId, newTask.trim());
+            return;
+          }
           onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
         }}
       >
@@ -1281,6 +1799,13 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 setNewCwd(
                   d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
                 );
+                const nextAllowed = getEnabledAgentsForDevice(prefs, nextId);
+                const nextValid = nextId === LOCAL_HOST_ID && localAgents.length
+                  ? localAgents.filter((la) => nextAllowed.includes(la.id)).map((la) => la.id)
+                  : nextAllowed;
+                if (nextValid.length && !nextValid.includes(newAgId)) {
+                  setNewAgId(nextValid[0]);
+                }
               }}
               className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
@@ -1327,7 +1852,17 @@ export const SinanTab: React.FC<SinanTabProps> = ({
               className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
             >
-              {agents.map((a) => (
+              {(() => {
+                const allowed = getEnabledAgentsForDevice(prefs, newDevId);
+                if (newDevId === LOCAL_HOST_ID && localAgents.length) {
+                  const localFiltered = agents.filter(
+                    (a) => localAgents.some((la) => la.id === a.id) && (!prefs?.localEnabledAgents?.length || prefs.localEnabledAgents.includes(a.id)),
+                  );
+                  if (localFiltered.length) return localFiltered;
+                }
+                const filtered = agents.filter((a) => allowed.includes(a.id));
+                return filtered.length ? filtered : agents;
+              })().map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>

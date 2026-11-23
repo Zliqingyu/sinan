@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Compass, Cpu, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -31,8 +31,11 @@ import type {
   StandaloneSession,
   TabId,
   ToastItem,
+  WorkspaceMode,
 } from './types/sinan';
 import { matchesKind } from './utils/channels';
+import { useIsMobileClient } from './utils/platform';
+import { LOCAL_HOST_ID } from './data/cliAgents';
 import {
   apiFetch,
   apiUrl,
@@ -103,6 +106,28 @@ export default function App() {
 
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('agents');
+  const isMobile = useIsMobileClient();
+  const refreshLocalHost = useCallback(async () => {
+    try {
+      const r = await apiFetch<{
+        host?: { id: string; hostname: string; os: Device['os']; arch: string; homedir: string; workdir: string };
+        agents: Array<{ id: string; name: string; path: string }>;
+      }>('/api/system/local-host');
+      setLocalAgents(r.agents || []);
+      if (r.host) setLocalHostMeta(r.host);
+    } catch {
+      setLocalAgents([]);
+    }
+  }, []);
+  const [localHostMeta, setLocalHostMeta] = useState<{
+    id: string;
+    hostname: string;
+    os: Device['os'];
+    arch: string;
+    homedir: string;
+    workdir: string;
+  } | null>(null);
   const [appVersion, setAppVersion] = useState('0.0.0');
   const [devices, setDevices] = useState<Device[]>([]);
   const [sessions, setSessions] = useState<SinanSession[]>([]);
@@ -140,7 +165,7 @@ export default function App() {
     q: '',
   });
 
-  const [route, setRoute] = useState<RouteState>({ tab: 'devices', view: 'list' });
+  const [route, setRoute] = useState<RouteState>({ tab: 'sinan', view: 'list' });
   const [hist, setHist] = useState<RouteState[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -178,10 +203,8 @@ export default function App() {
 
   useEffect(() => {
     if (authPhase !== 'ready') return;
-    void apiFetch<{ agents: Array<{ id: string; name: string; path: string }> }>('/api/system/local-agents')
-      .then((r) => setLocalAgents(r.agents || []))
-      .catch(() => setLocalAgents([]));
-  }, [authPhase]);
+    void refreshLocalHost();
+  }, [authPhase, refreshLocalHost]);
 
   /* ---------------- Auth Check on Boot ---------------- */
   useEffect(() => {
@@ -463,28 +486,22 @@ export default function App() {
     setRoute(next);
   }, []);
 
-  const switchTab = useCallback(
-    (tab: TabId) => {
-      if (tab === 'chat') {
-        if (route.tab !== 'chat') {
-          setHist((prev) => [...prev.slice(-30), route]);
-        }
-        setRoute({ tab: 'chat', view: 'chat', id: activeStandaloneId });
-        return;
-      }
-      setHist([]);
-      if (tab === 'devices') setRoute({ tab: 'devices', view: 'list' });
-      else if (tab === 'sinan') setRoute({ tab: 'sinan', view: 'list' });
-      else setRoute({ tab: 'settings', view: 'list' });
-    },
-    [activeStandaloneId, route],
-  );
+  const switchTab = useCallback((tab: TabId) => {
+    setHist([]);
+    if (tab === 'devices') setRoute({ tab: 'devices', view: 'list' });
+    else if (tab === 'chat') {
+      setWorkspaceMode('chat');
+      setRoute({ tab: 'sinan', view: 'list' });
+    } else if (tab === 'sinan') setRoute({ tab: 'sinan', view: 'list' });
+    else setRoute({ tab: 'settings', view: 'list' });
+  }, []);
 
   const goBack = useCallback(() => {
     const curHist = histRef.current;
     if (!curHist.length) {
       if (route.tab === 'chat') {
-        setRoute({ tab: 'devices', view: 'list' });
+        setWorkspaceMode('chat');
+        setRoute({ tab: 'sinan', view: 'list' });
       } else {
         setRoute({ tab: route.tab, view: 'list' } as RouteState);
       }
@@ -877,25 +894,107 @@ export default function App() {
   const showSidebar =
     authPhase === 'ready' &&
     route.tab !== 'chat' &&
+    !(route.tab === 'sinan' && route.view === 'chat') &&
     !(route.tab === 'devices' && route.view === 'term');
 
-  const onlineDevicesCount = devices.filter((d) => d.status === 'online').length;
+  const visibleLocalAgents = useMemo(() => {
+    if (isMobile) return [];
+    const enabled = prefs.localEnabledAgents;
+    if (!enabled || !enabled.length) return localAgents;
+    const set = new Set(enabled);
+    return localAgents.filter((a) => set.has(a.id));
+  }, [isMobile, localAgents, prefs.localEnabledAgents]);
+
+  const localHostDevice = useMemo<Device | null>(() => {
+    if (isMobile || !localHostMeta) return null;
+    return {
+      id: LOCAL_HOST_ID,
+      machineId: 'local',
+      name: en ? `This PC (${localHostMeta.hostname})` : `本机 (${localHostMeta.hostname})`,
+      os: localHostMeta.os,
+      arch: localHostMeta.arch,
+      channel: 'LAN',
+      latency: 1,
+      status: 'online',
+      ip: '127.0.0.1',
+      lastActive: '刚刚',
+      user: 'local',
+      port: '',
+      keyId: '',
+      workdirs: Array.from(new Set([localHostMeta.workdir, localHostMeta.homedir].filter(Boolean))),
+      isReal: true,
+      agentConnected: true,
+      agentVer: appVersion || 'local',
+      uptime: en ? 'Local Host' : '本机运行中',
+      diag: en ? 'Local Sinan Hub Host' : '当前电脑（本机）',
+      heartbeat: Array(24).fill(3),
+      agents: visibleLocalAgents.map((a) => ({
+        name: a.name,
+        ver: 'local',
+        path: a.path,
+        state: 'ok' as const,
+      })),
+      sec: { extExec: true, roOutside: false, revoked: false },
+      files: null,
+      endpoints: [],
+    };
+  }, [isMobile, localHostMeta, en, appVersion, visibleLocalAgents]);
+
+  const displayDevices = useMemo(
+    () => (localHostDevice ? [localHostDevice, ...devices] : devices),
+    [localHostDevice, devices],
+  );
+
+  const handleCreateLocalChatSession = useCallback(
+    (agentId: string, initialPrompt?: string) => {
+      if (isMobile) {
+        toast(en ? 'Local agents are only available on PC' : '本机智能体仅 PC 端可用', 'warn');
+        return;
+      }
+      const clean = (initialPrompt || '').trim();
+      const agentObj =
+        visibleLocalAgents.find((a) => a.id === agentId) || localAgents.find((a) => a.id === agentId);
+      const newId = `chat-${Date.now().toString(36)}`;
+      const created: StandaloneSession = {
+        id: newId,
+        title: clean ? (clean.length > 16 ? `${clean.slice(0, 16)}…` : clean) : agentObj?.name || agentId,
+        localAgent: agentId,
+        providerId: '',
+        modelId: '',
+        presetId: presets[0]?.id || 'general',
+        deepThinking: false,
+        webSearch: false,
+        companionMode: true,
+        targetDeviceId: LOCAL_HOST_ID,
+        temperature: 0.7,
+        updatedAt: '刚刚',
+        messages: [],
+      };
+      setStandaloneSessions((prev) => [created, ...prev]);
+      void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
+      setActiveStandaloneId(newId);
+      navigate({ tab: 'chat', view: 'chat', id: newId });
+      if (clean) sendLocalAgentPrompt(created, clean);
+    },
+    [en, isMobile, localAgents, navigate, presets, sendLocalAgentPrompt, toast, visibleLocalAgents],
+  );
+
+  const onlineDevicesCount = displayDevices.filter((d) => d.status === 'online').length;
   const runningSessionsCount = sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length;
 
   const navItems: AppShellNavItem[] = [
     {
       id: 'devices',
       label: en ? 'Devices' : '设备',
-      badge: `${onlineDevicesCount}/${devices.length}`,
+      badge: `${onlineDevicesCount}/${displayDevices.length}`,
       icon: Cpu,
     },
     {
       id: 'sinan',
-      label: en ? 'Remote agents' : '远程智能体',
-      badge: runningSessionsCount > 0 ? runningSessionsCount : undefined,
-      icon: Compass,
+      label: workspaceMode === 'chat' ? (en ? 'Chat' : '会话') : en ? 'Remote agents' : '远程智能体',
+      badge: workspaceMode === 'agents' && runningSessionsCount > 0 ? runningSessionsCount : undefined,
+      icon: workspaceMode === 'chat' ? MessagesSquare : Compass,
     },
-    ...(chatTabEnabled ? [{ id: 'chat' as const, label: 'Chat', icon: MessagesSquare }] : []),
     { id: 'settings', label: en ? 'Settings' : '设置', icon: SlidersHorizontal },
   ];
 
@@ -944,7 +1043,11 @@ export default function App() {
           <DevicesTab
             lang={prefs.lang}
             route={route}
-            devices={devices}
+            devices={displayDevices}
+            prefs={prefs}
+            isMobile={isMobile}
+            onRefreshLocalHost={refreshLocalHost}
+            onCreateLocalChat={handleCreateLocalChatSession}
             sessions={sessions}
             audits={audits}
             pairing={pairing}
@@ -1003,7 +1106,62 @@ export default function App() {
           <SinanTab
             lang={prefs.lang}
             route={route}
-            devices={devices}
+            workspaceMode={chatTabEnabled === false ? 'agents' : workspaceMode}
+            onChangeWorkspaceMode={setWorkspaceMode}
+            chatEnabled={chatTabEnabled !== false}
+            devices={displayDevices}
+            prefs={prefs}
+            standaloneSessions={standaloneSessions}
+            standaloneStreamingId={standaloneStreamingId}
+            providers={providers}
+            localAgents={visibleLocalAgents}
+            onOpenStandaloneSession={(id) => {
+              setActiveStandaloneId(id);
+              setRoute({ tab: 'chat', view: 'chat', id });
+            }}
+            onCreateLocalChatSession={handleCreateLocalChatSession}
+            onCreateStandaloneSession={() => {
+              if (chatTabEnabled === false) {
+                toast(en ? 'Enable Chat in Settings first' : '请先在设置里开启 Chat', 'warn');
+                return;
+              }
+              const prov =
+                providers.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
+                providers.find((p) => p.enabled && p.models.length > 0) ||
+                providers[0];
+              const localDefault = !isMobile ? visibleLocalAgents[0]?.id || '' : '';
+              const mId = prov?.models[0]?.id || 'deepseek-chat';
+              const newId = `chat-${Date.now().toString(36)}`;
+              const supportsReasoning = Boolean(prov?.models.find((m) => m.id === mId)?.supportsReasoning);
+              const created: StandaloneSession = {
+                id: newId,
+                title: en ? 'New Chat' : '新会话',
+                localAgent: localDefault || undefined,
+                providerId: localDefault ? '' : prov?.id || 'prov-deepseek',
+                modelId: localDefault ? '' : mId,
+                presetId: presets[0]?.id || 'general',
+                deepThinking: localDefault ? false : supportsReasoning,
+                webSearch: false,
+                companionMode: true,
+                targetDeviceId: !isMobile && localHostDevice ? LOCAL_HOST_ID : undefined,
+                temperature: 0.7,
+                updatedAt: '刚刚',
+                messages: [],
+              };
+              setStandaloneSessions((prev) => [created, ...prev]);
+              void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
+              setActiveStandaloneId(newId);
+              navigate({ tab: 'chat', view: 'chat', id: newId });
+            }}
+            onDeleteStandaloneSession={(id) => {
+              setStandaloneSessions((prev) => prev.filter((s) => s.id !== id));
+              void apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+              if (activeStandaloneId === id) {
+                const next = standaloneSessions.find((ss) => ss.id !== id);
+                setActiveStandaloneId(next?.id || '');
+              }
+            }}
+            onOpenProvidersManager={() => navigate({ tab: 'settings', view: 'providers' })}
             agents={INITIAL_AGENTS}
             sessions={sessions}
             audits={audits}
@@ -1054,7 +1212,7 @@ export default function App() {
             activeSessionId={activeStandaloneId}
             providers={providers}
             presets={presets}
-            devices={devices}
+            devices={displayDevices}
             memoryOverview={memoryOverview}
             streamingId={standaloneStreamingId}
             localAgents={localAgents}
@@ -1149,8 +1307,10 @@ export default function App() {
             appVersion={appVersion}
             lang={prefs.lang}
             route={route}
-            devices={devices}
+            devices={displayDevices}
             sessions={sessions}
+            localAgents={localAgents}
+            onRefreshLocalAgents={refreshLocalHost}
             audits={audits}
             keychain={keychain}
             pfRules={pfRules}

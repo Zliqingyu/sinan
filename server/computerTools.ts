@@ -1,7 +1,13 @@
+import { exec } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Device, DirNode, PendingDeviceAction } from '../src/types/sinan.ts';
 import { isAgentConnected, requestAgentExec, requestAgentFs, requestAgentPrompt } from './agentHub.ts';
 import { appendAudit, getDevicePublic, getKv, listDevices, setKv } from './db.ts';
+import { getLocalHostMeta, runLocalAgentOnce } from './localAgentChat.ts';
 import { sftpListDir, sftpMkdir, sftpReadTextFile, sftpWriteFile, sshExecCommand } from './sshManager.ts';
+
+export const LOCAL_HOST_ID = '__local__';
 
 interface StoredPendingAction {
   action: PendingDeviceAction;
@@ -19,7 +25,66 @@ function savePendingMap(map: Record<string, StoredPendingAction>): void {
   setKv(ACTION_KV_KEY, Object.fromEntries(entries));
 }
 
-export function resolveDeviceForChat(preferredDeviceId?: string): Device {
+export function isLocalTargetId(id?: string): boolean {
+  const norm = String(id || '').trim().toLowerCase();
+  return norm === LOCAL_HOST_ID || norm === 'local' || norm === 'localhost' || norm === '本机';
+}
+
+export function buildLocalHostDevice(): Device {
+  const meta = getLocalHostMeta();
+  return {
+    id: LOCAL_HOST_ID,
+    machineId: 'local',
+    name: `本机 (${meta.hostname})`,
+    os: meta.os,
+    arch: meta.arch,
+    channel: 'LAN',
+    latency: 1,
+    status: 'online',
+    ip: '127.0.0.1',
+    lastActive: '刚刚',
+    user: 'local',
+    port: '',
+    keyId: '',
+    workdirs: Array.from(new Set([meta.workdir, meta.homedir].filter(Boolean))),
+    isReal: true,
+    agentConnected: true,
+    agentVer: 'local',
+    uptime: 'local',
+    diag: 'Local Sinan Hub Host',
+    heartbeat: Array(24).fill(3),
+    agents: [],
+    sec: { extExec: true, roOutside: false, revoked: false },
+    files: null,
+    endpoints: [],
+  };
+}
+
+function resolveLocalPath(rawPath: string | undefined, fallbackCwd?: string): string {
+  const meta = getLocalHostMeta();
+  const base = fallbackCwd && fallbackCwd.trim() ? fallbackCwd.trim() : meta.workdir || meta.homedir;
+  const trimmed = (rawPath || '.').trim();
+  if (!trimmed || trimmed === '.') return base;
+  if (trimmed === '~') return meta.homedir;
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(meta.homedir, trimmed.slice(2));
+  }
+  return path.isAbsolute(trimmed) ? trimmed : path.resolve(base, trimmed);
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function resolveDeviceForChat(preferredDeviceId?: string, allowLocalHost = true): Device {
+  if (preferredDeviceId && isLocalTargetId(preferredDeviceId)) {
+    if (!allowLocalHost) {
+      throw new Error('Mobile client cannot target PC local host');
+    }
+    return buildLocalHostDevice();
+  }
   const all = listDevices();
   if (preferredDeviceId) {
     const exact = all.find(
@@ -34,40 +99,95 @@ export function resolveDeviceForChat(preferredDeviceId?: string): Device {
   const realAny = all.find((d) => d.isReal && !d.sec.revoked);
   if (realAny) return realAny;
   if (all[0]) return all[0];
+  if (allowLocalHost) return buildLocalHostDevice();
   throw new Error('No computers configured in Sinan yet');
 }
 
-export function listComputersSummary(): Array<{
+export function listComputersSummary(includeLocalHost = true): Array<{
   id: string;
   name: string;
   os: string;
   ip: string;
   status: string;
-  transport: 'wss-agent' | 'ssh' | 'demo';
+  transport: 'wss-agent' | 'ssh' | 'demo' | 'local-host';
   workdirs: string[];
   revoked: boolean;
 }> {
-  return listDevices().map((d) => ({
+  const remote = listDevices().map((d) => ({
     id: d.id,
     name: d.name,
     os: d.os,
     ip: d.ip,
     status: isAgentConnected(d.id) ? 'online' : d.status,
-    transport: isAgentConnected(d.id) ? 'wss-agent' : d.isReal ? 'ssh' : 'demo',
+    transport: (isAgentConnected(d.id) ? 'wss-agent' : d.isReal ? 'ssh' : 'demo') as
+      | 'wss-agent'
+      | 'ssh'
+      | 'demo'
+      | 'local-host',
     workdirs: d.workdirs,
     revoked: d.sec.revoked,
   }));
+  if (!includeLocalHost) return remote;
+  const local = buildLocalHostDevice();
+  return [
+    {
+      id: local.id,
+      name: local.name,
+      os: local.os,
+      ip: local.ip,
+      status: 'online',
+      transport: 'local-host',
+      workdirs: local.workdirs,
+      revoked: false,
+    },
+    ...remote,
+  ];
 }
 
-export async function listComputerFiles(deviceId: string | undefined, targetPath = '.'): Promise<{
+export async function listComputerFiles(
+  deviceId: string | undefined,
+  targetPath = '.',
+  allowLocalHost = true,
+): Promise<{
   deviceId: string;
   deviceName: string;
-  mode: 'wss' | 'sftp';
+  mode: 'wss' | 'sftp' | 'local';
   path: string;
   node: DirNode;
 }> {
-  const dev = resolveDeviceForChat(deviceId);
+  const dev = resolveDeviceForChat(deviceId, allowLocalHost);
   if (dev.sec.revoked) throw new Error(`Device ${dev.name} is revoked`);
+
+  if (dev.id === LOCAL_HOST_ID) {
+    const resolved = resolveLocalPath(targetPath);
+    const entries = fs.readdirSync(resolved, { withFileTypes: true });
+    const dirs: DirNode[] = [];
+    const files: Array<{ name: string; size: string; mtime: string }> = [];
+    for (const ent of entries.slice(0, 120)) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      if (ent.isDirectory()) {
+        dirs.push({ name: ent.name, dirs: [], files: [] });
+      } else if (ent.isFile()) {
+        try {
+          const st = fs.statSync(path.join(resolved, ent.name));
+          files.push({
+            name: ent.name,
+            size: formatSize(st.size),
+            mtime: st.mtime.toISOString().slice(0, 16).replace('T', ' '),
+          });
+        } catch {
+          files.push({ name: ent.name, size: '0 B', mtime: '' });
+        }
+      }
+    }
+    return {
+      deviceId: dev.id,
+      deviceName: dev.name,
+      mode: 'local',
+      path: resolved,
+      node: { name: path.basename(resolved) || resolved, dirs, files },
+    };
+  }
 
   if (isAgentConnected(dev.id)) {
     const data = await requestAgentFs<{ path: string; node: DirNode }>(dev.id, 'list', {
@@ -86,16 +206,43 @@ export async function listComputerFiles(deviceId: string | undefined, targetPath
   return { deviceId: dev.id, deviceName: dev.name, mode: 'sftp', ...data };
 }
 
-export async function readComputerFile(deviceId: string | undefined, filePath: string): Promise<{
+export async function readComputerFile(
+  deviceId: string | undefined,
+  filePath: string,
+  allowLocalHost = true,
+): Promise<{
   deviceId: string;
   deviceName: string;
   path: string;
   content: string;
   truncated: boolean;
 }> {
-  const dev = resolveDeviceForChat(deviceId);
+  const dev = resolveDeviceForChat(deviceId, allowLocalHost);
   if (dev.sec.revoked) throw new Error(`Device ${dev.name} is revoked`);
   if (!filePath.trim()) throw new Error('Missing file path');
+
+  if (dev.id === LOCAL_HOST_ID) {
+    const resolved = resolveLocalPath(filePath);
+    const st = fs.statSync(resolved);
+    if (!st.isFile()) throw new Error('Target is not a file');
+    const maxBytes = 128 * 1024;
+    const truncated = st.size > maxBytes;
+    const fd = fs.openSync(resolved, 'r');
+    try {
+      const len = Math.min(st.size, maxBytes);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, 0);
+      return {
+        deviceId: dev.id,
+        deviceName: dev.name,
+        path: resolved,
+        content: buf.toString('utf8'),
+        truncated,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
 
   if (isAgentConnected(dev.id)) {
     const data = await requestAgentFs<{ content: string; truncated: boolean }>(dev.id, 'read', {
@@ -114,17 +261,20 @@ export async function readComputerFile(deviceId: string | undefined, filePath: s
   return { deviceId: dev.id, deviceName: dev.name, path: filePath, ...data };
 }
 
-export function createPendingDeviceAction(params: {
-  deviceId?: string;
-  kind: 'command' | 'write_file' | 'mkdir' | 'run_agent';
-  command?: string;
-  agent?: string;
-  cwd?: string;
-  path?: string;
-  content?: string;
-  reason?: string;
-}): PendingDeviceAction {
-  const dev = resolveDeviceForChat(params.deviceId);
+export function createPendingDeviceAction(
+  params: {
+    deviceId?: string;
+    kind: 'command' | 'write_file' | 'mkdir' | 'run_agent';
+    command?: string;
+    agent?: string;
+    cwd?: string;
+    path?: string;
+    content?: string;
+    reason?: string;
+  },
+  allowLocalHost = true,
+): PendingDeviceAction {
+  const dev = resolveDeviceForChat(params.deviceId, allowLocalHost);
   if (dev.sec.revoked) throw new Error(`Device ${dev.name} is revoked`);
 
   const id = `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -160,9 +310,32 @@ export function createPendingDeviceAction(params: {
   return action;
 }
 
+function runLocalHostShell(cmd: string, cwd?: string): Promise<{ output: string; exitCode: number | null }> {
+  return new Promise((resolve) => {
+    const meta = getLocalHostMeta();
+    exec(
+      cmd,
+      {
+        cwd: cwd && cwd.trim() ? cwd.trim() : meta.workdir || meta.homedir,
+        timeout: 60000,
+        maxBuffer: 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        const combined = [stdout, stderr].filter(Boolean).join('\n').trim();
+        const code = err && typeof err.code === 'number' ? err.code : err ? 1 : 0;
+        resolve({
+          output: combined || (err ? err.message : '(exit 0)'),
+          exitCode: code,
+        });
+      },
+    );
+  });
+}
+
 export async function resolvePendingDeviceAction(
   actionId: string,
   approve: boolean,
+  allowLocalHost = true,
 ): Promise<PendingDeviceAction> {
   const map = loadPendingMap();
   const stored = map[actionId];
@@ -179,6 +352,93 @@ export async function resolvePendingDeviceAction(
     map[actionId] = { ...stored, action: rejected };
     savePendingMap(map);
     return rejected;
+  }
+
+  if (cur.deviceId === LOCAL_HOST_ID) {
+    if (!allowLocalHost) {
+      const failed: PendingDeviceAction = {
+        ...cur,
+        status: 'failed',
+        output: 'Mobile client cannot execute local host action',
+      };
+      map[actionId] = { ...stored, action: failed };
+      savePendingMap(map);
+      return failed;
+    }
+
+    try {
+      let output = '';
+      let exitCode: number | null = 0;
+
+      if (cur.kind === 'run_agent') {
+        const prompt = cur.command || '';
+        if (!prompt) throw new Error('Empty prompt');
+        const res = await runLocalAgentOnce(cur.agent || 'claude', prompt, cur.cwd, 180000);
+        output = res.output || `(exit ${res.exitCode ?? 0})`;
+        exitCode = res.exitCode;
+        appendAudit({
+          t: '刚刚',
+          dev: '本机',
+          act: `Chat 运行 ${cur.agent || 'agent'}: ${prompt.slice(0, 50)}`,
+          res: exitCode === 0 ? 'ok' : 'err',
+        });
+      } else if (cur.kind === 'command') {
+        const cmd = cur.command || '';
+        if (!cmd) throw new Error('Empty command');
+        const res = await runLocalHostShell(cmd, cur.cwd);
+        output = res.output;
+        exitCode = res.exitCode;
+        appendAudit({
+          t: '刚刚',
+          dev: '本机',
+          act: `Chat 执行: ${cmd.slice(0, 60)}`,
+          res: exitCode === 0 ? 'ok' : 'err',
+        });
+      } else if (cur.kind === 'write_file') {
+        const targetPath = resolveLocalPath(cur.path || '', cur.cwd);
+        if (!cur.path) throw new Error('Missing target path');
+        const b64 = stored.contentBase64 || '';
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, Buffer.from(b64, 'base64'));
+        output = `Written ${targetPath}`;
+        appendAudit({
+          t: '刚刚',
+          dev: '本机',
+          act: `Chat 写入文件: ${targetPath}`,
+          res: 'ok',
+        });
+      } else if (cur.kind === 'mkdir') {
+        const targetPath = resolveLocalPath(cur.path || '', cur.cwd);
+        if (!cur.path) throw new Error('Missing directory path');
+        fs.mkdirSync(targetPath, { recursive: true });
+        output = `Created directory ${targetPath}`;
+        appendAudit({
+          t: '刚刚',
+          dev: '本机',
+          act: `Chat 新建目录: ${targetPath}`,
+          res: 'ok',
+        });
+      }
+
+      const done: PendingDeviceAction = {
+        ...cur,
+        status: exitCode === 0 || exitCode === null ? 'done' : 'failed',
+        output,
+        exitCode,
+      };
+      map[actionId] = { ...stored, action: done };
+      savePendingMap(map);
+      return done;
+    } catch (err) {
+      const failed: PendingDeviceAction = {
+        ...cur,
+        status: 'failed',
+        output: err instanceof Error ? err.message : 'Execution failed',
+      };
+      map[actionId] = { ...stored, action: failed };
+      savePendingMap(map);
+      return failed;
+    }
   }
 
   const dev = getDevicePublic(cur.deviceId);

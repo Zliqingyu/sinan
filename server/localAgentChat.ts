@@ -228,3 +228,113 @@ export async function handleLocalAgentStream(req: Request, res: Response): Promi
     sink.end();
   });
 }
+
+export function getLocalHostMeta(): {
+  id: string;
+  hostname: string;
+  os: 'Linux' | 'Windows' | 'macOS';
+  arch: string;
+  homedir: string;
+  workdir: string;
+} {
+  const osName: 'Linux' | 'Windows' | 'macOS' =
+    process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
+  return {
+    id: '__local__',
+    hostname: os.hostname(),
+    os: osName,
+    arch: process.arch,
+    homedir: os.homedir(),
+    workdir: process.cwd(),
+  };
+}
+
+/** 非流式调用本机 CLI Agent（供 Chat 工具 computer_run_agent 使用）。 */
+export async function runLocalAgentOnce(
+  agentId: string,
+  prompt: string,
+  cwd?: string,
+  timeoutMs = 180_000,
+): Promise<{ exitCode: number | null; output: string }> {
+  const agent = (await listLocalAgents()).find((a) => a.id === agentId);
+  if (!agent) {
+    throw new Error(`本机未安装智能体 ${agentId}`);
+  }
+  const args = cliArgs(agentId, prompt, '');
+  if (!args) {
+    throw new Error(`不支持的智能体: ${agentId}`);
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(agent.path, args, {
+      cwd: cwd?.trim() || process.cwd() || os.homedir(),
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let rawOutput = '';
+    let streamed = '';
+    let buffer = '';
+
+    const parseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      if (agentId === 'claude') {
+        try {
+          const evt = JSON.parse(trimmed) as Record<string, unknown>;
+          const event = evt.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
+          if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && typeof event.delta.text === 'string') {
+            streamed += event.delta.text;
+            return;
+          }
+          if (evt.type === 'assistant' && evt.message && Array.isArray((evt.message as { content?: unknown }).content)) {
+            const text = (evt.message as { content: Array<{ type?: string; text?: string }> }).content
+              .filter((c) => c && c.type === 'text' && typeof c.text === 'string')
+              .map((c) => c.text)
+              .join('');
+            if (text && !streamed) streamed = text;
+          }
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      streamed += trimmed + '\n';
+    };
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      rawOutput += chunk;
+      buffer += chunk;
+      let idx: number;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        parseLine(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 1);
+      }
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      rawOutput += chunk.toString('utf8');
+    });
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }, timeoutMs);
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (buffer.trim()) parseLine(buffer);
+      resolve({
+        exitCode: code,
+        output: (streamed.trim() || rawOutput.trim()).slice(-12000),
+      });
+    });
+  });
+}
