@@ -59,6 +59,7 @@ interface StandaloneTabProps {
   sessions: StandaloneSession[];
   activeSessionId: string;
   providers: ApiProviderConfig[];
+  localAgents: Array<{ id: string; name: string; path: string }>;
   presets: PromptPreset[];
   devices: Device[];
   memoryOverview: LivingMemoryOverview | null;
@@ -134,6 +135,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   sessions,
   activeSessionId,
   providers,
+  localAgents,
   presets,
   devices,
   memoryOverview,
@@ -228,6 +230,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
       providers[0],
     [providers, enabledProviders, activeSession?.providerId],
   );
+
+  const localAgentName = localAgents.find((a) => a.id === activeSession?.localAgent)?.name || '';
 
   const currentModel = useMemo(() => {
     const found = currentProvider?.models.find((m) => m.id === activeSession?.modelId);
@@ -722,7 +726,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   className="inline-flex items-center gap-1 font-mono-tabular text-[15px] font-semibold cursor-pointer"
                   style={{ color: 'var(--fg)' }}
                 >
-                  <span>{currentModel?.id || (en ? 'Select model' : '选择模型')}</span>
+                  <span>{localAgentName || currentModel?.id || (en ? 'Select model' : '选择模型')}</span>
                   <ChevronDown className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
                 </button>
                 <div className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
@@ -927,7 +931,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
               return (
                 <div key={m.id} className="space-y-2">
                   <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
-                    {m.modelId || currentModel?.id} · {m.providerName || currentProvider?.name}
+                    {activeSession.localAgent ? localAgentName : `${m.modelId || currentModel?.id} · ${m.providerName || currentProvider?.name}`}
                     {m.durationMs ? ` · ${(m.durationMs / 1000).toFixed(1)}s` : ''}
                     {m.usage?.totalTokens
                       ? ` · ${m.usage.estimated ? '≈' : ''}${m.usage.totalTokens} tokens`
@@ -1378,7 +1382,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           </div>
         )}
 
-        {/* 深度思考与联网搜索放在输入框上方 */}
+        {/* 深度思考与联网搜索放在输入框上方；本机 Agent 用自己的 CLI 配置 */}
+        {!activeSession.localAgent && (
         <div className="flex items-center gap-1.5 pb-2">
           <button
             type="button"
@@ -1412,6 +1417,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             <span>{en ? 'Web Search' : '联网搜索'}</span>
           </button>
         </div>
+        )}
 
         <div
           className="rounded-[20px] border p-2.5 space-y-2 transition-colors"
@@ -1501,7 +1507,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                 }}
               />
               <span className="font-mono-tabular text-[12px] font-medium truncate">
-                {currentModel?.id || (en ? 'Select model' : '选择模型')}
+                {localAgentName || currentModel?.id || (en ? 'Select model' : '选择模型')}
               </span>
               <ChevronDown className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fg-2)' }} />
             </button>
@@ -1595,6 +1601,44 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             </div>
           )}
 
+          {localAgents.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="px-1 text-[12px] font-semibold" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'This computer' : '这台电脑'}
+              </div>
+              <div className="rounded-xl border overflow-hidden divide-y" style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}>
+                {localAgents.map((a) => {
+                  const selected = activeSession.localAgent === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSession(activeSession.id, {
+                          localAgent: a.id,
+                          agentSessionId: undefined,
+                          providerId: '',
+                          modelId: '',
+                        });
+                        setModelPickerOpen(false);
+                        setModelSearch('');
+                      }}
+                      className="w-full min-h-[44px] px-3 flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)', opacity: selected ? 1 : 0 }} />
+                      <span className="flex-1 min-w-0 text-[13.5px] font-medium truncate" style={{ color: 'var(--fg)' }}>
+                        {a.name}
+                      </span>
+                      <span className="text-[10.5px] font-mono-tabular truncate max-w-[45%]" style={{ color: 'var(--fg-3)' }}>
+                        {a.path}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {filteredPickerProviders.length ? (
             filteredPickerProviders.map((prov) => (
               <div key={prov.id} className="space-y-1.5">
@@ -1621,6 +1665,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                           onUpdateSession(activeSession.id, {
                             providerId: prov.id,
                             modelId: m.id,
+                            localAgent: undefined,
                             deepThinking: Boolean(m.supportsReasoning),
                           });
                           setModelPickerOpen(false);

@@ -33,6 +33,7 @@ import { installAgentOverSsh } from './server/agentInstall.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
 import { generateSshKey, inspectPrivateKey } from './server/sshKeys.ts';
+import { handleLocalAgentStream, listLocalAgents } from './server/localAgentChat.ts';
 import {
   addKeychainItem,
   appendAudit,
@@ -1289,6 +1290,18 @@ app.put('/api/chat/sessions/:id', requireAuth, (req, res) => {
 app.delete('/api/chat/sessions/:id', requireAuth, (req, res) => {
   deleteStandaloneSession(req.params.id);
   res.json({ ok: true });
+});
+
+app.get('/api/system/local-agents', requireAuth, async (_req, res) => {
+  try {
+    res.json({ agents: await listLocalAgents() });
+  } catch {
+    res.json({ agents: [] });
+  }
+});
+
+app.post('/api/local-agent/stream', requireAuth, (req, res) => {
+  void handleLocalAgentStream(req, res);
 });
 
 app.post('/api/chat/stream', requireAuth, handleChatStreamRoute);

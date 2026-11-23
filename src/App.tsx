@@ -36,6 +36,7 @@ import { matchesKind } from './utils/channels';
 import {
   apiFetch,
   apiUrl,
+  getAuthToken,
   connectClientWs,
   needsHubSetup,
   setAuthToken,
@@ -150,6 +151,7 @@ export default function App() {
   const sinanCancelled = useRef(false);
 
   const [standaloneStreamingId, setStandaloneStreamingId] = useState<string | null>(null);
+  const [localAgents, setLocalAgents] = useState<Array<{ id: string; name: string; path: string }>>([]);
   const standaloneAbortRef = useRef<AbortController | null>(null);
 
   const providerSyncTimers = useRef<Record<string, number>>({});
@@ -175,6 +177,13 @@ export default function App() {
   useEffect(() => {
     notifyAllowed = prefs.notifyHidden !== false;
   }, [prefs.notifyHidden]);
+
+  useEffect(() => {
+    if (authPhase !== 'ready') return;
+    void apiFetch<{ agents: Array<{ id: string; name: string; path: string }> }>('/api/system/local-agents')
+      .then((r) => setLocalAgents(r.agents || []))
+      .catch(() => setLocalAgents([]));
+  }, [authPhase]);
 
   /* ---------------- Auth Check on Boot ---------------- */
   useEffect(() => {
@@ -861,6 +870,126 @@ export default function App() {
   );
 
   /* ---------------- Chat（多 API / 多模型）流式引擎 ---------------- */
+  const sendLocalAgentPrompt = useCallback(
+    (ses: StandaloneSession, userText: string, historyOverride?: StandaloneSession['messages']) => {
+      const userMsgId = `u-${Date.now().toString(36)}`;
+      const assistantMsgId = `a-${Date.now().toString(36)}`;
+      const nowStr = new Date().toLocaleTimeString(en ? 'en-US' : 'zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      const base = historyOverride ?? [
+        ...ses.messages,
+        { id: userMsgId, role: 'user' as const, content: userText, createdAt: nowStr },
+      ];
+      const title = ses.messages.length ? ses.title : userText.slice(0, 16) || ses.title;
+      const optimistic: StandaloneSession = {
+        ...ses,
+        title,
+        updatedAt: '刚刚',
+        messages: [...base, { id: assistantMsgId, role: 'assistant', content: '', createdAt: nowStr }],
+      };
+      setStandaloneSessions((prev) => prev.map((s) => (s.id === ses.id ? optimistic : s)));
+      persistStandaloneSession(optimistic);
+      standaloneAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      standaloneAbortRef.current = ctrl;
+      setStandaloneStreamingId(ses.id);
+
+      const apply = (content: string, agentSessionId: string, error?: string) => {
+        setStandaloneSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== ses.id) return s;
+            const upd: StandaloneSession = {
+              ...s,
+              agentSessionId: agentSessionId || s.agentSessionId,
+              updatedAt: '刚刚',
+              messages: s.messages.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, content, ...(error ? { error } : {}) }
+                  : m,
+              ),
+            };
+            persistStandaloneSession(upd);
+            return upd;
+          }),
+        );
+      };
+
+      void (async () => {
+        try {
+          const token = getAuthToken();
+          const resp = await fetch(apiUrl('/api/local-agent/stream'), {
+            method: 'POST',
+            signal: ctrl.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              agent: ses.localAgent,
+              prompt: userText,
+              resumeId: ses.agentSessionId,
+            }),
+          });
+          if (!resp.ok || !resp.body) {
+            const err = (await resp.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(err?.error || `HTTP ${resp.status}`);
+          }
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let content = '';
+          let sessionId = ses.agentSessionId || '';
+          let finished = false;
+          const handle = (evt: { type?: string; content?: string; id?: string; message?: string }) => {
+            if (evt.type === 'delta') {
+              content = String(evt.content || content);
+              apply(content, sessionId);
+            } else if (evt.type === 'agent_session' && evt.id) {
+              sessionId = String(evt.id);
+            } else if (evt.type === 'done') {
+              content = String(evt.content || content);
+              finished = true;
+              apply(content, sessionId);
+              notifyHidden(en ? 'Reply ready' : '回复好了', content.replace(/\s+/g, ' ').slice(0, 100) || '...');
+            } else if (evt.type === 'error') {
+              throw new Error(evt.message || 'agent failed');
+            }
+          };
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx: number;
+            while ((idx = buffer.indexOf('\n')) >= 0) {
+              const line = buffer.slice(0, idx).trim();
+              buffer = buffer.slice(idx + 1);
+              if (!line.startsWith('data:')) continue;
+              try {
+                handle(JSON.parse(line.slice(5).trim()));
+              } catch (err) {
+                if (err instanceof SyntaxError) continue;
+                throw err;
+              }
+            }
+          }
+          if (!finished) apply(content, sessionId);
+        } catch (err) {
+          if ((err as Error).name !== 'AbortError') {
+            const message = err instanceof Error ? err.message : 'agent failed';
+            apply('', ses.agentSessionId || '', message);
+            toast(message, 'err');
+          }
+        } finally {
+          setStandaloneStreamingId((cur) => (cur === ses.id ? null : cur));
+        }
+      })();
+    },
+    [en, notifyHidden, persistStandaloneSession, setStandaloneSessions, toast],
+  );
+
   const sendStandalonePrompt = useCallback(
     (
       sessionId: string,
@@ -870,6 +999,10 @@ export default function App() {
     ) => {
       const ses = standaloneRef.current.find((s) => s.id === sessionId);
       if (!ses) return;
+      if (ses.localAgent) {
+        sendLocalAgentPrompt(ses, userText, existingHistoryOverride);
+        return;
+      }
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         void Notification.requestPermission().catch(() => {});
       }
@@ -1636,6 +1769,7 @@ export default function App() {
             devices={devices}
             memoryOverview={memoryOverview}
             streamingId={standaloneStreamingId}
+            localAgents={localAgents}
             onBack={goBack}
             onSelectSession={(id) => {
               setActiveStandaloneId(id);
@@ -1647,6 +1781,7 @@ export default function App() {
                 providers.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
                 providers.find((p) => p.enabled && p.models.length > 0) ||
                 providers[0];
+              const localDefault = localAgents[0]?.id || '';
               const mId = modelId || prov?.models[0]?.id || 'deepseek-chat';
               const newId = `chat-${Date.now().toString(36)}`;
               const supportsReasoning = Boolean(
@@ -1655,10 +1790,11 @@ export default function App() {
               const created: StandaloneSession = {
                 id: newId,
                 title: en ? 'New Chat' : '新对话',
-                providerId: prov?.id || 'prov-deepseek',
-                modelId: mId,
+                localAgent: localDefault || undefined,
+                providerId: localDefault ? '' : prov?.id || 'prov-deepseek',
+                modelId: localDefault ? '' : mId,
                 presetId: presets[0]?.id || 'general',
-                deepThinking: supportsReasoning,
+                deepThinking: localDefault ? false : supportsReasoning,
                 webSearch: false,
                 companionMode: true,
                 temperature: 0.7,

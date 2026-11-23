@@ -357,6 +357,8 @@ export interface StandaloneMessage {
 
 export interface StandaloneSession {
   folder?: string;
+  localAgent?: string;
+  agentSessionId?: string;
   id: string;
   contextSummary?: { text: string; uptoMessageId: string };
   compactionCount?: number;
