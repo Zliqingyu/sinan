@@ -1813,7 +1813,7 @@ export default function App() {
                   onClick={() => switchTab(id)}
                   className="min-h-[58px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer active:scale-95 transition-transform"
                   style={{
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                     fontWeight: active ? 600 : 400,
                   }}
                 >
@@ -1821,7 +1821,7 @@ export default function App() {
                   <span className="text-[11px] leading-tight whitespace-nowrap">{label}</span>
                   <span
                     className="w-1 h-1 rounded-full mt-0.5"
-                    style={{ background: active ? 'var(--accent)' : 'transparent' }}
+                    style={{ background: active ? 'var(--fg-2)' : 'transparent' }}
                   />
                 </button>
               );

@@ -36,6 +36,7 @@
   --accent-solid: #e8a33d;
   --on-accent: #201403;
   --accent-weak: rgba(232, 163, 61, .14);
+  --selected-bg: rgba(255, 255, 255, .075);
 
   --ok: #3fb950;
   --ok-weak: rgba(63, 185, 80, .14);
@@ -81,6 +82,7 @@
   --accent-solid: #e8a33d;
   --on-accent: #221503;
   --accent-weak: rgba(230, 158, 46, .16);
+  --selected-bg: rgba(0, 0, 0, .06);
 
   --ok: #1a7f37;
   --ok-weak: rgba(26, 127, 55, .11);
@@ -200,6 +202,6 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--fg-3);
   outline-offset: 2px;
 }

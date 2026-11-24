@@ -86,8 +86,8 @@ export const AppShell: React.FC<AppShellProps> = ({
                   onClick={() => onSelectTab(id)}
                   className="w-full min-h-[54px] lg:min-h-[44px] px-2 lg:px-3 py-1.5 rounded-xl flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2.5 cursor-pointer transition-colors"
                   style={{
-                    background: active ? 'var(--accent-weak)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    background: active ? 'var(--selected-bg)' : 'transparent',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                     fontWeight: active ? 600 : 500,
                   }}
                 >
@@ -100,7 +100,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       className="hidden lg:inline-block font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md shrink-0"
                       style={{
                         background: active ? 'var(--raised)' : 'var(--input)',
-                        color: active ? 'var(--accent)' : 'var(--fg-3)',
+                        color: active ? 'var(--fg)' : 'var(--fg-3)',
                       }}
                     >
                       {badge}

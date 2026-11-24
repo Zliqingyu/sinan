@@ -433,9 +433,9 @@ export const McpServersView: React.FC<McpServersViewProps> = ({ lang, onBack, on
                     }}
                     className="min-h-[36px] rounded-xl border text-[12px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{
-                      borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                      background: active ? 'var(--accent-weak)' : 'var(--input)',
-                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                      borderColor: 'var(--divider)',
+                      background: active ? 'var(--selected-bg)' : 'var(--input)',
+                      color: active ? 'var(--fg)' : 'var(--fg-2)',
                     }}
                   >
                     {label}
@@ -464,9 +464,9 @@ export const McpServersView: React.FC<McpServersViewProps> = ({ lang, onBack, on
                         onClick={() => setDraft((d) => ({ ...d, transport: k }))}
                         className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         style={{
-                          borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                          background: active ? 'var(--accent-weak)' : 'var(--input)',
-                          color: active ? 'var(--accent)' : 'var(--fg-2)',
+                          borderColor: 'var(--divider)',
+                          background: active ? 'var(--selected-bg)' : 'var(--input)',
+                          color: active ? 'var(--fg)' : 'var(--fg-2)',
                         }}
                       >
                         {label}

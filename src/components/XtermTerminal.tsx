@@ -189,7 +189,7 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
               onClick={() => setSnippetsOpen((v) => !v)}
               aria-label={en ? 'Snippets' : '快捷片段'}
               className="w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: snippetsOpen ? 'var(--accent)' : 'var(--fg-2)' }}
+              style={{ color: snippetsOpen ? 'var(--fg)' : 'var(--fg-2)' }}
             >
               <Code2 className="w-4 h-4" />
             </button>

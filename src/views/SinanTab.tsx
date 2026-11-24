@@ -740,7 +740,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 >
                   <Check
                     className="w-4 h-4 shrink-0"
-                    style={{ color: 'var(--accent)', opacity: selected ? 1 : 0 }}
+                    style={{ color: 'var(--fg)', opacity: selected ? 1 : 0 }}
                   />
                   <span className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
                     {dir}
@@ -1030,14 +1030,14 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                   }}
                   className="w-full px-2.5 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer hover:bg-[var(--input)]"
                   style={{
-                    background: active ? 'var(--accent-weak)' : 'transparent',
+                    background: active ? 'var(--selected-bg)' : 'transparent',
                   }}
                 >
                   <span
                     className="w-9 h-9 rounded-xl shrink-0 grid place-items-center"
                     style={{
                       background: active ? 'var(--raised)' : 'var(--input)',
-                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                      color: active ? 'var(--fg)' : 'var(--fg-2)',
                     }}
                   >
                     <Icon className="w-[18px] h-[18px]" />
@@ -1046,7 +1046,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span
                         className="text-[13.5px] font-semibold truncate"
-                        style={{ color: active ? 'var(--accent)' : 'var(--fg)' }}
+                        style={{ color: active ? 'var(--fg)' : 'var(--fg)' }}
                       >
                         {opt.title}
                       </span>
@@ -1066,7 +1066,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                   </div>
                   <Check
                     className="w-4 h-4 shrink-0"
-                    style={{ color: 'var(--accent)', opacity: active ? 1 : 0 }}
+                    style={{ color: 'var(--fg)', opacity: active ? 1 : 0 }}
                   />
                 </button>
               );
@@ -1086,9 +1086,9 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 onClick={() => setDevSheetOpen(true)}
                 className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 style={{
-                  borderColor: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--divider)',
-                  background: sesFilter.device !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
-                  color: sesFilter.device !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                  borderColor: 'var(--divider)',
+                  background: sesFilter.device !== 'all' ? 'var(--selected-bg)' : 'var(--raised)',
+                  color: sesFilter.device !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
                 }}
               >
                 <span className="max-w-[78px] truncate">{devChipLabel}</span>
@@ -1100,7 +1100,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                   value={folderFilter}
                   onChange={(e) => setFolderFilter(e.target.value)}
                   className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
-                  style={{ background: 'var(--raised)', borderColor: folderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)', color: folderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }}
+                  style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: folderFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)' }}
                 >
                   <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
                   {folderNames.map((f) => (
@@ -1114,9 +1114,9 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 onClick={() => setAgSheetOpen(true)}
                 className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 style={{
-                  borderColor: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--divider)',
-                  background: sesFilter.agent !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
-                  color: sesFilter.agent !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                  borderColor: 'var(--divider)',
+                  background: sesFilter.agent !== 'all' ? 'var(--selected-bg)' : 'var(--raised)',
+                  color: sesFilter.agent !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
                 }}
               >
                 <span className="max-w-[76px] truncate">{agChipLabel}</span>
@@ -1277,9 +1277,9 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 onClick={() => setChatSourceSheetOpen(true)}
                 className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 style={{
-                  borderColor: chatSourceFilter !== 'all' ? 'var(--accent)' : 'var(--divider)',
-                  background: chatSourceFilter !== 'all' ? 'var(--accent-weak)' : 'var(--raised)',
-                  color: chatSourceFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                  borderColor: 'var(--divider)',
+                  background: chatSourceFilter !== 'all' ? 'var(--selected-bg)' : 'var(--raised)',
+                  color: chatSourceFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
                 }}
               >
                 <span className="max-w-[92px] truncate">{chatSourceLabel}</span>
@@ -1293,8 +1293,8 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                   className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
                   style={{
                     background: 'var(--raised)',
-                    borderColor: chatFolderFilter !== 'all' ? 'var(--accent)' : 'var(--divider)',
-                    color: chatFolderFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    color: chatFolderFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
@@ -1477,7 +1477,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           >
             <Check
               className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--accent)', opacity: sesFilter.device === 'all' ? 1 : 0 }}
+              style={{ color: 'var(--fg)', opacity: sesFilter.device === 'all' ? 1 : 0 }}
             />
             <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'All Devices' : '全部设备'}
@@ -1495,7 +1495,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             >
               <Check
                 className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent)', opacity: sesFilter.device === d.id ? 1 : 0 }}
+                style={{ color: 'var(--fg)', opacity: sesFilter.device === d.id ? 1 : 0 }}
               />
               <span className="flex-1 font-mono-tabular text-[14px]" style={{ color: 'var(--fg)' }}>
                 {d.name}
@@ -1521,7 +1521,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           >
             <Check
               className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--accent)', opacity: sesFilter.agent === 'all' ? 1 : 0 }}
+              style={{ color: 'var(--fg)', opacity: sesFilter.agent === 'all' ? 1 : 0 }}
             />
             <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'All Agents' : '全部 Agent'}
@@ -1539,7 +1539,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             >
               <Check
                 className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent)', opacity: sesFilter.agent === a.id ? 1 : 0 }}
+                style={{ color: 'var(--fg)', opacity: sesFilter.agent === a.id ? 1 : 0 }}
               />
               <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
                 {a.name}
@@ -1725,7 +1725,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           >
             <Check
               className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--accent)', opacity: chatSourceFilter === 'all' ? 1 : 0 }}
+              style={{ color: 'var(--fg)', opacity: chatSourceFilter === 'all' ? 1 : 0 }}
             />
             <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
               {en ? 'All Models' : '全部模型'}
@@ -1742,7 +1742,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             >
               <Check
                 className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent)', opacity: chatSourceFilter === 'local' ? 1 : 0 }}
+                style={{ color: 'var(--fg)', opacity: chatSourceFilter === 'local' ? 1 : 0 }}
               />
               <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
                 {en ? 'Local Agent' : '本机智能体'}
@@ -1761,7 +1761,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             >
               <Check
                 className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent)', opacity: chatSourceFilter === p.id ? 1 : 0 }}
+                style={{ color: 'var(--fg)', opacity: chatSourceFilter === p.id ? 1 : 0 }}
               />
               <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
                 {p.name}

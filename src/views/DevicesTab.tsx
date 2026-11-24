@@ -1553,7 +1553,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       onClick={() => setFilePathMap((m) => ({ ...m, [dev.id]: [] }))}
                       className="min-h-[36px] px-2 rounded-lg cursor-pointer shrink-0"
                       style={{
-                        color: fileIndices.length ? 'var(--accent)' : 'var(--fg)',
+                        color: 'var(--fg)',
                         fontWeight: fileIndices.length ? 500 : 600,
                       }}
                     >
@@ -2458,7 +2458,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     >
                       <div
                         className="text-[10.5px] font-mono-tabular mb-1"
-                        style={{ color: m.role === 'user' ? 'var(--accent)' : 'var(--fg-3)' }}
+                        style={{ color: m.role === 'user' ? 'var(--fg)' : 'var(--fg-3)' }}
                       >
                         {m.role}
                       </div>
@@ -2512,7 +2512,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             style={{ color: 'var(--fg)' }}
           >
             <span>{en ? 'Devices' : '设备'}</span>
-            <ChevronDown className="w-4 h-4" style={{ color: channelFilter !== 'all' ? 'var(--accent)' : 'var(--fg-2)' }} />
+            <ChevronDown className="w-4 h-4" style={{ color: channelFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)' }} />
             <span className="font-mono-tabular text-[12px] font-medium" style={{ color: 'var(--fg-2)' }}>
               {onlineCount}/{devices.length} {en ? 'online' : '在线'}
             </span>
@@ -2600,9 +2600,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               onClick={() => onChangeChannelFilter('all')}
               className="min-h-[34px] px-3 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
               style={{
-                background: 'var(--accent-weak)',
-                borderColor: 'var(--accent)',
-                color: 'var(--accent)',
+                background: 'var(--selected-bg)',
+                borderColor: 'var(--divider)',
+                color: 'var(--fg)',
               }}
             >
               <span>{en ? `Channel: ${chLabel(lang, channelFilter)}` : `通道：${chLabel(lang, channelFilter)}`}</span>
@@ -2894,9 +2894,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 onClick={() => setPairMinutes(Number(mins))}
                 className="min-h-[36px] rounded-xl border text-[12px] font-medium cursor-pointer"
                 style={{
-                  borderColor: pairMinutes === Number(mins) ? 'var(--accent)' : 'var(--divider)',
-                  background: pairMinutes === Number(mins) ? 'var(--accent-weak)' : 'var(--input)',
-                  color: pairMinutes === Number(mins) ? 'var(--accent)' : 'var(--fg-2)',
+                  borderColor: 'var(--divider)',
+                  background: pairMinutes === Number(mins) ? 'var(--selected-bg)' : 'var(--input)',
+                  color: pairMinutes === Number(mins) ? 'var(--fg)' : 'var(--fg-2)',
                 }}
               >
                 {label}
@@ -2920,9 +2920,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             onClick={() => setPairReusable((v) => !v)}
             className="w-full min-h-[38px] rounded-xl border text-[12.5px] cursor-pointer"
             style={{
-              borderColor: pairReusable ? 'var(--accent)' : 'var(--divider)',
-              background: pairReusable ? 'var(--accent-weak)' : 'var(--input)',
-              color: pairReusable ? 'var(--accent)' : 'var(--fg-2)',
+              borderColor: 'var(--divider)',
+              background: pairReusable ? 'var(--selected-bg)' : 'var(--input)',
+              color: pairReusable ? 'var(--fg)' : 'var(--fg-2)',
             }}
           >
             {pairReusable ? (en ? 'Reusable' : '可多次使用') : (en ? 'Single use' : '仅一次')}
@@ -2956,7 +2956,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           >
             <Check
               className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--accent)', opacity: channelFilter === 'all' ? 1 : 0 }}
+              style={{ color: 'var(--fg)', opacity: channelFilter === 'all' ? 1 : 0 }}
             />
             <span className="flex-1 text-[14.5px]">{en ? 'All Channels' : '全部通道'}</span>
             <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
@@ -2978,7 +2978,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               >
                 <Check
                   className="w-4 h-4 shrink-0"
-                  style={{ color: 'var(--accent)', opacity: channelFilter === c ? 1 : 0 }}
+                  style={{ color: 'var(--fg)', opacity: channelFilter === c ? 1 : 0 }}
                 />
                 <span className="flex-1 text-[14.5px]">{chLabel(lang, c)}</span>
                 <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>

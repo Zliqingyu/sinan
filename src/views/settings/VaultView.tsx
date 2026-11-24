@@ -370,9 +370,9 @@ return (
                 onClick={() => setHostGroupFilter(g)}
                 className="min-h-[30px] px-3 rounded-full border text-[12px] font-medium shrink-0 cursor-pointer"
                 style={{
-                  borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                  background: active ? 'var(--accent-weak)' : 'var(--raised)',
-                  color: active ? 'var(--accent)' : 'var(--fg-2)',
+                  borderColor: 'var(--divider)',
+                  background: active ? 'var(--selected-bg)' : 'var(--raised)',
+                  color: active ? 'var(--fg)' : 'var(--fg-2)',
                 }}
               >
                 {g === 'all' ? (en ? 'All' : '全部') : g}
@@ -457,8 +457,8 @@ return (
                     <span
                       className="px-1.5 py-0.5 rounded font-mono-tabular text-[10px]"
                       style={{
-                        background: k.kind === 'identity' ? 'var(--accent-weak)' : 'var(--input)',
-                        color: k.kind === 'identity' ? 'var(--accent)' : 'var(--fg-2)',
+                        background: k.kind === 'identity' ? 'var(--selected-bg)' : 'var(--input)',
+                        color: k.kind === 'identity' ? 'var(--fg)' : 'var(--fg-2)',
                       }}
                     >
                       {k.kind === 'identity' ? 'Identity' : k.type}
@@ -875,9 +875,9 @@ return (
                   }}
                   className="min-h-[34px] rounded-xl border font-mono-tabular text-[12px] font-semibold cursor-pointer"
                   style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                    background: active ? 'var(--accent-weak)' : 'var(--input)',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: active ? 'var(--selected-bg)' : 'var(--input)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {proto}
@@ -957,9 +957,9 @@ return (
                   onClick={() => setHostAuthType(k)}
                   className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                    background: active ? 'var(--accent-weak)' : 'var(--input)',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: active ? 'var(--selected-bg)' : 'var(--input)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}
@@ -1374,9 +1374,9 @@ return (
                   onClick={() => setKcKind(k)}
                   className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: kcKind === k ? 'var(--accent)' : 'var(--divider)',
-                    background: kcKind === k ? 'var(--accent-weak)' : 'var(--input)',
-                    color: kcKind === k ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: kcKind === k ? 'var(--selected-bg)' : 'var(--input)',
+                    color: kcKind === k ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}
@@ -1497,9 +1497,9 @@ return (
                   onClick={() => setPfKind(k)}
                   className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: pfKind === k ? 'var(--accent)' : 'var(--divider)',
-                    background: pfKind === k ? 'var(--accent-weak)' : 'var(--input)',
-                    color: pfKind === k ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: pfKind === k ? 'var(--selected-bg)' : 'var(--input)',
+                    color: pfKind === k ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}

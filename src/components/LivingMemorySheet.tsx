@@ -300,7 +300,7 @@ export const LivingMemorySheet: React.FC<LivingMemorySheetProps> = ({
                 className="min-h-[34px] px-2 rounded-lg text-[12.5px] font-medium cursor-pointer transition-colors"
                 style={{
                   background: active ? 'var(--raised)' : 'transparent',
-                  color: active ? 'var(--accent)' : 'var(--fg-2)',
+                  color: active ? 'var(--fg)' : 'var(--fg-2)',
                   boxShadow: active ? 'var(--shadow-1)' : 'none',
                 }}
               >

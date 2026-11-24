@@ -291,9 +291,9 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
                   onClick={() => setCategory(cat)}
                   className="min-h-[32px] px-3 rounded-lg border text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
                   style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                    background: active ? 'var(--accent-weak)' : 'var(--raised)',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: active ? 'var(--selected-bg)' : 'var(--raised)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {PROVIDER_CATEGORY_LABELS[cat][lang]}
@@ -692,8 +692,8 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
                         }}
                         className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
                         style={{
-                          background: m.supportsReasoning ? 'var(--accent-weak)' : 'var(--raised)',
-                          color: m.supportsReasoning ? 'var(--accent)' : 'var(--fg-3)',
+                          background: m.supportsReasoning ? 'var(--selected-bg)' : 'var(--raised)',
+                          color: m.supportsReasoning ? 'var(--fg)' : 'var(--fg-3)',
                         }}
                       >
                         {en ? 'Think' : '思考'}
@@ -728,9 +728,9 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
                   onClick={() => setNewModelReasoning((v) => !v)}
                   className="px-2.5 rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: newModelReasoning ? 'var(--accent)' : 'var(--divider)',
-                    background: newModelReasoning ? 'var(--accent-weak)' : 'var(--input)',
-                    color: newModelReasoning ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: newModelReasoning ? 'var(--selected-bg)' : 'var(--input)',
+                    color: newModelReasoning ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {en ? 'Think' : '思考'}
@@ -881,13 +881,13 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
                       setSelectedModels((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
                     }
                     className="w-full flex items-center gap-2 px-1.5 py-1 rounded-lg text-left cursor-pointer"
-                    style={{ background: active ? 'var(--accent-weak)' : 'transparent' }}
+                    style={{ background: active ? 'var(--selected-bg)' : 'transparent' }}
                   >
                     <span
                       className="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
-                      style={{ borderColor: active ? 'var(--accent)' : 'var(--divider)', background: active ? 'var(--accent)' : 'transparent' }}
+                      style={{ borderColor: 'var(--divider)', background: active ? 'var(--fg-2)' : 'transparent' }}
                     >
-                      {active && <Check className="w-2.5 h-2.5" style={{ color: 'var(--on-accent)' }} />}
+                      {active && <Check className="w-2.5 h-2.5" style={{ color: 'var(--bg)' }} />}
                     </span>
                     <span className="font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg)' }}>
                       {id}

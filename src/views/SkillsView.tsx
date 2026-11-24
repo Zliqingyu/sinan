@@ -235,9 +235,9 @@ export const SkillsView: React.FC<SkillsViewProps> = ({ lang, onBack, onToast })
                       }}
                       className="min-h-[36px] rounded-xl border text-[12.5px] font-medium cursor-pointer"
                       style={{
-                        borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                        background: active ? 'var(--accent-weak)' : 'var(--input)',
-                        color: active ? 'var(--accent)' : 'var(--fg-2)',
+                        borderColor: 'var(--divider)',
+                        background: active ? 'var(--selected-bg)' : 'var(--input)',
+                        color: active ? 'var(--fg)' : 'var(--fg-2)',
                       }}
                     >
                       {label}
@@ -314,9 +314,9 @@ export const SkillsView: React.FC<SkillsViewProps> = ({ lang, onBack, onToast })
                   onClick={() => setImportTarget('custom')}
                   className="min-h-[38px] px-2 rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: importTarget === 'custom' || isMobile ? 'var(--accent)' : 'var(--divider)',
-                    background: importTarget === 'custom' || isMobile ? 'var(--accent-weak)' : 'var(--input)',
-                    color: importTarget === 'custom' || isMobile ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: importTarget === 'custom' || isMobile ? 'var(--selected-bg)' : 'var(--input)',
+                    color: importTarget === 'custom' || isMobile ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {en ? 'Chat Skills (PC & Mobile)' : '对话技能库（PC / 手机通用）'}
@@ -327,9 +327,9 @@ export const SkillsView: React.FC<SkillsViewProps> = ({ lang, onBack, onToast })
                   onClick={() => setImportTarget('local')}
                   className="min-h-[38px] px-2 rounded-xl border text-[12px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   style={{
-                    borderColor: !isMobile && importTarget === 'local' ? 'var(--accent)' : 'var(--divider)',
-                    background: !isMobile && importTarget === 'local' ? 'var(--accent-weak)' : 'var(--input)',
-                    color: !isMobile && importTarget === 'local' ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: !isMobile && importTarget === 'local' ? 'var(--selected-bg)' : 'var(--input)',
+                    color: !isMobile && importTarget === 'local' ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {isMobile

@@ -306,11 +306,11 @@ return (
                         <span
                           className="w-5 h-5 rounded-full border grid place-items-center shrink-0"
                           style={{
-                            borderColor: ep.active ? 'var(--accent)' : 'var(--divider)',
-                            background: ep.active ? 'var(--accent-weak)' : 'transparent',
+                            borderColor: 'var(--divider)',
+                            background: ep.active ? 'var(--selected-bg)' : 'transparent',
                           }}
                         >
-                          {ep.active && <Check className="w-3 h-3" style={{ color: 'var(--accent)' }} />}
+                          {ep.active && <Check className="w-3 h-3" style={{ color: 'var(--fg-2)' }} />}
                         </span>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -390,9 +390,9 @@ return (
                   }}
                   className="min-h-[34px] rounded-xl border text-[12px] font-medium cursor-pointer"
                   style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                    background: active ? 'var(--accent-weak)' : 'var(--input)',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: active ? 'var(--selected-bg)' : 'var(--input)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {chLabel(lang, k)}
@@ -538,9 +538,9 @@ return (
                   onClick={() => setEpChannel(ch)}
                   className="min-h-[34px] rounded-xl border text-[11.5px] font-medium cursor-pointer"
                   style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                    background: active ? 'var(--accent-weak)' : 'var(--input)',
-                    color: active ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: active ? 'var(--selected-bg)' : 'var(--input)',
+                    color: active ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {chLabel(lang, ch)}

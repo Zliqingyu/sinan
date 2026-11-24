@@ -590,9 +590,9 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                     onClick={() => setFolderFilter(f)}
                     className="min-h-[26px] px-2.5 rounded-full border text-[11px] shrink-0 cursor-pointer"
                     style={{
-                      borderColor: active ? 'var(--accent)' : 'var(--divider)',
-                      background: active ? 'var(--accent-weak)' : 'var(--raised)',
-                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                      borderColor: 'var(--divider)',
+                      background: active ? 'var(--selected-bg)' : 'var(--raised)',
+                      color: active ? 'var(--fg)' : 'var(--fg-2)',
                     }}
                   >
                     {f === 'all' ? (en ? 'All' : '全部') : f}
@@ -613,11 +613,11 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                   type="button"
                   onClick={() => onSelectSession(s.id)}
                   className="flex-1 min-w-0 text-left px-2.5 py-2 rounded-xl cursor-pointer transition-colors"
-                  style={{ background: isCur ? 'var(--accent-weak)' : 'transparent' }}
+                  style={{ background: isCur ? 'var(--selected-bg)' : 'transparent' }}
                 >
                   <div
                     className="text-[13px] font-semibold truncate"
-                    style={{ color: isCur ? 'var(--accent)' : 'var(--fg)' }}
+                    style={{ color: 'var(--fg)' }}
                   >
                     {lz(lang, s.title)}
                   </div>
@@ -1130,7 +1130,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                           className="rounded-xl border p-3 space-y-2"
                           style={{
                             background: 'var(--raised)',
-                            borderColor: prop.status === 'pending' ? 'var(--accent)' : 'var(--divider)',
+                            borderColor: 'var(--divider)',
                           }}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1202,7 +1202,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                           className="rounded-xl border p-3 space-y-2"
                           style={{
                             background: 'var(--raised)',
-                            borderColor: act.status === 'pending' ? 'var(--accent)' : 'var(--divider)',
+                            borderColor: 'var(--divider)',
                           }}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1436,9 +1436,9 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             }
             className="min-h-[32px] px-3 rounded-full border text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
             style={{
-              borderColor: activeSession.deepThinking ? 'var(--accent)' : 'var(--divider)',
-              background: activeSession.deepThinking ? 'var(--accent-weak)' : 'var(--raised)',
-              color: activeSession.deepThinking ? 'var(--accent)' : 'var(--fg-2)',
+              borderColor: 'var(--divider)',
+              background: activeSession.deepThinking ? 'var(--selected-bg)' : 'var(--raised)',
+              color: activeSession.deepThinking ? 'var(--fg)' : 'var(--fg-2)',
             }}
           >
             <Gauge className="w-3.5 h-3.5" />
@@ -1452,9 +1452,9 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
             }
             className="min-h-[32px] px-3 rounded-full border text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
             style={{
-              borderColor: activeSession.webSearch ? 'var(--accent)' : 'var(--divider)',
-              background: activeSession.webSearch ? 'var(--accent-weak)' : 'var(--raised)',
-              color: activeSession.webSearch ? 'var(--accent)' : 'var(--fg-2)',
+              borderColor: 'var(--divider)',
+              background: activeSession.webSearch ? 'var(--selected-bg)' : 'var(--raised)',
+              color: activeSession.webSearch ? 'var(--fg)' : 'var(--fg-2)',
             }}
           >
             <Globe className="w-3.5 h-3.5" />
@@ -1783,11 +1783,11 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                     setHistoryOpen(false);
                   }}
                   className="flex-1 min-w-0 text-left px-1.5 py-1 rounded-lg cursor-pointer"
-                  style={{ background: isCur ? 'var(--accent-weak)' : 'transparent' }}
+                  style={{ background: isCur ? 'var(--selected-bg)' : 'transparent' }}
                 >
                   <div
                     className="text-[13.5px] font-semibold truncate"
-                    style={{ color: isCur ? 'var(--accent)' : 'var(--fg)' }}
+                    style={{ color: 'var(--fg)' }}
                   >
                     {lz(lang, s.title)}
                   </div>
@@ -1889,7 +1889,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
                 >
                   <Check
                     className="w-4 h-4 mt-0.5 shrink-0"
-                    style={{ color: 'var(--accent)', opacity: active ? 1 : 0 }}
+                    style={{ color: 'var(--fg)', opacity: active ? 1 : 0 }}
                   />
                   <div className="min-w-0">
                     <div className="text-[14px] font-semibold" style={{ color: 'var(--fg)' }}>

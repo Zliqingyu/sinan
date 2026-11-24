@@ -1115,7 +1115,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                     className="min-h-[30px] px-2.5 rounded-lg text-[12px] font-medium cursor-pointer transition-colors"
                     style={{
                       background: active ? 'var(--raised)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--fg-2)',
+                      color: active ? 'var(--fg)' : 'var(--fg-2)',
                       boxShadow: active ? 'var(--shadow-1)' : 'none',
                     }}
                   >
@@ -1385,9 +1385,9 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                   onClick={() => onUpdatePrefs({ theme: k })}
                   className="min-h-[34px] px-3 rounded-full border text-[12.5px] font-medium cursor-pointer"
                   style={{
-                    borderColor: prefs.theme === k ? 'var(--accent)' : 'var(--divider)',
-                    background: prefs.theme === k ? 'var(--accent-weak)' : 'var(--input)',
-                    color: prefs.theme === k ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: prefs.theme === k ? 'var(--selected-bg)' : 'var(--input)',
+                    color: prefs.theme === k ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}
@@ -1414,9 +1414,9 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                   onClick={() => onUpdatePrefs({ font: k })}
                   className="min-h-[34px] px-3 rounded-full border text-[12.5px] font-medium cursor-pointer"
                   style={{
-                    borderColor: prefs.font === k ? 'var(--accent)' : 'var(--divider)',
-                    background: prefs.font === k ? 'var(--accent-weak)' : 'var(--input)',
-                    color: prefs.font === k ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: prefs.font === k ? 'var(--selected-bg)' : 'var(--input)',
+                    color: prefs.font === k ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}
@@ -1442,9 +1442,9 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                   onClick={() => onUpdatePrefs({ density: k })}
                   className="min-h-[34px] px-3 rounded-full border text-[12.5px] font-medium cursor-pointer"
                   style={{
-                    borderColor: prefs.density === k ? 'var(--accent)' : 'var(--divider)',
-                    background: prefs.density === k ? 'var(--accent-weak)' : 'var(--input)',
-                    color: prefs.density === k ? 'var(--accent)' : 'var(--fg-2)',
+                    borderColor: 'var(--divider)',
+                    background: prefs.density === k ? 'var(--selected-bg)' : 'var(--input)',
+                    color: prefs.density === k ? 'var(--fg)' : 'var(--fg-2)',
                   }}
                 >
                   {label}

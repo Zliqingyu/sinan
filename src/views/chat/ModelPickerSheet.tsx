@@ -111,7 +111,7 @@ export const ModelPickerSheet: React.FC<ModelPickerSheetProps> = ({
                   }}
                   className="w-full min-h-[44px] px-3 flex items-center gap-2.5 text-left cursor-pointer"
                 >
-                  <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)', opacity: selected ? 1 : 0 }} />
+                  <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--fg)', opacity: selected ? 1 : 0 }} />
                   <span className="flex-1 min-w-0 text-[13.5px] font-medium truncate" style={{ color: 'var(--fg)' }}>
                     {a.name}
                   </span>
@@ -161,7 +161,7 @@ export const ModelPickerSheet: React.FC<ModelPickerSheetProps> = ({
                   >
                     <Check
                       className="w-4 h-4 shrink-0"
-                      style={{ color: 'var(--accent)', opacity: selected ? 1 : 0 }}
+                      style={{ color: 'var(--fg)', opacity: selected ? 1 : 0 }}
                     />
                     <span className="flex-1 min-w-0 font-mono-tabular text-[13.5px] font-medium truncate" style={{ color: 'var(--fg)' }}>
                       {m.id}
