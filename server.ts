@@ -141,6 +141,8 @@ import {
   applyMemoryProposal,
   getLivingConfig,
   getLivingMemoryOverview,
+  updateMemoryLongterm,
+  updateMemoryToday,
   initLivingMemory,
   noteToday,
   recallMemory,
@@ -2082,6 +2084,16 @@ app.get('/api/memory/overview', requireAuth, (_req, res) => {
 app.put('/api/memory/profile', requireAuth, (req, res) => {
   const overview = updateLivingMemoryProfile(req.body || {});
   res.json(overview);
+});
+
+app.put('/api/memory/today', requireAuth, (req, res) => {
+  const content = typeof req.body?.content === 'string' ? req.body.content : '';
+  res.json(updateMemoryToday(content));
+});
+
+app.put('/api/memory/longterm', requireAuth, (req, res) => {
+  const content = typeof req.body?.content === 'string' ? req.body.content : '';
+  res.json(updateMemoryLongterm(content));
 });
 
 app.post('/api/memory/note', requireAuth, (req, res) => {

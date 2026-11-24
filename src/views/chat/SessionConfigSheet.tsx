@@ -1,8 +1,8 @@
 import React from 'react';
 import { BookHeart, Download, Laptop, Trash2, Upload } from 'lucide-react';
-import { BottomSheet } from '../../components/ModalSheets';
 import type { Device, PromptPreset, StandaloneSession } from '../../types/sinan';
 import { lz, type Lang } from '../../i18n/translations';
+import { AppHeader } from '../../components/UiPrimitives';
 
 export interface SessionConfigSheetProps {
   sessionConfigOpen: boolean;
@@ -55,16 +55,13 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
   autoRotateChat,
   onToggleAutoRotateChat,
   onImportSession,
-}) => (
-  <>
-  {/* 3. 会话参数设置 Sheet */}
-  <BottomSheet
-    open={sessionConfigOpen}
-    title={en ? 'Session Settings' : '会话参数'}
-    lang={lang}
-    onClose={() => setSessionConfigOpen(false)}
-  >
-    <div className="space-y-4">
+}) => {
+  if (!sessionConfigOpen) return null;
+  return (
+  <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: 'var(--bg)' }}>
+    <AppHeader title={en ? 'Session Settings' : '会话参数'} lang={lang} onBack={() => setSessionConfigOpen(false)} />
+    <div className="sn-scroll flex-1 overflow-y-auto px-4 md:px-6 py-4">
+      <div className="max-w-3xl mx-auto w-full space-y-4">
       <div>
         <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--fg-2)' }}>
           {en ? 'Title' : '会话标题'}
@@ -108,7 +105,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
 
       <div>
         <div className="flex items-center justify-between text-[12px] font-medium mb-1.5" style={{ color: 'var(--fg-2)' }}>
-          <span>{en ? 'Temperature' : '随机性 (Temperature)'}</span>
+          <span>{en ? 'Temperature' : '随机性'}</span>
           <span className="font-mono-tabular" style={{ color: 'var(--accent)' }}>
             {currentTemp.toFixed(1)}
           </span>
@@ -122,14 +119,8 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
           onChange={(e) =>
             onUpdateSession(activeSession.id, { temperature: parseFloat(e.target.value) })
           }
-          className="w-full accent-[var(--accent)]"
+          className="w-full accent-[var(--fg-2)]"
         />
-      </div>
-
-      <div className="text-[11.5px] leading-4 px-1" style={{ color: 'var(--fg-3)' }}>
-        {en
-          ? 'Context: automatic — the chat keeps as much history as the model window allows.'
-          : '自动：按模型窗口尽量多带，超了从最早的开始丢。'}
       </div>
 
       <div
@@ -145,14 +136,14 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
             type="checkbox"
             checked={activeSession.companionMode !== false}
             onChange={(e) => onUpdateSession(activeSession.id, { companionMode: e.target.checked })}
-            className="w-4 h-4 accent-[var(--accent)]"
+            className="w-4 h-4 accent-[var(--fg-2)]"
           />
         </label>
 
         <div className="px-3 py-2.5 space-y-1.5">
           <div className="flex items-center gap-1.5 text-[12px] font-medium" style={{ color: 'var(--fg-2)' }}>
             <Laptop className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            <span>{en ? 'Default computer (optional)' : '默认电脑（可留空 / 可多台）'}</span>
+            <span>{en ? 'Default computer (optional)' : '默认电脑'}</span>
           </div>
           <select
             value={activeSession.targetDeviceId || ''}
@@ -162,7 +153,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
             className="w-full min-h-[38px] px-2.5 rounded-lg border text-[13px] outline-none"
             style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
           >
-            <option value="">{en ? 'Auto (Active Online Computer)' : '自动选择（优先真实在线电脑）'}</option>
+            <option value="">{en ? 'Auto (Active Online Computer)' : '自动'}</option>
             <option value="*">{en ? 'All online computers (*)' : '所有在线电脑（*）'}</option>
             {devices.map((d) => (
               <option key={d.id} value={d.id}>
@@ -227,7 +218,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
               type="checkbox"
               checked={autoRotateChat}
               onChange={(e) => onToggleAutoRotateChat(e.target.checked)}
-              className="w-4 h-4 accent-[var(--accent)]"
+              className="w-4 h-4 accent-[var(--fg-2)]"
             />
           </label>
         </div>
@@ -246,7 +237,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
           className="w-full min-h-[44px] px-3 flex items-center justify-between text-[13.5px] cursor-pointer"
           style={{ color: 'var(--fg)' }}
         >
-          <span>{en ? 'Edit Persona & Memory' : '查看/编辑伙伴记忆与人设'}</span>
+          <span>{en ? 'Edit Persona & Memory' : '伙伴记忆'}</span>
           <BookHeart className="w-4 h-4" style={{ color: 'var(--accent)' }} />
         </button>
         <button
@@ -285,7 +276,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
           className="w-full min-h-[44px] px-3 flex items-center justify-between text-[13.5px] cursor-pointer"
           style={{ color: 'var(--fg)' }}
         >
-          <span>{en ? 'Export JSON (re-importable)' : '导出 JSON（可再导入）'}</span>
+          <span>{en ? 'Export JSON (re-importable)' : '导出 JSON'}</span>
           <Download className="w-4 h-4" style={{ color: 'var(--fg-3)' }} />
         </button>
         <label
@@ -326,6 +317,8 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
           <Trash2 className="w-4 h-4" />
         </button>
       </div>
+      </div>
     </div>
-  </BottomSheet>  </>
-);
+  </div>
+  );
+}

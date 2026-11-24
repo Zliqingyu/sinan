@@ -93,9 +93,9 @@ export async function handleCompanionPreviewRoute(req: Request, res: Response) {
       toolEvents.push({
         id: `tl-note-${Date.now().toString(36)}`,
         name: 'memory_note_today',
-        label: en ? 'Append Today.md' : '记入今日工作记忆',
+        label: en ? 'Append Today.md' : '写入今日记忆',
         status: 'done',
-        summary: 'Brain/Today.md',
+        summary: '今日记忆',
       });
     }
   }
@@ -204,7 +204,7 @@ export async function handleCompanionPreviewRoute(req: Request, res: Response) {
     lines.push(
       en
         ? `I'm here! Memory home is awake and today's context has been noted.\n\n- **No LLM API key is filled yet**, so conversational reasoning is in preview mode.\n- Add any provider key in **Settings → API & Models** (DeepSeek / OpenAI / Anthropic / OpenRouter / Kimi / etc.) to enable full multi-step AI conversations with live web search and computer control.`
-        : `我在呢！Living-Agent-OS 记忆主页已唤醒，你的这句对话也已记入今日工作记忆（\`Brain/Today.md\`）。\n\n- **当前供应商尚未填写 API Key**，对话生成处于本地预览模式（但**长期记忆检索/提案、实时联网搜索、电脑节点检查**均已真实生效）。\n- 在「设置 → API 与模型」填入任意一家供应商的 Key 后，即可由大模型自主规划多轮记忆回忆、联网调研与电脑操作。`,
+        : `我在呢！Living-Agent-OS 记忆主页已唤醒，你的这句对话也已写入今日记忆。\n\n- **当前供应商尚未填写 API Key**，对话生成处于本地预览模式（但**长期记忆检索/提案、实时联网搜索、电脑节点检查**均已真实生效）。\n- 在「设置 → API 与模型」填入任意一家供应商的 Key 后，即可由大模型自主规划多轮记忆回忆、联网调研与电脑操作。`,
     );
   }
 

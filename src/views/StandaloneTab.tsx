@@ -694,8 +694,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
         <button
           type="button"
           onClick={() => setMemorySheetOpen(true)}
-          aria-label={en ? 'Living Memory' : '伙伴记忆'}
-          title={en ? 'Living Memory' : '伙伴记忆'}
+          aria-label={en ? 'Memory & Dreams' : '记忆梦境'}
+          title={en ? 'Memory & Dreams' : '记忆梦境'}
           className="relative w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-xl cursor-pointer"
           style={{ color: activeSession.companionMode === false ? 'var(--fg-3)' : 'var(--fg-2)' }}
         >
@@ -1917,7 +1917,7 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 6. Living-Agent-OS 伙伴记忆管理 Sheet */}
+      {/* 6. 记忆梦境整页 */}
       <LivingMemorySheet
         open={memorySheetOpen}
         lang={lang}

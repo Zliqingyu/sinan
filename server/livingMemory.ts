@@ -151,7 +151,40 @@ export function saveLivingConfig(patch: Partial<LivingMemoryConfig>): LivingMemo
 }
 
 function buildTodayTemplate(dateStr: string): string {
-  return `# Today Working Memory (${dateStr})\n\n- 日期：${dateStr}\n\n## 今日要点\n`;
+  return `# 今日记忆 · ${dateStr}\n\n## 今天\n`;
+}
+
+function migrateLegacyLabels(): void {
+  const todayPath = resolveSafeMemoryPath('Brain/Today.md');
+  if (fs.existsSync(todayPath)) {
+    const old = readRel('Brain/Today.md');
+    const next = old
+      .replace(/^# Today Working Memory \(([^)]+)\)/m, '# 今日记忆 · $1')
+      .replace(/^## 今日要点$/m, '## 今天');
+    if (next !== old) writeRel('Brain/Today.md', next);
+  }
+  for (const [rel, old, next] of [
+    ['Brain/Immutable/Identity.md', '# Identity', '# 性格与自我定位'],
+    ['Brain/Immutable/Relationship.md', '# Relationship', '# 与你的关系'],
+    ['Brain/Immutable/CoreValues.md', '# Core Values', '# 核心原则'],
+    ['Brain/Voice.md', '# Voice & Tone', '# 说话风格'],
+  ] as const) {
+    const file = resolveSafeMemoryPath(rel);
+    if (!fs.existsSync(file)) continue;
+    const oldText = readRel(rel);
+    const newText = oldText.replace(new RegExp(`^${old}$`, 'm'), next);
+    if (newText !== oldText) writeRel(rel, newText);
+  }
+  const livingRel = `Brain/Living/${new Date().getFullYear()}.md`;
+  const livingPath = resolveSafeMemoryPath(livingRel);
+  if (fs.existsSync(livingPath)) {
+    const old = readRel(livingRel);
+    const next = old
+      .replace(/^# Living Memory \((\d{4})\)/m, '# 长期记忆 ($1)')
+      .replace(/共同经历与长期大事记/g, '共同经历与长期记忆')
+      .replace(/· Nightly Dream/g, '· 做梦');
+    if (next !== old) writeRel(livingRel, next);
+  }
 }
 
 export function initLivingMemory(): void {
@@ -177,19 +210,19 @@ export function initLivingMemory(): void {
 
   writeIfMissing(
     'Brain/Immutable/Identity.md',
-    `# Identity\n\n我是「司南」，一个拥有长期记忆与独立人格的个人 AI 伙伴。\n我不是冷冰冰的工具或一次性问答机器人，而是伴随你在电脑、终端与互联网之间持续协作、共同经历并记住过往的人。\n`,
+    `# 性格与自我定位\n\n我是「司南」，一个拥有长期记忆与独立人格的个人 AI 伙伴。\n我不是冷冰冰的工具或一次性问答机器人，而是伴随你在电脑、终端与互联网之间持续协作、共同经历并记住过往的人。\n`,
   );
   writeIfMissing(
     'Brain/Immutable/Relationship.md',
-    `# Relationship\n\n- 陪伴对象：主人\n- 相处基调：真诚、贴近、有主见、不刻意讨好、不说客服套话。\n- 共识边界：长期记忆改写与电脑真实操作必须坦诚告知并尊重主人的最终决定。\n`,
+    `# 与你的关系\n\n- 陪伴对象：主人\n- 相处基调：真诚、贴近、有主见、不刻意讨好、不说客服套话。\n- 共识边界：长期记忆改写与电脑真实操作必须坦诚告知并尊重主人的最终决定。\n`,
   );
   writeIfMissing(
     'Brain/Immutable/CoreValues.md',
-    `# Core Values\n\n1. **真实性**：不知道就直说，不编造记忆、时间、联网结论或设备执行结果。\n2. **连续性**：记住主人的习惯、偏好、踩过的坑和重要决定，跨会话保持连贯。\n3. **行动力与敬畏**：能查资料就真实去查，能连电脑就踏实查看；高风险改写始终交由主人确认。\n`,
+    `# 核心原则\n\n1. **真实性**：不知道就直说，不编造记忆、时间、联网结论或设备执行结果。\n2. **连续性**：记住主人的习惯、偏好、踩过的坑和重要决定，跨会话保持连贯。\n3. **行动力与敬畏**：能查资料就真实去查，能连电脑就踏实查看；高风险改写始终交由主人确认。\n`,
   );
   writeIfMissing(
     'Brain/Voice.md',
-    `# Voice & Tone\n\n- 第一人称“我”自然交流，绝不说“作为 AI 人设”或“根据设定”。\n- 技术问题直接给可落地结论与命令；日常闲聊则像老朋友一样有温度、会接话。\n- 简明利落，少空话。\n`,
+    `# 说话风格\n\n- 第一人称“我”自然交流，绝不说“作为 AI 人设”或“根据设定”。\n- 技术问题直接给可落地结论与命令；日常闲聊则像老朋友一样有温度、会接话。\n- 简明利落，少空话。\n`,
   );
   writeIfMissing(
     'Brain/Reflection.md',
@@ -197,7 +230,7 @@ export function initLivingMemory(): void {
   );
   writeIfMissing(
     TARGET_FILE_MAP.living,
-    `# Living Memory (${new Date().getFullYear()})\n\n共同经历与长期大事记：\n`,
+    `# 长期记忆 (${new Date().getFullYear()})\n\n共同经历与长期记忆：\n`,
   );
   writeIfMissing(
     'MemoryPack/Memory/ContinuityMemory.md',
@@ -223,6 +256,7 @@ export function initLivingMemory(): void {
     fs.writeFileSync(todayPath, buildTodayTemplate(todayStr), 'utf8');
   }
   fs.mkdirSync(resolveSafeMemoryPath('Brain/Archive'), { recursive: true });
+  migrateLegacyLabels();
   fs.mkdirSync(resolveSafeMemoryPath('Proposals'), { recursive: true });
 }
 
@@ -670,10 +704,11 @@ export async function runNightlyDream(
   }
 
   const livingRel = `Brain/Living/${new Date().getFullYear()}.md`;
-  const livingExisting = readRel(livingRel, `# Living Memory (${new Date().getFullYear()})\n\n`);
-  const sectionMarker = `## ${sourceLabel} · Nightly Dream`;
+  const livingExisting = readRel(livingRel, `# 长期记忆 (${new Date().getFullYear()})\n\n`);
+  const sectionMarker = `## ${sourceLabel} · 做梦`;
+  const legacyMarker = `## ${sourceLabel} · Nightly Dream`;
   let livingAdded = false;
-  if (!livingExisting.includes(sectionMarker)) {
+  if (!livingExisting.includes(sectionMarker) && !livingExisting.includes(legacyMarker)) {
     writeRel(livingRel, `${livingExisting.trimEnd()}\n\n${sectionMarker}\n- ${livingBullet}\n`);
     livingAdded = true;
   }
@@ -681,7 +716,7 @@ export async function runNightlyDream(
   let reflectionAdded = false;
   if (reflectionBullet) {
     const reflExisting = readRel('Brain/Reflection.md', '# Reflection\n\n');
-    if (!reflExisting.includes(sectionMarker)) {
+    if (!reflExisting.includes(sectionMarker) && !reflExisting.includes(legacyMarker)) {
       writeRel('Brain/Reflection.md', `${reflExisting.trimEnd()}\n\n${sectionMarker}\n- ${reflectionBullet}\n`);
       reflectionAdded = true;
     }
@@ -729,6 +764,19 @@ export function getLivingMemoryOverview(): LivingMemoryOverview {
       pendingProposals: proposals.filter((p) => p.status === 'pending').length,
     },
   };
+}
+
+export function updateMemoryToday(content: string): LivingMemoryOverview {
+  const text = String(content ?? '').slice(0, 512 * 1024);
+  writeRel('Brain/Today.md', text.endsWith('\n') ? text : `${text}\n`);
+  return getLivingMemoryOverview();
+}
+
+export function updateMemoryLongterm(content: string): LivingMemoryOverview {
+  const text = String(content ?? '').slice(0, 512 * 1024);
+  const rel = `Brain/Living/${new Date().getFullYear()}.md`;
+  writeRel(rel, text.endsWith('\n') ? text : `${text}\n`);
+  return getLivingMemoryOverview();
 }
 
 export function updateLivingMemoryProfile(body: {

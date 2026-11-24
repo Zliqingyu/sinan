@@ -712,6 +712,20 @@ export async function updateMemoryProfile(patch: {
   });
 }
 
+export async function saveMemoryTodayApi(content: string): Promise<LivingMemoryOverview> {
+  return apiFetch<LivingMemoryOverview>('/api/memory/today', {
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function saveMemoryLongtermApi(content: string): Promise<LivingMemoryOverview> {
+  return apiFetch<LivingMemoryOverview>('/api/memory/longterm', {
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  });
+}
+
 export async function addMemoryNoteApi(
   note: string,
 ): Promise<{ path: string; line: string; overview: LivingMemoryOverview }> {
