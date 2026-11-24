@@ -47,7 +47,7 @@
 
 没有出现：设置 → Vault → Hosts 手动加 SSH 主机。跨网络时先把两台机器放进同一个 Tailscale。
 
-SSH 到不了的电脑（比如 Windows）：装上桌面版，设置 → 连接到另一台 Sinan，填 hub 地址和配对码。桌面安装包自带 agent，不用单独装；配对一次后就记住了，之后开机自动连回去。
+桌面版、服务器版安装包都自带 agent：在另一台 Sinan 的 设置 → 连接到另一台 Sinan 填 hub 地址和配对码。配对一次后开机自动连回去。
 
 ### 体检
 
@@ -58,7 +58,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 逐项检查 hub、数据库、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
 
 ```
-司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.3
+司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.4
 
 ✓ hub        hub 在跑（端口 3000）
 ✓ database   SQLite 可读写

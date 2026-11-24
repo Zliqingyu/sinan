@@ -149,17 +149,17 @@ function buildDoctorSteps(dev: Device, lang: Lang, liveProbe?: LiveProbeResult |
       why: dev.manual
         ? (en
             ? 'Manually added fallback SSH host without sinan-probe.'
-            : '该主机为手动添加的兜底 SSH 主机，未安装 sinan-probe 探针。')
+            : '手动添加的 SSH 主机，未装探针。')
         : (en
             ? 'Relay or overlay node did not respond; host may be asleep or blocked.'
-            : '中继或虚拟内网节点未响应，可能是目标机器休眠或防火墙拦截。'),
+            : '中继或内网节点无响应，机器可能休眠或被拦截。'),
       next: dev.manual
         ? (en
             ? 'Open Terminal directly via SSH, or install the probe from Add Device.'
-            : '点击下方「打开终端」直接使用 SSH 救急，或按添加引导安装探针。')
+            : '用 SSH 终端救急，或安装探针。')
         : (en
             ? 'Check power and network, or verify the tunnel / relay daemon.'
-            : '检查设备电源与网络，或确认 Tailscale / 自建 Relay 容器正在运行。'),
+            : '检查电源与网络，或确认 Tailscale / Relay 在运行。'),
     },
     {
       stage: en ? 'TLS Handshake' : 'TLS 握手',
@@ -809,7 +809,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             <div className="space-y-3">
               <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
                 <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
-                  {en ? '24h Heartbeat (1h per block)' : '24 小时心跳（每格 1 小时）'}
+                  {en ? 'Heartbeat · 24h' : '心跳 · 24 小时'}
                 </div>
                 <HeartbeatStrip values={dev.heartbeat} tall lang={lang} />
               </div>
@@ -817,7 +817,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[12.5px] font-medium" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'Endpoints (Auto-select)' : '可达通道地址簿（自动择优）'}
+                    {en ? 'Connections' : '连接方式'}
                   </span>
                   <button
                     type="button"
@@ -1014,7 +1014,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               installAgent
                 ? en
                   ? `Runs the official install command over SSH on ${dev.name}. This changes that computer.`
-                  : `会通过 SSH 在 ${dev.name} 上执行官方安装命令，会改动那台电脑。`
+                  : `通过 SSH 在 ${dev.name} 上执行官方安装命令。`
                 : undefined
             }
             confirmLabel={en ? 'Install' : '安装'}
@@ -1083,8 +1083,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
             >
               {en
-                ? 'This computer is reachable over SSH. Install sinan-agent there to browse or resume its CLI sessions.'
-                : '这台电脑目前只有 SSH 连接。装上 sinan-agent 后，才能在这里浏览/续接它上面的 CLI 会话。'}
+                ? 'SSH only. Install sinan-agent to browse its CLI sessions.'
+                : '仅 SSH。装上 sinan-agent 才能浏览会话。'}
             </div>
           )}
 
@@ -1234,8 +1234,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   </div>
                   <p className="text-[12px] m-0" style={{ color: 'var(--fg-3)' }}>
                     {en
-                      ? 'You can ask Chat or a local agent directly to inspect or edit files on this PC.'
-                      : '可在「会话」中直接让模型或本机智能体读写当前电脑的目录和文件。'}
+                      ? 'Ask Chat or a local agent to read and edit files here.'
+                      : '在「会话」里让模型或本机智能体读写文件。'}
                   </p>
                 </div>
               ) : useRemoteFs ? (
@@ -1495,8 +1495,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   </div>
                   <p className="text-[12.5px] m-0" style={{ color: 'var(--fg-2)' }}>
                     {en
-                      ? 'Cannot read whitelisted files while offline.'
-                      : '无法读取白名单文件系统，等设备恢复在线或通过 Doctor 排查后重试。'}
+                      ? 'Device offline.'
+                      : '设备离线，暂时读不了文件。'}
                   </p>
                   <div className="flex justify-center gap-2 pt-1">
                     <button
@@ -1689,8 +1689,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             isLocalHost ? (
               <div className="rounded-2xl border p-4 text-[13px]" style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}>
                 {en
-                  ? 'This is the local Hub host. Permissions follow the current desktop user and Chat Control settings.'
-                  : '这是当前运行的司南本机节点，权限受当前系统账户和「会话控制模式」约束，不支持从远程列表吊销或移除。'}
+                  ? 'Local hub host. Permissions follow the system user and Chat Control.'
+                  : '本机节点，权限由系统账户和会话控制模式决定。'}
               </div>
             ) : (
             <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>

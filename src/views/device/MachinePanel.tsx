@@ -964,8 +964,8 @@ export function MachinePanel({
         ) : (
           <div className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
             {en
-              ? 'See the machine context the Agent receives: identity, observed facts, approved knowledge, and labeling rules.'
-              : '查看 Agent 实际收到的机器上下文：身份、Facts、approved 知识和标签规则。'}
+              ? 'The machine context the Agent receives.'
+              : 'Agent 实际收到的机器上下文。'}
           </div>
         )}
       </div>

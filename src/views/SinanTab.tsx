@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Compass,
   Copy,
   Download,
@@ -75,7 +74,6 @@ interface SinanTabProps {
   onUpdateSessionCwd: (sesId: string, cwd: string) => void;
   onUpdateSessionFolder: (sesId: string, folder: string) => void;
   onToolDecision: (sesId: string, msgIdx: number, approve: boolean) => void;
-  onOpenAudit: () => void;
   onDeleteSession: (id: string) => void;
 }
 
@@ -112,7 +110,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   onUpdateSessionCwd,
   onUpdateSessionFolder,
   onToolDecision,
-  onOpenAudit,
   onDeleteSession,
 }) => {
   const en = lang === 'en';
@@ -923,10 +920,10 @@ export const SinanTab: React.FC<SinanTabProps> = ({
             <div className="flex items-center gap-1 pr-1">
               <button
                 type="button"
-                onClick={() => setDrawerOpen('run')}
-                aria-label={en ? 'Running tasks' : '运行中任务'}
+                onClick={() => setDrawerOpen(runningCount > 0 ? 'run' : 'audit')}
+                aria-label={en ? 'Tasks & audit' : '任务与审计'}
                 className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-                style={{ color: 'var(--running)' }}
+                style={{ color: 'var(--fg-2)' }}
               >
                 <Activity className="w-[20px] h-[20px]" />
                 {runningCount > 0 && (
@@ -937,15 +934,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                     {runningCount}
                   </span>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen('audit')}
-                aria-label={en ? 'Audit log' : '审计记录'}
-                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-                style={{ color: 'var(--fg-2)' }}
-              >
-                <Clock className="w-[20px] h-[20px]" />
               </button>
               <button
                 type="button"
@@ -1555,21 +1543,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         title={en ? 'Active & Audit' : '后台任务与审计'}
         lang={lang}
         onClose={() => setDrawerOpen(null)}
-        rightSlot={
-          drawerOpen === 'audit' ? (
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(null);
-                onOpenAudit();
-              }}
-              className="px-2.5 py-1.5 text-[12px] font-medium cursor-pointer"
-              style={{ color: 'var(--accent)' }}
-            >
-              {en ? 'All' : '全部'}
-            </button>
-          ) : null
-        }
       >
         <div className="grid grid-cols-2 gap-1 p-1 rounded-xl mb-3" style={{ background: 'var(--input)' }}>
           <button
@@ -1642,7 +1615,7 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           </div>
         ) : (
           <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-            {audits.slice(0, 12).map((a, idx) => (
+            {audits.map((a, idx) => (
               <div key={idx} className="py-2.5 flex items-center gap-2.5">
                 <span className="w-[74px] shrink-0 font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
                   {lz(lang, a.t)}

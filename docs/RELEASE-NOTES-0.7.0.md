@@ -1,7 +1,14 @@
-# 司南 0.7.0-beta.3 发布说明
+# 司南 0.7.0-beta.4 发布说明
 
 发布日期：2026-11-24
-版本：`0.7.0-beta.3`
+版本：`0.7.0-beta.4`
+
+## beta.4 变更
+
+- 添加设备、连接到另一台 Sinan 等页面去掉解释性长文案，统一为短句和单一动作
+- 远程智能体页合并重复的「运行中 / 审计」入口；审计不再跳转设置页，抽屉内直接展开全部
+- 服务器版默认内置 Agent（`SINAN_DATA_DIR/agent`），与桌面版能力一致
+- 设备页、通道页、连接页等说明文字统一缩短
 
 ## 这版是什么
 
@@ -51,7 +58,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.3-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.4-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -59,17 +66,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.3-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.4-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.3-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.4-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.3-linux-x86_64.AppImage
-./sinan-0.7.0-beta.3-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.4-linux-x86_64.AppImage
+./sinan-0.7.0-beta.4-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -77,8 +84,8 @@ chmod +x sinan-0.7.0-beta.3-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.3-linux.tar.gz
-cd sinan-server-0.7.0-beta.3
+tar -xzf sinan-server-0.7.0-beta.4-linux.tar.gz
+cd sinan-server-0.7.0-beta.4
 ./start.sh
 ```
 
@@ -102,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 验证情况
 
-- 自动化测试：145 通过
+- 自动化测试：146 通过
 - `tsc --noEmit` 通过
 - CI：Android APK、Android 模拟器 smoke、Windows / macOS / Linux 桌面、服务器包、发布汇总
 - Linux 桌面壳在 CI 中实际启动

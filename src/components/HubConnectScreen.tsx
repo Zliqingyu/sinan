@@ -75,8 +75,8 @@ export const HubConnectScreen: React.FC<HubConnectScreenProps> = ({ lang, onConn
         </h1>
         <p className="text-[13px] mt-2 leading-relaxed" style={{ color: 'var(--fg-3)' }}>
           {en
-            ? 'Enter the hub address on your computer — LAN IP, Tailscale name or tunnel URL. No domain needed.'
-            : '填电脑上的 hub 地址：局域网 IP、Tailscale 名字或隧道地址。不需要域名。'}
+            ? 'Enter the hub address: LAN IP, Tailscale name or tunnel URL.'
+            : '填电脑上的 hub 地址：局域网 IP、Tailscale 名字或隧道地址。'}
         </p>
 
         <label className="block mt-7 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--fg-3)' }}>
@@ -141,8 +141,8 @@ export const HubConnectScreen: React.FC<HubConnectScreenProps> = ({ lang, onConn
 
       <p className="w-full max-w-[440px] mx-auto text-[11px] leading-relaxed" style={{ color: 'var(--fg-3)' }}>
         {en
-          ? 'The address is shown in Sinan on your computer: Settings → Network channels, or the pairing panel.'
-          : '地址在电脑上的司南里能看到：设置 → 网络通道，或设备页的配对面板。'}
+          ? 'Find it in Settings → Network channels, or the pairing panel on Devices.'
+          : '在电脑上的司南里找：设置 → 网络通道，或设备页的配对面板。'}
       </p>
     </div>
   );

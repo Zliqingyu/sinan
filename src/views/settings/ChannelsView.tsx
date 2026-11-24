@@ -236,8 +236,8 @@ return (
             </div>
             <div className="text-[11.5px] leading-4 max-w-sm mx-auto" style={{ color: 'var(--fg-3)' }}>
               {en
-                ? 'Three ways to reach this computer: direct (LAN or public address), mesh (Tailscale), or a reverse tunnel (frp / cloudflared / ngrok).'
-                : '手机找到这台电脑只有三种方式：直连（局域网或公网地址）、组网（Tailscale）、反向隧道（frp / cloudflared / ngrok）。'}
+                ? 'Direct, mesh (Tailscale), or reverse tunnel.'
+                : '直连、组网（Tailscale）或反向隧道。'}
             </div>
             <button
               type="button"
@@ -460,8 +460,8 @@ return (
         {netKind === 'mesh' && (
           <p className="text-[11px] leading-4 px-1" style={{ color: 'var(--fg-3)' }}>
             {en
-              ? 'Tailscale is installed and signed in on the computer itself; here you only record its address.'
-              : 'Tailscale 是装在那台电脑上的，这里只记录它的地址。'}
+              ? 'Install Tailscale on that computer; enter its address here.'
+              : 'Tailscale 装在那台电脑上，这里只填地址。'}
           </p>
         )}
 

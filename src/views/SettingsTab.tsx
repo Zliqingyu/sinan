@@ -59,7 +59,6 @@ import { VaultView } from './settings/VaultView';
 import { apiFetch, getHubBase, openExternal } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
 import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS, getEnabledAgentsForDevice } from '../data/cliAgents';
-import { isDesktopApp } from '../utils/platform';
 
 function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
   if (!latest) return false;
@@ -579,8 +578,8 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                 style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
               >
                 {en
-                  ? 'Local agents only run when Sinan is opened on your PC desktop.'
-                  : '本地智能体仅在电脑端（PC）管理与调用，手机端默认已隔离。'}
+                  ? 'Local agents run on PC only.'
+                  : '本地智能体仅电脑端可用。'}
               </div>
             ) : (
               <>
@@ -1051,7 +1050,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
 
         {/* System */}
-        {isDesktopApp() && !isMobile && !getHubBase() && (
+        {!isMobile && !getHubBase() && (
           <>
             <div className="text-[12px] font-semibold mt-4 mb-1.5 px-1" style={{ color: 'var(--fg-2)' }}>
               {en ? 'Connect' : '连接'}

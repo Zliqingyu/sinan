@@ -295,8 +295,8 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
         </div>
         <div className="text-[12px] max-w-xs leading-5" style={{ color: 'var(--fg-3)' }}>
           {en
-            ? 'Start a chat. If the model list is empty, add an API provider in Settings → API & Models first.'
-            : '新建一个对话开始聊天。如果模型列表是空的，先去「设置 → API 与模型」添加供应商和 Key。'}
+            ? 'Start a chat. Add a provider in Settings → API & Models if needed.'
+            : '新建对话开始聊天。没有模型先到「设置 → API 与模型」添加供应商。'}
         </div>
         <button
           type="button"

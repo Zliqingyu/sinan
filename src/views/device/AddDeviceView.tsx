@@ -30,6 +30,17 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
   const card = 'rounded-2xl border p-4 space-y-3';
   const cardStyle = { background: 'var(--raised)', borderColor: 'var(--divider)' };
 
+  const ttlLabel = (p: PairingInfo | null) => {
+    if (!p) return en ? 'Choose' : '选择';
+    if (p.ttl.includes('永久')) return en ? 'Permanent' : '永久';
+    const m = p.ttl.match(/(\d+(?:\.\d+)?)\s*(分钟|小时|天)/);
+    if (!m) return p.ttl;
+    const unit = en
+      ? ({ 分钟: 'm', 小时: 'h', 天: 'd' } as Record<string, string>)[m[2]]
+      : m[2];
+    return en ? `${m[1]}${unit}` : `${m[1]} ${unit}`;
+  };
+
   const apply = (kind: CodeKind) => {
     if (kind === 'temp') onRefreshPairingCode({ ttlMinutes: 30, reusable: false });
     if (kind === 'day') onRefreshPairingCode({ ttlDays: 1, reusable: true });
@@ -47,58 +58,59 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
       <div className="sn-scroll flex-1 px-4 md:px-6 py-4">
         <div className="max-w-xl mx-auto w-full space-y-3">
           <div className={card} style={cardStyle}>
-            <div className="text-[15px] font-semibold" style={{ color: 'var(--fg)' }}>
-              {en ? 'SSH-reachable computers appear automatically' : '能 SSH 到的电脑会自动出现'}
-            </div>
-            <div className="text-[12.5px] leading-5" style={{ color: 'var(--fg-2)' }}>
-              {en
-                ? 'Same LAN or Tailscale, and ssh <host> works.'
-                : '同一个局域网或 Tailscale，并且 ssh <主机> 能登录。'}
-            </div>
-            <button
-              type="button"
-              onClick={onOpenHosts}
-              className="min-h-[40px] px-4 rounded-xl text-[13px] font-semibold cursor-pointer"
-              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-            >
-              {en ? 'Open Hosts' : '打开 Hosts'}
-            </button>
-          </div>
-
-          <div className={card} style={cardStyle}>
-            <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
-              {en ? 'Pairing code' : '配对码'}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+                {en ? 'Pairing code' : '配对码'}
+              </span>
+              <span className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {ttlLabel(pairing)}
+              </span>
             </div>
             <button
               type="button"
               onClick={() => setCodeSheet(true)}
-              className="w-full min-h-[56px] rounded-xl border border-dashed flex items-center justify-between px-4 cursor-pointer"
+              className="w-full min-h-[56px] rounded-xl border border-dashed flex items-center px-4 cursor-pointer"
               style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
             >
               <span className="font-mono-tabular text-[20px] font-bold tracking-wider" style={{ color: 'var(--fg)' }}>
                 {pairing?.code || '—'}
               </span>
-              <span className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                {pairing?.ttl || (en ? 'Click to choose' : '点击选择')}
-              </span>
             </button>
-            <div className="text-[11.5px] leading-5" style={{ color: 'var(--fg-3)' }}>
-              {en
-                ? 'For a computer that cannot be reached by SSH: enter this code in its Sinan agent.'
-                : 'SSH 到不了的电脑：在这个码选择有效期，然后在它的 Sinan Agent 里填入。'}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Enter it in the other Sinan' : '在另一台 Sinan 里填入'}
+              </span>
+              {pairing && (
+                <button
+                  type="button"
+                  onClick={() => onCopy(pairing.code, en ? 'Copied' : '已复制')}
+                  className="min-h-[32px] px-3 rounded-lg border text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {en ? 'Copy' : '复制'}
+                </button>
+              )}
             </div>
-            {pairing && (
-              <button
-                type="button"
-                onClick={() => onCopy(pairing.code, en ? 'Pairing code copied' : '配对码已复制')}
-                className="min-h-[36px] px-3 rounded-xl border text-[12px] inline-flex items-center gap-1.5 cursor-pointer self-start"
-                style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
-              >
-                <Copy className="w-3.5 h-3.5" />
-                {en ? 'Copy code' : '复制配对码'}
-              </button>
-            )}
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenHosts}
+            className="w-full min-h-[52px] px-4 rounded-2xl border flex items-center justify-between gap-2 text-left cursor-pointer"
+            style={cardStyle}
+          >
+            <span className="text-[13.5px]" style={{ color: 'var(--fg)' }}>
+              {en ? 'SSH hosts' : 'SSH 主机'}
+            </span>
+            <span className="text-[12px] font-semibold" style={{ color: 'var(--accent)' }}>
+              {en ? 'Manage' : '管理'}
+            </span>
+          </button>
+
+          <p className="text-[11.5px] leading-5 m-0 px-1" style={{ color: 'var(--fg-3)' }}>
+            {en ? 'Desktop and server editions both include the agent.' : '桌面版、服务器版都内置 Agent。'}
+          </p>
         </div>
       </div>
 
@@ -109,14 +121,11 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
         onClose={() => setCodeSheet(false)}
       >
         <div className="space-y-2.5 pb-2">
-          <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>
-            {en ? 'Choose a validity, a new code is generated.' : '选择有效期，会生成一个新码。'}
-          </div>
           {(
             [
-              ['temp', en ? 'Temporary · 30 min · single use' : '临时码 · 30 分钟 · 仅一次'],
-              ['day', en ? 'One day' : '一日码 · 24 小时'],
-              ['long', en ? 'Long-term · permanent' : '长期码 · 永久'],
+              ['temp', en ? '30 min · single use' : '30 分钟 · 仅一次'],
+              ['day', en ? '1 day' : '1 天'],
+              ['long', en ? 'Permanent' : '永久'],
             ] as const
           ).map(([kind, label]) => (
             <button
@@ -131,7 +140,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
           ))}
           <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}>
             <div className="text-[13px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Custom' : '自定义时间码'}
+              {en ? 'Custom' : '自定义'}
             </div>
             <div className="flex items-center gap-2">
               <input

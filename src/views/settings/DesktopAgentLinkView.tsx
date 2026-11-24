@@ -82,7 +82,7 @@ export const DesktopAgentLinkView: React.FC<DesktopAgentLinkViewProps> = ({
           {status && !status.available && (
             <div className={card} style={cardStyle}>
               <div className="text-[13px]" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Only the desktop app can connect this computer.' : '只有桌面版可以把这台电脑接出去。'}
+                {en ? 'This build has no built-in agent.' : '这个版本没有内置 Agent。'}
               </div>
             </div>
           )}
@@ -101,9 +101,7 @@ export const DesktopAgentLinkView: React.FC<DesktopAgentLinkViewProps> = ({
                   )}
                 </div>
                 <div className="text-[12px] leading-5" style={{ color: 'var(--fg-2)' }}>
-                  {en
-                    ? 'Make this computer controllable by another hub. Commands, files, terminal and facts; no desktop screen.'
-                    : '让另一台 hub 控制这台电脑：命令、文件、终端、Facts；不含桌面画面。'}
+                  {en ? 'Let another Sinan control this computer.' : '让另一台 Sinan 控制这台电脑。'}
                 </div>
               </div>
 
@@ -122,7 +120,7 @@ export const DesktopAgentLinkView: React.FC<DesktopAgentLinkViewProps> = ({
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[11.5px]" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'Pairing code (first time only)' : '配对码（仅首次）'}
+                    {en ? 'Pairing code' : '配对码'}
                   </span>
                   <input
                     value={code}
