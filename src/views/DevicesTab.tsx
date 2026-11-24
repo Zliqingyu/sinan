@@ -38,6 +38,7 @@ import type {
   AppPrefs,
   AuditEntry,
   Device,
+  PairingInfo,
   DirNode,
   RouteState,
   SinanSession,
@@ -52,6 +53,8 @@ interface DevicesTabProps {
   lang: Lang;
   route: Extract<RouteState, { tab: 'devices' }>;
   devices: Device[];
+  pairing: PairingInfo | null;
+  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
   sessions: SinanSession[];
   audits: AuditEntry[];
   snippets?: SnippetItem[];
@@ -182,6 +185,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   lang,
   route,
   devices,
+  pairing,
+  onRefreshPairingCode,
   sessions,
   audits,
   snippets = [],
@@ -491,8 +496,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     return (
       <AddDeviceView
         lang={lang}
+        pairing={pairing}
         onBack={onBack}
         onOpenHosts={() => onNavigate({ tab: 'settings', view: 'vault', kind: 'hosts' })}
+        onCopy={onCopy}
+        onRefreshPairingCode={onRefreshPairingCode}
       />
     );
   }

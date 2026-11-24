@@ -48,6 +48,7 @@ import {
   getKv,
   getProviderInternal,
   getSinanSession,
+  issuePairingCode,
   redeemPairingCode,
   listDevices,
   listNetworkChannels,
@@ -612,6 +613,14 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
   const enabled = Boolean(req.body?.enabled);
   setKv('chatTabEnabled', enabled);
   res.json({ enabled });
+});
+
+app.post('/api/pairing/refresh', requireAuth, (req, res) => {
+  const ttlDays = Number(req.body?.ttlDays) || undefined;
+  const ttlMinutes = req.body?.ttlMinutes !== undefined ? Number(req.body.ttlMinutes) : undefined;
+  const reusable = req.body?.reusable !== false;
+  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable });
+  res.json(next);
 });
 
 /* ---------------- Devices & Real Probes ---------------- */

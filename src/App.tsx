@@ -19,6 +19,7 @@ import type {
   KnownHost,
   LivingMemoryOverview,
   NetworkChannelConfig,
+  PairingInfo,
   PortForwardRule,
   PromptPreset,
   RouteState,
@@ -65,6 +66,7 @@ interface BootstrapPayload {
   version?: string;
   prefs: AppPrefs;
   chatTabEnabled: boolean;
+  pairing: PairingInfo;
   devices: Device[];
   providers: ApiProviderConfig[];
   presets: PromptPreset[];
@@ -138,6 +140,7 @@ export default function App() {
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [knownHosts, setKnownHosts] = useState<KnownHost[]>([]);
   const [connLogs, setConnLogs] = useState<ConnLog[]>([]);
+  const [pairing, setPairing] = useState<PairingInfo | null>(null);
   const [networkChannels, setNetworkChannels] = useState<NetworkChannelConfig[]>([]);
 
 
@@ -246,6 +249,7 @@ export default function App() {
         if (!alive) return;
         setPrefs({ ...DEFAULT_PREFS, ...(data.prefs || {}) });
         setChatTabEnabled(data.chatTabEnabled);
+        if (data.pairing) setPairing(data.pairing);
         if (data.version) setAppVersion(data.version);
         setDevices(data.devices || []);
         setProviders(data.providers || []);
@@ -842,6 +846,24 @@ export default function App() {
     [],
   );
 
+  const refreshPairingCode = useCallback(
+    (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => {
+      void (async () => {
+        try {
+          const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
+            method: 'POST',
+            body: JSON.stringify(opts || { ttlDays: 365, reusable: true }),
+          });
+          setPairing(next);
+          toast(en ? 'Pairing code updated' : '配对码已更新');
+        } catch (err) {
+          toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
+        }
+      })();
+    },
+    [toast, en],
+  );
+
   const showTabbar =
     authPhase === 'ready' &&
     ((route.tab === 'devices' && route.view === 'list') ||
@@ -988,6 +1010,8 @@ export default function App() {
             lang={prefs.lang}
             route={route}
             devices={displayDevices}
+            pairing={pairing}
+            onRefreshPairingCode={refreshPairingCode}
             prefs={prefs}
             isMobile={isMobile}
             onRefreshLocalHost={refreshLocalHost}
