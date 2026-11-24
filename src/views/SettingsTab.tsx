@@ -157,7 +157,7 @@ const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err')
           {en ? 'Local port' : '本地端口'}
         </div>
         <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-          {en ? 'Restarts the local hub' : '修改后自动重启本机 hub'}
+          {en ? 'Restarts the local hub' : '修改后自动重启'}
         </div>
       </div>
       <input
@@ -301,12 +301,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     return map[kind];
   };
 
-const [joinSheetOpen, setJoinSheetOpen] = useState(false);
-const [joinHubDraft, setJoinHubDraft] = useState('');
-const [joinCodeDraft, setJoinCodeDraft] = useState('');
-const [joinBusy, setJoinBusy] = useState(false);
-const [joinErr, setJoinErr] = useState('');
-const [joinStatus, setJoinStatus] = useState<{ joined: boolean; hub: string }>({ joined: false, hub: '' });
 const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
 const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; url?: string; error?: string } | null>(null);
 const [updateBusy, setUpdateBusy] = useState(false);
@@ -320,7 +314,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [showAllAgents, setShowAllAgents] = useState(false);
   const [selectedAgentDevId, setSelectedAgentDevId] = useState<string>('__default__');
   const [localAgentsRefreshing, setLocalAgentsRefreshing] = useState(false);
-  const [activeSessSheetOpen, setActiveSessSheetOpen] = useState(false);
   const [presetsSheetOpen, setPresetsSheetOpen] = useState(false);
   const [presetEditOpen, setPresetEditOpen] = useState(false);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
@@ -387,33 +380,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       setUpdateInfo({ current: appVersion || '', latest: null, error: err instanceof Error ? err.message : 'failed' });
     } finally {
       setUpdateBusy(false);
-    }
-  };
-
-  const loadJoinStatus = async () => {
-    try {
-      const st = await apiFetch<{ joined: boolean; hub: string }>('/api/agent/join');
-      setJoinStatus({ joined: Boolean(st.joined), hub: st.hub || '' });
-    } catch {
-      // 未登录等情况下忽略
-    }
-  };
-
-  const joinOtherHub = async () => {
-    setJoinBusy(true);
-    setJoinErr('');
-    try {
-      const res = await apiFetch<{ ok: boolean; hub: string }>('/api/agent/join', {
-        method: 'POST',
-        body: JSON.stringify({ hub: joinHubDraft.trim(), code: joinCodeDraft.trim() }),
-      });
-      setJoinStatus({ joined: true, hub: res.hub });
-      setJoinCodeDraft('');
-      onToast(en ? 'Joining that hub…' : '正在接入…', 'ok');
-    } catch (err) {
-      setJoinErr(err instanceof Error ? err.message : 'join failed');
-    } finally {
-      setJoinBusy(false);
     }
   };
 
@@ -816,7 +782,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   /* ---------------- 4. Settings Home ---------------- */
   const enabledProvCount = providers.filter((p) => p.enabled).length;
   const totalModelCount = providers.filter((p) => p.enabled).reduce((n, p) => n + p.models.length, 0);
-  const activeRunCount = sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length;
   const enabledNetCount = networkChannels.filter((c) => c.enabled).length;
   const meshNetOn = networkChannels.some((c) => c.kind === 'mesh' && c.enabled);
 
@@ -1175,58 +1140,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ tab: 'settings', view: 'audit' })}
-            className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
-          >
-            <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Audit' : '审计'}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSessSheetOpen(true)}
-            className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer"
-          >
-            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Active Sessions' : '运行中会话'}
-            </span>
-            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {activeRunCount}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
-
-          <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3">
-            <span className="text-[14.5px] shrink-0" style={{ color: 'var(--fg)' }}>
-              {en ? 'Running as' : '运行方式'}
-            </span>
-            <span className="font-mono-tabular text-[12px] truncate" style={{ color: 'var(--fg-3)' }}>
-              {getHubBase() ? (en ? `client · ${getHubBase()}` : `客户端 · ${getHubBase()}`) : en ? 'hub on this machine' : '本机 hub'}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setJoinSheetOpen(true);
-              setJoinErr('');
-              void loadJoinStatus();
-            }}
-            className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer"
-          >
-            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Join another hub (reverse)' : '本机接入另一台（反向）'}
-            </span>
-            <span className="font-mono-tabular text-[12px] truncate" style={{ color: joinStatus.joined ? 'var(--ok)' : 'var(--fg-3)' }}>
-              {joinStatus.joined ? (en ? 'Joined' : '已接入') : ''}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
-
           <div className="min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
@@ -1329,50 +1242,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
               {backupErr}
             </div>
           )}
-        </div>
-      </BottomSheet>
-
-      {/* Join another Sinan as agent */}
-      <BottomSheet
-        open={joinSheetOpen}
-        title={en ? 'Join another hub (reverse)' : '本机接入另一台（反向）'}
-        lang={lang}
-        onClose={() => setJoinSheetOpen(false)}
-      >
-        <div className="space-y-3 pb-2">
-          {joinStatus.joined && (
-            <div className="rounded-xl px-3 py-2 text-[12px] font-mono-tabular break-all" style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}>
-              {en ? 'Joined: ' : '已接入：'}{joinStatus.hub}
-            </div>
-          )}
-          <input
-            value={joinHubDraft}
-            onChange={(e) => setJoinHubDraft(e.target.value)}
-            placeholder="http://192.168.1.10:8420"
-            className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <input
-            value={joinCodeDraft}
-            onChange={(e) => setJoinCodeDraft(e.target.value)}
-            placeholder="SN-XXXX-XXXX"
-            className="w-full min-h-[42px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none uppercase"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          {joinErr && (
-            <div className="text-[12px]" style={{ color: 'var(--err)' }}>
-              {joinErr}
-            </div>
-          )}
-          <button
-            type="button"
-            disabled={joinBusy || !joinHubDraft.trim() || !joinCodeDraft.trim()}
-            onClick={() => void joinOtherHub()}
-            className="w-full min-h-[44px] rounded-xl font-semibold text-[13.5px] cursor-pointer disabled:opacity-40"
-            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-          >
-            {joinBusy ? (en ? 'Joining…' : '接入中…') : (en ? 'Join' : '接入')}
-          </button>
         </div>
       </BottomSheet>
 
@@ -1597,49 +1466,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
       </BottomSheet>
 
-      {/* Active Sessions Sheet */}
-      <BottomSheet open={activeSessSheetOpen} title={en ? 'Active Sessions' : '运行中会话'} lang={lang} onClose={() => setActiveSessSheetOpen(false)}>
-        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-          {sessions.filter((s) => s.status === 'running' || s.status === 'waiting').length ? (
-            sessions
-              .filter((s) => s.status === 'running' || s.status === 'waiting')
-              .map((s) => {
-                const devName = devices.find((d) => d.id === s.device)?.name || s.device;
-                return (
-                  <div key={s.id} className="py-2.5 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveSessSheetOpen(false);
-                        onNavigate({ tab: 'sinan', view: 'chat', id: s.id });
-                      }}
-                      className="flex-1 min-w-0 text-left cursor-pointer"
-                    >
-                      <div className="text-[14px] font-semibold truncate" style={{ color: 'var(--fg)' }}>
-                        {lz(lang, s.name)}
-                      </div>
-                      <div className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {devName} · {s.status === 'waiting' ? (en ? 'Waiting' : '等待确认') : (en ? 'Running' : '运行中')}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStopSession(s.id)}
-                      className="min-h-[36px] px-3 rounded-xl border text-[12.5px] font-medium shrink-0 cursor-pointer"
-                      style={{ borderColor: 'var(--err)', color: 'var(--err)' }}
-                    >
-                      {en ? 'Stop' : '停止'}
-                    </button>
-                  </div>
-                );
-              })
-          ) : (
-            <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
-              {en ? 'No active sessions' : '无运行中会话'}
-            </div>
-          )}
-        </div>
-      </BottomSheet>
 
     </div>
   );

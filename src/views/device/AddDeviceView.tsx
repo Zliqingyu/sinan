@@ -32,9 +32,6 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
 const [cmdOs, setCmdOs] = useState<'windows' | 'linux'>('windows');
 const [scriptPreviewOpen, setScriptPreviewOpen] = useState(false);
 const [inviteUrls, setInviteUrls] = useState<string[]>([]);
-const [inviteAddr, setInviteAddr] = useState('');
-const [inviteCode, setInviteCode] = useState('');
-const [inviteBusy, setInviteBusy] = useState(false);
 
 
 useEffect(() => {
@@ -50,24 +47,6 @@ useEffect(() => {
   };
 }, [open]);
 
-const connectByInvite = async () => {
-  if (inviteBusy) return;
-  setInviteBusy(true);
-  try {
-    await apiFetch('/api/remote/connect', {
-      method: 'POST',
-      body: JSON.stringify({ address: inviteAddr.trim(), code: inviteCode.trim().toUpperCase() }),
-    });
-    onToast(en ? 'Connected. The device will show up shortly.' : '已连接，几秒后对方会出现在列表里');
-    setInviteCode('');
-    onBack();
-  } catch (err) {
-    onToast(err instanceof Error ? err.message : en ? 'Connection failed' : '连接失败', 'err');
-  } finally {
-    setInviteBusy(false);
-  }
-};
-
 return (
   <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
     <AppHeader title={en ? 'Add Device' : '添加设备'} lang={lang} onBack={onBack} />
@@ -76,7 +55,7 @@ return (
       <div className="grid grid-cols-1 md:grid-cols-[1fr_200px] gap-3">
         <div className="rounded-2xl border p-3.5 flex flex-col justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
           <div className="text-[12px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
-            {en ? 'Pairing Code (temporary)' : '配对码（临时密码）'} · {lz(lang, pairing.ttl)}
+            {en ? 'Pairing code' : '配对码'} · {lz(lang, pairing.ttl)}
           </div>
           <div
             className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed font-mono-tabular text-[20px] font-bold tracking-wider"
@@ -135,7 +114,7 @@ return (
               </div>
             ))}
             <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-              {en ? 'Give this address and the code to the other Sinan.' : '把这个地址和上面的码，填到另一台司南里。'}
+              {en ? 'Enter this address and code on the other Sinan.' : '另一台司南填这个地址和配对码。'}
             </div>
           </div>
         </div>
@@ -153,48 +132,6 @@ return (
         </div>
       </div>
 
-      <div className="rounded-2xl border p-3 space-y-2" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-        <div className="text-[12.5px] font-medium" style={{ color: 'var(--fg)' }}>
-          {en ? 'Connect with a code from another computer' : '用另一台的配对码连接'}
-        </div>
-        <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-          {en
-            ? 'On the other Sinan open Add Device, then enter its address and code here.'
-            : '在那台司南打开「添加设备」，把它显示的地址和配对码填到这里。'}
-        </div>
-        <input
-          value={inviteAddr}
-          onChange={(e) => setInviteAddr(e.target.value)}
-          placeholder={en ? 'Address, e.g. 192.168.1.10:8420' : '地址，如 192.168.1.10:8420'}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          className="w-full min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-          style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-        />
-        <div className="flex gap-2">
-          <input
-            value={inviteCode}
-            onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-            placeholder={en ? 'Pairing code' : '配对码'}
-            autoCapitalize="characters"
-            autoCorrect="off"
-            spellCheck={false}
-            className="flex-1 min-w-0 min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[12.5px] outline-none"
-            style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <button
-            type="button"
-            disabled={inviteBusy || !inviteAddr.trim() || !inviteCode.trim()}
-            onClick={() => void connectByInvite()}
-            className="min-h-[38px] px-4 rounded-xl font-semibold text-[12.5px] cursor-pointer disabled:opacity-40"
-            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-          >
-            {inviteBusy ? (en ? 'Connecting…' : '连接中…') : en ? 'Connect' : '连接'}
-          </button>
-        </div>
-      </div>
-
       <div className="rounded-2xl border p-3" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
         <div className="flex items-center justify-between mb-2">
           <span className="text-[12.5px] font-medium" style={{ color: 'var(--fg-2)' }}>
@@ -206,7 +143,7 @@ return (
             className="text-[12px] font-medium cursor-pointer underline underline-offset-2"
             style={{ color: 'var(--accent)' }}
           >
-            {en ? 'Inspect script' : '先审查安装脚本'}
+            {en ? 'View script' : '查看脚本'}
           </button>
         </div>
         <div className="grid grid-cols-2 gap-1 p-1 rounded-xl" style={{ background: 'var(--input)' }}>
@@ -249,12 +186,12 @@ return (
         <div className="min-w-0">
           <div className="text-[12.5px] font-medium flex items-center gap-1.5" style={{ color: 'var(--fg)' }}>
             <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} />
-            <span>{en ? 'WSS Hub Online' : 'WSS 网关在线 · 自动接入'}</span>
+            <span>{en ? 'Waiting for the device' : '等待目标机器连接'}</span>
           </div>
           <div className="text-[11.5px] mt-0.5 truncate" style={{ color: 'var(--fg-3)' }}>
             {en
               ? 'The agent dials out over WebSocket; the device appears in the list once paired.'
-              : '目标机器执行命令后会主动连回来，配对成功即出现在设备列表'}
+              : '运行命令后会自动出现。'}
           </div>
         </div>
       </div>
