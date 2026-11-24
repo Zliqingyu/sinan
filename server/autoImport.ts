@@ -16,7 +16,7 @@ import { backfillUnboundDevices } from './machine/identity.ts';
 import { collectSshFingerprint } from './machine/fingerprints.ts';
 import { recordMachineEvent } from './machine/events.ts';
 import { getMachineInitStatus, isMachineLayerEnabled } from './machine/migrations.ts';
-import { discoverNetwork, listTailscalePeers, probePort, type TailscalePeer } from './discovery.ts';
+import { discoverNetwork, listTailscalePeers, type TailscalePeer } from './discovery.ts';
 import { discoverSshConfig } from './sshConfig.ts';
 import { deviceSlug, normalizeHostName } from './hostNames.ts';
 
@@ -185,18 +185,10 @@ function relativeSeen(iso?: string): string {
   return `${Math.round(hours / 24)} 天前`;
 }
 
-async function guessSshPort(ip: string): Promise<string> {
-  for (const port of [22, 18402, 2222]) {
-    if (await probePort(ip, port, 400)) return String(port);
-  }
-  return '22';
-}
-
 function buildTailscaleDevice(
   peer: TailscalePeer,
   id: string,
   user: string,
-  port: string,
   status: 'online' | 'offline',
   diag: string,
 ): Device {
@@ -212,7 +204,7 @@ function buildTailscaleDevice(
     ip: peer.ip,
     lastActive: peer.online ? '刚刚' : '离线',
     user,
-    port,
+    port: '22',
     keyId: '',
     workdirs: [user ? (user === 'root' ? '/root' : `/home/${user}`) : '/'],
     manual: true,
@@ -224,7 +216,7 @@ function buildTailscaleDevice(
     heartbeat: Array(24).fill(0),
     agents: [],
     sec: { extExec: true, roOutside: true, revoked: false },
-    endpoints: [{ label: 'Tailscale', url: `ssh://${peer.ip}:${port}`, channel: 'Tailscale', active: true }],
+    endpoints: [{ label: 'Tailscale', url: `ssh://${peer.ip}:22`, channel: 'Tailscale', active: true }],
     files: null,
     protocol: 'SSH',
     authType: 'key',
@@ -276,18 +268,6 @@ export async function syncTailscaleDevices(): Promise<{
 
       // beta.5 及更早版本把 hub 本机用户名写进了远程设备，在线/离线都迁移掉。
       if (existing.user && existing.user === os.userInfo().username) patch.user = '';
-      if (peer.online) {
-        // 端口仍是默认 22 时顺带探测常见 SSH 端口（如 SG 的 18402）。
-        if (String(existing.port || '22') === '22') {
-          const guessed = await guessSshPort(peer.ip);
-          if (guessed !== '22') {
-            patch.port = guessed;
-            patch.endpoints = (existing.endpoints || []).map((ep) =>
-              ep.channel === 'Tailscale' ? { ...ep, url: `ssh://${peer.ip}:${guessed}` } : ep,
-            );
-          }
-        }
-      }
 
       const changed =
         (patch.status && patch.status !== existing.status) ||
@@ -303,9 +283,8 @@ export async function syncTailscaleDevices(): Promise<{
       continue;
     }
 
-    // SSH 用户名无法从 Tailscale 推断，留空等用户补；同时探测常见 SSH 端口，避免默认 22 直接失败。
-    const port = peer.online ? await guessSshPort(peer.ip) : '22';
-    const device = buildTailscaleDevice(peer, id, '', port, status, diag);
+    // SSH 用户名和端口都不自动猜，留默认值由用户自己填。
+    const device = buildTailscaleDevice(peer, id, '', status, diag);
     upsertDevice(device, { isReal: true });
     devices.push(device);
     added.push(device.name);
