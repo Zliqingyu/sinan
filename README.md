@@ -49,7 +49,7 @@ curl -fsSL "<HUB>/api/agent/install.sh?code=<CODE>" | bash
 
 Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
 
-配对码在控制台「设备 → 添加设备」生成，有效期可选 30 分钟 / 1 小时 / 1 天 / 7 天 / 30 天 / 自定义，可选单次或多次。同一时间只保留一个有效码。用 Claude Code 的话仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
+配对码在控制台「设备 → 添加设备」生成，默认长期有效、可重复使用；点刷新换新码。用 Claude Code 的话仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
 
 ### 一台电脑同时连多个 hub
 

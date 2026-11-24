@@ -2746,48 +2746,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           <div className="py-12 text-center space-y-2.5">
             <Activity className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
             {devices.length === 0 ? (
-              <div className="max-w-xl mx-auto text-left space-y-3">
-                <div className="text-center space-y-1">
-                  <div className="text-[15px] font-semibold" style={{ color: 'var(--fg)' }}>
-                    {en ? 'No computers yet' : '还没有电脑'}
-                  </div>
-                  <div className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
-                    {en ? 'Generate a code, run it on the other computer.' : '生成配对码，在另一台电脑上运行。'}
-                  </div>
+              <div className="max-w-md mx-auto text-center space-y-3">
+                <div className="text-[15px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'No devices yet' : '还没有设备'}
                 </div>
-
-                <div className="rounded-2xl border divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-                  <div className="px-3 py-2.5 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>1</span>
-                      <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
-                        {en ? 'Pairing code' : '配对码'}
-                      </span>
-                      <span className="font-mono-tabular text-[13px] font-bold" style={{ color: 'var(--accent)' }}>{pairing.code}</span>
-                      <button type="button" onClick={() => onRefreshPairingCode()} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
-                        {en ? 'Refresh' : '刷新'}
-                      </button>
-                    </div>
-                    <div className="pl-7 space-y-1">
-                      {(['linux', 'windows'] as const).map((k) => (
-                        <div key={k} className="flex items-start gap-2">
-                          <code className="flex-1 min-w-0 text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>{pairing.commands[k] || '—'}</code>
-                          <button type="button" onClick={() => onCopy(pairing.commands[k], en ? 'Command copied' : '命令已复制')} className="text-[11px] cursor-pointer" style={{ color: 'var(--accent)' }}>
-                            {en ? 'Copy' : '复制'}
-                          </button>
-                        </div>
-                      ))}
-                      <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {en ? 'SSH-reachable computers appear automatically. Otherwise run the command above.' : '能 SSH 到的电脑会自动出现；否则在另一台运行上面的命令。'}
-                      </div>
-                    </div>
-                  </div>
-
-                </div>
-
-                <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
-                  {en ? 'Then use it from Chat.' : '配对后去会话里用它。'}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
+                  className="min-h-[40px] px-4 rounded-xl text-[13px] font-semibold cursor-pointer"
+                  style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+                >
+                  {en ? 'Add device' : '添加设备'}
+                </button>
               </div>
             ) : (
               <>
