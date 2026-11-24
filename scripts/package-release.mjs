@@ -9,6 +9,14 @@ const outDir = path.join(repoRoot, 'release');
 const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 const version = String(pkg.version || '0.0.0');
 
+// 打 tag 发布时，tag 名必须与 package.json 版本一致，避免旧版本产物被贴上错误版本号。
+if (process.env.GITHUB_REF_TYPE === 'tag') {
+  const tag = process.env.GITHUB_REF_NAME || '';
+  if (tag !== `v${version}`) {
+    throw new Error(`Tag ${tag || '(missing)'} does not match package.json version ${version}`);
+  }
+}
+
 function walk(dir) {
   const files = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
