@@ -45,6 +45,7 @@ test('真实 server 启动、认证、机器 API、404 与单实例锁释放', a
       NODE_ENV: 'production',
       SINAN_DATA_DIR: dataDir,
       SINAN_DIST_DIR: path.join(root, 'dist'),
+      SINAN_DESKTOP_AGENT_DIR: path.join(dataDir, 'agent'),
       SINAN_DISABLE_AUTO_IMPORT: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -84,6 +85,20 @@ test('真实 server 启动、认证、机器 API、404 与单实例锁释放', a
 
     assert.equal((await fetch(`${base}/api/machines/conflicts`, { headers })).status, 200);
     assert.equal((await fetch(`${base}/api/machines/inbox`, { headers })).status, 200);
+    const agentStatus = (await (await fetch(`${base}/api/desktop/agent`, { headers })).json()) as {
+      available?: boolean;
+      connected?: boolean;
+    };
+    assert.equal(agentStatus.available, true);
+    assert.equal(agentStatus.connected, false);
+    const badHub = await fetch(`${base}/api/desktop/agent`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hub: 'not a url' }),
+    });
+    assert.equal(badHub.status, 400);
+    assert.equal((await fetch(`${base}/api/desktop/agent`, { method: 'DELETE', headers })).status, 200);
+
     assert.equal((await fetch(`${base}/api/machines/nope/dossier`, { headers })).status, 404);
     assert.equal((await fetch(`${base}/api/machines/nope/knowledge`, { headers })).status, 404);
 
