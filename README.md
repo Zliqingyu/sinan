@@ -39,7 +39,7 @@
 
 安装包由 CI 打（`.github/workflows/build-apps.yml`，手动触发或打 `v*` tag），产物在 Actions 的 artifacts 里。
 
-三种接法（A 上点「接入」、B 自己接入、只走 SSH）的区别、装了什么、怎么卸载，都在 [docs/REMOTE.md](docs/REMOTE.md)。
+两种接法（SSH 接入 / 只走 SSH）的区别、装了什么、怎么卸载，都在 [docs/REMOTE.md](docs/REMOTE.md)。
 
 ### 把一台电脑接进来（一行）
 
@@ -68,7 +68,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 逐项检查 hub、数据库、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
 
 ```
-司南 doctor · http://127.0.0.1:3000 · v0.3.2
+司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.3
 
 ✓ hub        hub 在跑（端口 3000）
 ✓ database   SQLite 可读写
@@ -92,7 +92,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。「远程智能体」和「会话」合并成一个工作台，顶部菜单切换。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
 - **文件与终端**：列目录、读文件、上传下载（带进度条，走 SFTP 流式传输）、重命名、删除、改权限；终端支持多标签，带手机快捷键条。
 - **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
-- **接入远程智能体**：在设备上点「接入」，A 用 SSH 直接跑 B 上的 agent，B 不需要知道 A 的地址、不开端口、不装服务；对方没有 Node 会自动装便携版到 `~/.sinan-agent/node`。也可以在 A 的「添加设备」里填 B 显示的地址 + 配对码，由 B 主动连回来。同一台机器只有一条设备。详见 [docs/REMOTE.md](docs/REMOTE.md)。
+- **接入远程智能体**：A 能 SSH 到 B 时，B 会自动出现在设备列表，终端、文件、扫描智能体直接走 SSH。点「接入」只是把 B 的 CLI 会话接到 Chat，B 不需要知道 A 的地址、不开端口、不装服务；没有 Node 会自动装便携版到 `~/.sinan-agent/node`。没有 SSH 时才用配对码。详见 [docs/REMOTE.md](docs/REMOTE.md)。
 - **看看远程电脑装了什么**：SSH 主机自动读取它装了哪些智能体（CLI）（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
 - **SSH 密钥**：Vault → Keychain 可以直接生成 Ed25519 密钥，公钥一键复制；导入私钥时指纹由 `ssh-keygen` 真算，不再用占位符。
 - **Tailscale**：设置 → 通道显示是否安装/已连接，没装给官方下载入口。
@@ -104,7 +104,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **Agent Forwarding**：主机配置里勾选后，远端可直接用本机 ssh-agent 的密钥（Windows 走 Pageant）。
 - **端口转发**：本地监听（`127.0.0.1:8080 → 10.8.0.34:5000`）、远端转发（在那台电脑上开端口）或 SOCKS5，经任意已配对电脑出去。
 - **跳板机**：主机配置里选另一台主机做跳板，先连跳板再转发到目标。
-- **长期记忆**：内置 Living Agent OS（wake / recall / note / propose / dream），关键词检索，可选 Git 同步。
+- **长期记忆**：记忆梦境页里直接查看和编辑今日记忆、长期记忆；写入今日记忆、做梦蒸馏都在同一页，不再弹窗。
 - **MCP**：图形界面管理本地 stdio 和远程 HTTP / SSE MCP，聊天里直接调工具；支持从 Claude Code / Cursor / Gemini CLI / Codex / Magpie 的配置一键扫描导入，也能粘贴 `mcpServers` JSON、MCP URL 或 Chatbox `chatbox://mcp/install` 链接；手机端只能使用远程 HTTP / SSE，env 和请求头加密存储。
 - **Skills**：设置 → 技能，扫描 `~/.claude/skills`、`~/.agents/skills`、`~/.codex/skills` 和 Magpie 技能库；支持 GitHub 仓库 / 单个 SKILL.md、Magpie `library.json`、Markdown / JSON 文本导入，导入前预览；同名文件不覆盖（自动加后缀）。手机端只能把 Skill 导入成对话技能，不写电脑目录。
 - **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
