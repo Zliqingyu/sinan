@@ -25,7 +25,7 @@
 
 ## 工作清单
 
-- [x] 版本号统一为 0.7.0-beta.7
+- [x] 版本号统一为 0.7.0-beta.8
 - [x] 无界面服务器包（Linux/macOS/Windows）
 - [x] 桌面三平台安装包
 - [x] Android APK + 模拟器启动 smoke

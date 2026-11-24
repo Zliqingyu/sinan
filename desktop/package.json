@@ -1,7 +1,7 @@
 {
   "name": "sinan-desktop",
   "private": true,
-  "version": "0.7.0-beta.7",
+  "version": "0.7.0-beta.8",
   "description": "司南桌面版（本地 hub + 界面）",
   "main": "main.cjs",
   "author": "Sinan",
@@ -47,7 +47,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "司南"
+      "shortcutName": "司南",
+      "include": "installer.nsh"
     },
     "mac": {
       "target": [
@@ -65,6 +66,7 @@
         "AppImage"
       ],
       "category": "Development"
-    }
+    },
+    "perMachine": true
   }
 }

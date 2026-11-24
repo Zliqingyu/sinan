@@ -51,6 +51,7 @@ import { ProvidersManager } from './ProvidersManager';
 import { useIsMobileClient } from '../utils/platform';
 import { ChannelsView } from './settings/ChannelsView';
 import { DesktopAgentLinkView } from './settings/DesktopAgentLinkView';
+import { HubsView } from './settings/HubsView';
 import { McpServersView } from './McpServersView';
 import { SkillsView } from './SkillsView';
 import { PROTOCOLS } from './settings/hostTypes';
@@ -686,6 +687,10 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   }
 
   /* ---------------- 1. API & Models ---------------- */
+  if (route.view === 'hubs') {
+    return <HubsView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
+
   if (route.view === 'agent-link') {
     return <DesktopAgentLinkView lang={lang} onBack={onBack} onToast={onToast} />;
   }
@@ -960,6 +965,22 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           </div>
           {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
           <HubPortRow en={en} onToast={onToast} />
+          <button
+            type="button"
+            onClick={() => onNavigate({ tab: 'settings', view: 'hubs' })}
+            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+          >
+            <Network className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+            <div className="flex-1 min-w-0">
+              <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                {en ? 'Hubs' : 'Hub 列表'}
+              </div>
+              <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+                {getHubBase() || (typeof window !== 'undefined' ? window.location.host : '')}
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+          </button>
           {getHubBase() && (
             <button
               type="button"
