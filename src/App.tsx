@@ -218,6 +218,14 @@ export default function App() {
           setAuthPhase('ready');
           return;
         }
+        const status = await fetch(apiUrl('/api/auth/status'));
+        if (status.ok) {
+          const info = (await status.json()) as { configured?: boolean };
+          if (info.configured) {
+            if (active) setAuthPhase('locked');
+            return;
+          }
+        }
         const res = await fetch(apiUrl('/api/auth/auto'), { method: 'POST' });
         if (res.ok) {
           const data = (await res.json()) as { token?: string };
