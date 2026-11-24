@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, shell, nativeTheme } = require('electron');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
-const { fork } = require('node:child_process');
+const { fork, spawn } = require('node:child_process');
 
 const isDev = !app.isPackaged;
 const resDir = isDev ? path.join(__dirname, 'build') : process.resourcesPath;
@@ -70,6 +70,32 @@ function waitForHub(port, deadline = Date.now() + 20000) {
       });
     };
     ping();
+  });
+}
+
+/** 首次运行时用一次 UAC 放行入站，Tailscale/局域网才能访问本机 hub。 */
+function ensureWindowsFirewall() {
+  if (process.platform !== 'win32') return;
+  const fs = require('node:fs');
+  const marker = path.join(app.getPath('userData'), 'firewall-ok');
+  if (fs.existsSync(marker)) return;
+  const exe = process.execPath;
+  const ps = [
+    "$ErrorActionPreference='Stop'",
+    `Start-Process -FilePath netsh -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList 'advfirewall firewall add rule name="Sinan Hub" dir=in action=allow program="${exe}" enable=yes profile=any'`,
+    'exit 0',
+  ].join('; ');
+  const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], {
+    windowsHide: true,
+  });
+  child.on('exit', (code) => {
+    if (code === 0) {
+      try {
+        fs.writeFileSync(marker, '1');
+      } catch {
+        // ignore
+      }
+    }
   });
 }
 
@@ -163,6 +189,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     nativeTheme.themeSource = 'dark';
     Menu.setApplicationMenu(null);
+    ensureWindowsFirewall();
     try {
       const port = await startHub();
       await createWindow(port);
