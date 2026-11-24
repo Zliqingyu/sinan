@@ -24,13 +24,16 @@ function dryRun(dir: string, name: string): string {
   return result.stdout;
 }
 
-test('linux unit lets .env override install defaults', () => {
-  const dir = stagedScript('install-service.sh', 'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\n');
-  const unit = dryRun(dir, 'install-service.sh');
-  const envFileAt = unit.indexOf('EnvironmentFile=');
-  const lastEnvAt = unit.lastIndexOf('Environment=');
-  assert.ok(envFileAt > lastEnvAt, 'EnvironmentFile must load last so .env values win');
-  assert.match(unit, new RegExp(`Environment="SINAN_DATA_DIR=${os.homedir()}/sinan-data"`));
+test('linux unit uses non-empty .env values and ignores empty ones', () => {
+  const custom = stagedScript('install-service.sh', 'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\n');
+  const customUnit = dryRun(custom, 'install-service.sh');
+  assert.match(customUnit, /Environment=PORT=8420/);
+  assert.match(customUnit, /Environment="SINAN_DATA_DIR=\/tmp\/custom-data"/);
+
+  const legacy = stagedScript('install-service.sh', 'PORT=\nSINAN_DATA_DIR=\n');
+  const legacyUnit = dryRun(legacy, 'install-service.sh');
+  assert.match(legacyUnit, /Environment=PORT=3000/);
+  assert.match(legacyUnit, new RegExp(`Environment="SINAN_DATA_DIR=${os.homedir()}/sinan-data"`));
 });
 
 test('env example leaves data dir and port commented to avoid empty overrides', () => {

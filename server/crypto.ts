@@ -180,11 +180,30 @@ export async function fetchPinnedUrl(url: URL, init: RequestInit): Promise<Respo
   const addresses = (url as URL & { [VALIDATED_ADDRESSES]?: string[] })[VALIDATED_ADDRESSES];
   if (!addresses?.length || addresses.some((a) => !net.isIP(a))) return fetch(url.toString(), init);
   const transport = url.protocol === 'https:' ? https : http;
+  // http.request 不认识 RequestInit.body / Headers 实例，必须显式转成 Node 的选项
+  const headers: Record<string, string> = Object.fromEntries(
+    new Headers(init.headers as HeadersInit | undefined).entries(),
+  );
+  const body =
+    init.body == null
+      ? undefined
+      : Buffer.from(
+          typeof init.body === 'string'
+            ? init.body
+            : init.body instanceof Uint8Array
+              ? init.body
+              : String(init.body),
+        );
+  if (body && !Object.keys(headers).some((key) => key.toLowerCase() === 'content-length')) {
+    headers['content-length'] = String(body.length);
+  }
   return new Promise((resolve, reject) => {
     const req = transport.request(
       url,
       {
-        ...init,
+        method: init.method || 'GET',
+        headers,
+        signal: init.signal ?? undefined,
         servername: url.hostname,
         lookup: (_hostname, options, cb) => {
           const entries = addresses.map((address) => ({
@@ -208,7 +227,8 @@ export async function fetchPinnedUrl(url: URL, init: RequestInit): Promise<Respo
       },
     );
     req.on('error', reject);
-    req.end();
+    if (body) req.end(body);
+    else req.end();
   });
 }
 

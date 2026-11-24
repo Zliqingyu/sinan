@@ -108,6 +108,77 @@ test('fetchUpstream connects to the DNS-validated address', async () => {
   }
 });
 
+test('pinned provider requests keep POST body and custom headers', async () => {
+  let receivedBody = '';
+  let receivedType: string | undefined;
+  let receivedAuth: string | undefined;
+  const server = http.createServer((req, res) => {
+    receivedType = req.headers['content-type'] as string | undefined;
+    receivedAuth = req.headers.authorization;
+    req.on('data', (chunk) => {
+      receivedBody += String(chunk);
+    });
+    req.on('end', () => {
+      res.writeHead(200);
+      res.end('ok');
+    });
+  });
+  const port = await listen(server);
+  process.env.SINAN_ALLOW_PRIVATE_PROVIDERS = '1';
+  const lookup = (async () => [{ address: '127.0.0.1', family: 4 }]) as never;
+  try {
+    const resp = await fetchUpstream(`http://pinned-body.example.test:${port}/`, {
+      method: 'POST',
+      headers: new Headers({ 'Content-Type': 'application/json', Authorization: 'Bearer SECRET' }),
+      body: '{"hello":"world"}',
+    }, 3, lookup);
+    assert.equal(resp.status, 200);
+    assert.equal(receivedBody, '{"hello":"world"}');
+    assert.equal(receivedType, 'application/json');
+    assert.equal(receivedAuth, 'Bearer SECRET');
+  } finally {
+    delete process.env.SINAN_ALLOW_PRIVATE_PROVIDERS;
+    await close(server);
+  }
+});
+
+test('cross-origin redirect keeps non-credential headers', async () => {
+  let receivedType: string | undefined;
+  let receivedCustom: string | undefined;
+  let receivedAuth: string | undefined;
+  const target = http.createServer((req, res) => {
+    receivedType = req.headers['content-type'] as string | undefined;
+    receivedCustom = req.headers['x-custom'] as string | undefined;
+    receivedAuth = req.headers.authorization;
+    res.writeHead(200);
+    res.end('ok');
+  });
+  const targetPort = await listen(target);
+  const redirector = http.createServer((_req, res) => {
+    res.writeHead(307, { Location: `http://127.0.0.1:${targetPort}/` });
+    res.end();
+  });
+  const redirectPort = await listen(redirector);
+  process.env.SINAN_ALLOW_PRIVATE_PROVIDERS = '1';
+  try {
+    const resp = await fetchUpstream(`http://127.0.0.1:${redirectPort}/`, {
+      headers: {
+        Authorization: 'Bearer SECRET',
+        'Content-Type': 'application/json',
+        'X-Custom': 'keep-me',
+      },
+    });
+    assert.equal(resp.status, 200);
+    assert.equal(receivedType, 'application/json');
+    assert.equal(receivedCustom, 'keep-me');
+    assert.equal(receivedAuth, undefined);
+  } finally {
+    delete process.env.SINAN_ALLOW_PRIVATE_PROVIDERS;
+    await close(redirector);
+    await close(target);
+  }
+});
+
 test('fetchWebPageText connects to the DNS-validated address', async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });

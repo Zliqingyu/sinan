@@ -186,6 +186,18 @@ test('并发回收过期锁时只有一个进程拿到锁', () => {
   }
 });
 
+test('崩溃残留的回收 guard 不会永久挡住启动', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-guard-'));
+  fs.writeFileSync(
+    path.join(dir, '.sinan.lock'),
+    JSON.stringify({ pid: 999999, host: os.hostname(), startedAt: new Date(0).toISOString(), startTicks: '0' }),
+  );
+  fs.writeFileSync(path.join(dir, '.sinan.lock.reclaim-guard'), '999999');
+  const release = acquireDataDirLock(dir);
+  release();
+  assert.equal(fs.existsSync(path.join(dir, '.sinan.lock.reclaim-guard')), false);
+});
+
 test('PID 被复用后旧锁不再误挡新进程', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-reuse-'));
   fs.writeFileSync(

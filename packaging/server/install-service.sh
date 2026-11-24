@@ -30,6 +30,20 @@ if [ "$NODE_MAJOR" -lt 22 ]; then
 fi
 
 VERSION="$(cat "$APP_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
+
+# 旧模板留下的空值会把安装默认值冲掉；只取非空值，和 macOS/Windows 脚本一致。
+if [ -f "$APP_DIR/.env" ]; then
+  while IFS='=' read -r key value || [ -n "${key:-}" ]; do
+    case "$key" in ''|\#*) continue ;; esac
+    key="$(printf '%s' "$key" | tr -d '[:space:]')"
+    value="$(printf '%s' "${value:-}" | sed 's/^"//; s/"$//')"
+    case "$key" in
+      PORT) [ -n "$value" ] && PORT="$value" ;;
+      SINAN_DATA_DIR) [ -n "$value" ] && DATA_DIR="$value" ;;
+    esac
+  done < "$APP_DIR/.env"
+fi
+
 mkdir -p "$UNIT_DIR" "$DATA_DIR"
 
 UNIT_CONTENT="[Unit]
@@ -44,8 +58,6 @@ Environment=NODE_ENV=production
 Environment=PORT=$PORT
 Environment=SINAN_VERSION=$VERSION
 Environment=\"SINAN_DATA_DIR=$DATA_DIR\"
-# .env 后加载才能覆盖默认值；空值项已在 env.example 中注释掉。
-EnvironmentFile=-$APP_DIR/.env
 ExecStart=\"$NODE_BIN\" \"$APP_DIR/server.cjs\"
 Restart=always
 RestartSec=3

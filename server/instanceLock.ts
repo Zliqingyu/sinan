@@ -141,12 +141,32 @@ export function acquireDataDirLock(dataDir: string): () => void {
         fs.fsyncSync(guardFd);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        // 上一次回收被 SIGKILL 打断会留下 guard；PID 已死就直接清理再抢一次。
+        let guardPid = 0;
+        try {
+          guardPid = Number(fs.readFileSync(guardPath, 'utf8').trim()) || 0;
+        } catch {
+          // guard 已消失，按等待逻辑重试
+        }
+        if (!guardPid || !pidAlive(guardPid)) {
+          try {
+            fs.unlinkSync(guardPath);
+            guardFd = fs.openSync(guardPath, 'wx', 0o600);
+            ownsGuard = true;
+            fs.writeFileSync(guardFd, String(process.pid));
+            fs.fsyncSync(guardFd);
+          } catch {
+            // 别的进程先抢到了 guard，走下面的等待逻辑
+          }
+        }
+        if (!ownsGuard) {
         const deadline = Date.now() + 2000;
         while (fs.existsSync(guardPath) && Date.now() < deadline) {
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         }
         if (fs.existsSync(guardPath)) {
           throw new InstanceLockError(`Could not reclaim stale lock (guard stuck): ${dataDir}`);
+        }
         }
       }
       if (ownsGuard) {

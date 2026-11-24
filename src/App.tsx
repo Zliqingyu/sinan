@@ -44,6 +44,7 @@ import {
   setUnauthorizedHandler,
   tokenKey,
 } from './utils/apiClient';
+import { migrateLegacyToken } from './utils/tokenScope';
 import {
   applyMemoryProposalApi,
   fetchMemoryOverview,
@@ -211,7 +212,7 @@ export default function App() {
     let active = true;
     const autoAuth = async () => {
       try {
-        const saved = localStorage.getItem(tokenKey()) || '';
+        const saved = migrateLegacyToken(localStorage, tokenKey());
         if (saved) {
           setAuthToken(saved);
           setAuthPhase('ready');

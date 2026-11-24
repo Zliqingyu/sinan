@@ -26,8 +26,8 @@ async function fetchSafeRedirects(
     const next = await assertSafeExternalUrl(new URL(location, current).toString(), lookup);
     if (next.origin !== initial.origin) {
       // 跨站跳转不能带走供应商密钥；原生 fetch 也只在同源重定向保留 Authorization
-      const headers = new Headers(currentInit.headers);
-      for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+      const headers = Object.fromEntries(new Headers(currentInit.headers).entries());
+      for (const name of CREDENTIAL_HEADERS) delete headers[name];
       currentInit = { ...currentInit, headers };
     }
     current = next;
