@@ -274,10 +274,10 @@ export async function syncTailscaleDevices(): Promise<{
       if (peer.ip && peer.ip !== existing.ip) patch.ip = peer.ip;
       if (!existing.os) patch.os = tailscaleOsLabel(peer.os);
 
+      // beta.5 及更早版本把 hub 本机用户名写进了远程设备，在线/离线都迁移掉。
+      if (existing.user && existing.user === os.userInfo().username) patch.user = '';
       if (peer.online) {
-        // beta.5 及更早版本把 hub 本机用户名写进了远程设备，这里迁移掉；
         // 端口仍是默认 22 时顺带探测常见 SSH 端口（如 SG 的 18402）。
-        if (existing.user && existing.user === os.userInfo().username) patch.user = '';
         if (String(existing.port || '22') === '22') {
           const guessed = await guessSshPort(peer.ip);
           if (guessed !== '22') {
