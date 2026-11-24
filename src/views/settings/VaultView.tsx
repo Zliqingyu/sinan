@@ -422,7 +422,7 @@ return (
                         )}
                       </div>
                       <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                        {d.user}@{d.ip}:{d.port}
+                        {d.user ? `${d.user}@` : ''}{d.ip}:{d.port}
                         {d.jumpHost ? ` · ${en ? 'Jump' : '跳板'} ${d.jumpHost}` : ''}
                         {d.authType === 'password' ? (en ? ' · Password' : ' · 密码') : d.keyId ? ` · ${d.keyId}` : ''}
                       </div>
@@ -729,7 +729,7 @@ return (
                         {h.alias}
                       </span>
                       <span className="flex-1 min-w-0 truncate font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {h.user}@{h.host}:{h.port}
+                        {h.user ? `${h.user}@` : ''}{h.host}:{h.port}
                       </span>
                       <span className="text-[10.5px] shrink-0" style={{ color: added ? 'var(--fg-3)' : 'var(--accent)' }}>
                         {added ? (en ? 'Added' : '已添加') : (en ? 'Use' : '填入')}

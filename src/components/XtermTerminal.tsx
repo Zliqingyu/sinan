@@ -155,8 +155,8 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
     const term = termRef.current;
     if (!term) return;
     term.writeln('');
-    term.writeln(`\x1b[33m[Local Demo Preview] ${device.user}@${device.name}\x1b[0m`);
-    term.write(`${device.user}@${device.name}:~$ `);
+    term.writeln(`\x1b[33m[Local Demo Preview] ${device.user ? `${device.user}@` : ''}${device.name}\x1b[0m`);
+    term.write(`${device.user ? `${device.user}@` : ''}${device.name}:~$ `);
   };
 
   return (
