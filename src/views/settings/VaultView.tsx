@@ -123,6 +123,8 @@ const [sshHosts, setSshHosts] = useState<
 const [sshHostsBusy, setSshHostsBusy] = useState(false);
 const [sshHostsLoaded, setSshHostsLoaded] = useState(false);
 const [sshHostsError, setSshHostsError] = useState('');
+const [sshHostsPath, setSshHostsPath] = useState('');
+const [sshHubHost, setSshHubHost] = useState('');
 const [netDiscovery, setNetDiscovery] = useState<NetworkDiscovery | null>(null);
 const [netScanBusy, setNetScanBusy] = useState(false);
 const [netScanError, setNetScanError] = useState('');
@@ -222,10 +224,14 @@ async function loadSshDiscovery() {
   setSshHostsError('');
   try {
     const res = await apiFetch<{
+      path?: string;
+      host?: string;
       hosts: Array<{ alias: string; host: string; user: string; port: number; identityFile: string | null; keyExists: boolean }>;
       error?: string;
     }>('/api/system/ssh-config');
     setSshHosts(res.hosts || []);
+    setSshHostsPath(res.path || '');
+    setSshHubHost(res.host || '');
     setSshHostsError(res.error || '');
   } catch (err) {
     setSshHosts([]);
@@ -703,7 +709,7 @@ return (
               className="px-3 py-1.5 text-[10.5px] font-mono-tabular border-t"
               style={{ borderColor: 'var(--divider)', color: 'var(--fg-3)' }}
             >
-              ~/.ssh/config
+              {sshHostsPath || '~/.ssh/config'}
             </div>
             {sshHosts.length > 0 ? (
               <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
@@ -737,7 +743,9 @@ return (
                 {sshHostsBusy
                   ? (en ? 'Scanning…' : '扫描中…')
                   : sshHostsError === 'not-found'
-                    ? (en ? 'No ~/.ssh/config on this machine' : '这台电脑上没有 ~/.ssh/config')
+                    ? (en
+                        ? `No config file at ${sshHostsPath || '~/.ssh/config'}${sshHubHost ? ` (hub: ${sshHubHost})` : ''}`
+                        : `hub 所在电脑${sshHubHost ? `（${sshHubHost}）` : ''}上没有 ${sshHostsPath || '~/.ssh/config'}`)
                     : sshHostsError
                       ? (en ? 'Scan failed' : '扫描失败')
                       : sshHostsLoaded

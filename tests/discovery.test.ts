@@ -40,6 +40,24 @@ test('parseTailscaleStatus keeps self and peers, prefers IPv4', () => {
   assert.equal(peers[0].dnsName, 'laptop.tailnet.ts.net');
 });
 
+test('parseTailscaleStatus keeps offline peers and LastSeen', () => {
+  const raw = JSON.stringify({
+    Peer: {
+      a: {
+        HostName: 'old-laptop',
+        TailscaleIPs: ['100.64.0.9'],
+        Online: false,
+        LastSeen: '2026-11-18T02:03:04Z',
+        OS: 'windows',
+      },
+    },
+  });
+  const peers = parseTailscaleStatus(raw);
+  assert.equal(peers.length, 1);
+  assert.equal(peers[0].online, false);
+  assert.equal(peers[0].lastSeen, '2026-11-18T02:03:04Z');
+});
+
 test('parseNeighbors reads ip neigh and arp output, drops public IPs', () => {
   const linux = `192.168.1.1 dev eth0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n8.8.8.8 dev eth0 lladdr 00:11:22:33:44:55 STALE\nfe80::1 dev eth0 lladdr aa:bb:cc:dd:ee:ff router`;
   assert.deepEqual(parseNeighbors(linux, 'linux'), ['192.168.1.1']);

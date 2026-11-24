@@ -9,6 +9,7 @@ export interface TailscalePeer {
   ip: string;
   online: boolean;
   os?: string;
+  lastSeen?: string;
 }
 
 export interface LanHost {
@@ -87,6 +88,7 @@ export function parseTailscaleStatus(raw: string): TailscalePeer[] {
       ip,
       online: self ? true : Boolean(p.Online),
       os: p.OS ? String(p.OS) : undefined,
+      lastSeen: p.LastSeen ? String(p.LastSeen) : undefined,
     });
   };
   // 本机不作为可添加的主机
@@ -303,15 +305,34 @@ export async function tailscaleStatus(): Promise<{
   }
 }
 
+export async function listTailscalePeers(): Promise<{
+  available: boolean;
+  peers: TailscalePeer[];
+  error?: string;
+}> {
+  try {
+    return {
+      available: true,
+      peers: parseTailscaleStatus(await runFirst('tailscale', ['status', '--json'], 3000)),
+    };
+  } catch (err) {
+    return {
+      available: false,
+      peers: [],
+      error: err instanceof Error ? err.message.split('\n')[0] : 'unavailable',
+    };
+  }
+}
+
 export async function discoverNetwork(opts: { sweep?: boolean } = {}): Promise<NetworkDiscoveryResult> {
   const localUser = os.userInfo().username;
 
-  let tailscale: NetworkDiscoveryResult['tailscale'] = { available: false, peers: [] };
-  try {
-    tailscale = { available: true, peers: parseTailscaleStatus(await runFirst('tailscale', ['status', '--json'], 3000)) };
-  } catch (err) {
-    tailscale = { available: false, error: err instanceof Error ? err.message.split('\n')[0] : 'unavailable', peers: [] };
-  }
+  const ts = await listTailscalePeers();
+  const tailscale: NetworkDiscoveryResult['tailscale'] = {
+    available: ts.available,
+    peers: ts.peers,
+    ...(ts.error ? { error: ts.error } : {}),
+  };
 
   let zerotier: NetworkDiscoveryResult['zerotier'] = { available: false, networks: [] };
   try {

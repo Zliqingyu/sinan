@@ -32,13 +32,25 @@ function expandIdentity(value: string, host: string, user: string): string | nul
  * 只读解析本机 ~/.ssh/config，给出可以直接用的主机列表。
  * 不碰私钥内容，只记录 IdentityFile 路径，连接时再由 ssh2 读取。
  */
-export function discoverSshConfig(): { path: string; hosts: SshConfigHost[]; error?: string } {
-  const configPath = path.join(os.homedir(), '.ssh', 'config');
+function configCandidates(): string[] {
+  const homes = [
+    os.homedir(),
+    process.env.USERPROFILE,
+    process.env.HOME,
+    process.env.HOMEDRIVE && process.env.HOMEPATH ? `${process.env.HOMEDRIVE}${process.env.HOMEPATH}` : '',
+  ].filter((h): h is string => Boolean(h && h.trim()));
+  return [...new Set(homes.map((home) => path.join(home, '.ssh', 'config')))];
+}
+
+export function discoverSshConfig(): { path: string; host: string; hosts: SshConfigHost[]; error?: string } {
+  const candidates = configCandidates();
+  const configPath = candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
+  const hostName = os.hostname();
   let text = '';
   try {
     text = fs.readFileSync(configPath, 'utf8');
   } catch {
-    return { path: configPath, hosts: [], error: 'not-found' };
+    return { path: configPath, host: hostName, hosts: [], error: 'not-found' };
   }
 
   const defaultUser = os.userInfo().username;
@@ -96,5 +108,5 @@ export function discoverSshConfig(): { path: string; hosts: SshConfigHost[]; err
     }
   }
 
-  return { path: configPath, hosts };
+  return { path: configPath, host: hostName, hosts };
 }

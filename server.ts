@@ -28,7 +28,7 @@ import {
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
 import { discoverNetwork, tailscaleStatus } from './server/discovery.ts';
-import { autoImportDiscoveredHosts, dismissAutoDevice } from './server/autoImport.ts';
+import { autoImportDiscoveredHosts, dismissAutoDevice, syncTailscaleDevices } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
@@ -2672,6 +2672,18 @@ async function startServer() {
   const port = listeningPort;
   server.listen(port, '0.0.0.0', () => {
     console.log(`Sinan full-stack server running on http://0.0.0.0:${listeningPort}`);
+    // Tailscale 是独立于 SSH 的一条线：定期同步所有机器（含离线），状态变化时刷新界面。
+    const runTailscaleSync = () => {
+      void syncTailscaleDevices()
+        .then((report) => {
+          if (report.added.length || report.updated.length) {
+            broadcast({ type: 'devices:updated', payload: listDevices() });
+          }
+        })
+        .catch(() => {});
+    };
+    setInterval(runTailscaleSync, 120_000).unref?.();
+
     // 启动后把「现有 SSH 配置 / Tailscale 里能直接登录的机器」补进设备列表
     const runAutoImport = () => {
       void autoImportDiscoveredHosts()

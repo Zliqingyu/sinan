@@ -1,7 +1,13 @@
-# 司南 0.7.0-beta.4 发布说明
+# 司南 0.7.0-beta.5 发布说明
 
 发布日期：2026-11-24
-版本：`0.7.0-beta.4`
+版本：`0.7.0-beta.5`
+
+## beta.5 变更
+
+- Tailscale 与 SSH 拆成两条线：所有 Tailscale 机器（在线、离线）都会出现在设备列表，离线保留并显示最后在线时间，不再要求 SSH 能登录
+- Tailscale 状态每 2 分钟同步一次，机器上线/下线自动更新
+- SSH 扫描在 Windows 上按 `%USERPROFILE%\.ssh\config` 等位置查找，界面显示实际扫描路径和 hub 所在机器
 
 ## beta.4 变更
 
@@ -58,7 +64,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.4-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.5-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -66,17 +72,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.4-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.5-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.4-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.5-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.4-linux-x86_64.AppImage
-./sinan-0.7.0-beta.4-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.5-linux-x86_64.AppImage
+./sinan-0.7.0-beta.5-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -84,8 +90,8 @@ chmod +x sinan-0.7.0-beta.4-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.4-linux.tar.gz
-cd sinan-server-0.7.0-beta.4
+tar -xzf sinan-server-0.7.0-beta.5-linux.tar.gz
+cd sinan-server-0.7.0-beta.5
 ./start.sh
 ```
 

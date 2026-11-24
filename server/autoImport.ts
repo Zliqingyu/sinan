@@ -16,7 +16,7 @@ import { backfillUnboundDevices } from './machine/identity.ts';
 import { collectSshFingerprint } from './machine/fingerprints.ts';
 import { recordMachineEvent } from './machine/events.ts';
 import { getMachineInitStatus, isMachineLayerEnabled } from './machine/migrations.ts';
-import { discoverNetwork } from './discovery.ts';
+import { discoverNetwork, listTailscalePeers, type TailscalePeer } from './discovery.ts';
 import { discoverSshConfig } from './sshConfig.ts';
 import { deviceSlug, normalizeHostName } from './hostNames.ts';
 
@@ -34,6 +34,7 @@ export interface AutoImportReport {
   imported: string[];
   merged: string[];
   skipped: string[];
+  tailscale?: { added: string[]; updated: string[]; total: number; available: boolean };
 }
 
 const DISMISS_KEY = 'autoImportDismissed';
@@ -160,11 +161,131 @@ export function dismissAutoDevice(id: string): void {
   if (!list.includes(id)) setKv(DISMISS_KEY, [...list, id].slice(-200));
 }
 
+const TAILSCALE_TAG = 'tailscale';
+
+function tailscaleDeviceId(name: string): string {
+  return `auto-tailscale-${deviceSlug(name)}`;
+}
+
+function tailscaleOsLabel(raw?: string): 'Windows' | 'Linux' | 'macOS' {
+  const v = String(raw || '').toLowerCase();
+  if (v.includes('win')) return 'Windows';
+  if (v.includes('darwin') || v.includes('mac') || v.includes('ios')) return 'macOS';
+  return 'Linux';
+}
+
+function relativeSeen(iso?: string): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} 小时前`;
+  return `${Math.round(hours / 24)} 天前`;
+}
+
+function buildTailscaleDevice(
+  peer: TailscalePeer,
+  id: string,
+  user: string,
+  status: 'online' | 'offline',
+  diag: string,
+): Device {
+  return {
+    id,
+    machineId: '',
+    name: peer.name,
+    os: tailscaleOsLabel(peer.os),
+    arch: '—',
+    channel: 'Tailscale',
+    latency: null,
+    status,
+    ip: peer.ip,
+    lastActive: peer.online ? '刚刚' : '离线',
+    user,
+    port: '22',
+    keyId: '',
+    workdirs: [user === 'root' ? '/root' : `/home/${user || 'root'}`],
+    manual: true,
+    isReal: true,
+    agentConnected: false,
+    agentVer: '—',
+    uptime: '—',
+    diag,
+    heartbeat: Array(24).fill(0),
+    agents: [],
+    sec: { extExec: true, roOutside: true, revoked: false },
+    endpoints: [{ label: 'Tailscale', url: peer.ip, channel: 'Tailscale', active: true }],
+    files: null,
+    protocol: 'SSH',
+    authType: 'key',
+    keepAliveSec: 30,
+    tags: [TAILSCALE_TAG],
+  };
+}
+
+/**
+ * 把所有 Tailscale 机器（在线和离线）同步进设备列表。
+ * Tailscale 是独立的一条线：不要求 SSH 能登录，离线机器也保留，
+ * 后续用户再单独补 SSH 凭据即可。
+ */
+export async function syncTailscaleDevices(): Promise<{
+  added: string[];
+  updated: string[];
+  total: number;
+  available: boolean;
+}> {
+  const ts = await listTailscalePeers();
+  if (!ts.available) return { added: [], updated: [], total: 0, available: false };
+
+  const dismissed = new Set(getKv<string[]>(DISMISS_KEY) || []);
+  const devices = listDevices();
+  const localUser = os.userInfo().username;
+  const added: string[] = [];
+  const updated: string[] = [];
+
+  for (const peer of ts.peers) {
+    const id = tailscaleDeviceId(peer.name);
+    if (dismissed.has(id)) continue;
+    const existing = devices.find(
+      (d) =>
+        (d.ip && d.ip === peer.ip) ||
+        normalizeHostName(d.name) === normalizeHostName(peer.name),
+    );
+    const status: 'online' | 'offline' = peer.online ? 'online' : 'offline';
+    const seen = relativeSeen(peer.lastSeen);
+    const diag = peer.online ? 'Tailscale · 在线' : `Tailscale · 离线${seen ? `（${seen}）` : ''}`;
+    const lastActive = peer.online ? '刚刚' : seen || '离线';
+
+    if (existing) {
+      // 只更新自动导入的 Tailscale 条目，不碰用户手动配置的 SSH 主机。
+      const owned = existing.id === id || (existing.tags || []).includes(TAILSCALE_TAG);
+      if (!owned) continue;
+      if (existing.status === status && existing.diag === diag && existing.lastActive === lastActive) continue;
+      upsertDevice(
+        { ...existing, status, diag, lastActive, ip: peer.ip || existing.ip, os: existing.os || tailscaleOsLabel(peer.os) },
+        { isReal: true },
+      );
+      updated.push(existing.name);
+      continue;
+    }
+
+    const device = buildTailscaleDevice(peer, id, localUser, status, diag);
+    upsertDevice(device, { isReal: true });
+    devices.push(device);
+    added.push(device.name);
+  }
+
+  return { added, updated, total: ts.peers.length, available: true };
+}
+
 /**
  * 把「用现有 SSH 密钥能登录」的主机自动加入设备列表。
  * 只做一次 hostname 探测，不装任何东西，不需要用户在界面上逐个填写。
  */
 export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } = {}): Promise<AutoImportReport> {
+  const tailscale = await syncTailscaleDevices();
   const dismissed = new Set(getKv<string[]>(DISMISS_KEY) || []);
   const devices = listDevices();
   const existingNames = new Set(devices.map((d) => normalizeHostName(d.name)));
@@ -186,17 +307,13 @@ export async function autoImportDiscoveredHosts(opts: { includeLan?: boolean } =
   }
 
   const net = await discoverNetwork({ sweep: Boolean(opts.includeLan) });
-  for (const peer of net.tailscale.peers) {
-    if (!peer.online) continue;
-    push({ source: 'tailscale', name: peer.name, host: peer.ip, user: net.localUser, port: 22, keyPath: null });
-  }
   if (opts.includeLan) {
     for (const lh of net.lan.hosts) {
       push({ source: 'lan', name: lh.ip, host: lh.ip, user: net.localUser, port: 22, keyPath: null });
     }
   }
 
-  const report: AutoImportReport = { candidates: candidates.length, imported: [], merged: [], skipped: [] };
+  const report: AutoImportReport = { candidates: candidates.length, imported: [...tailscale.added], merged: [], skipped: [], tailscale };
   let attempts = 0;
   for (const c of candidates) {
     if (attempts >= MAX_ATTEMPTS) break;
