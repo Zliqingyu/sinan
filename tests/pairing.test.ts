@@ -42,3 +42,13 @@ test('内部安装码不会顶掉界面上显示的配对码', () => {
   assert.equal(db.getBootstrapState('http://192.0.2.10:8420').pairing.code, shown.code);
   assert.equal(redeemPairingCode(internal.code), true);
 });
+
+test('长期码可以永久有效', () => {
+  const c = issuePairingCode('http://hub', { permanent: true, reusable: true });
+  assert.equal(c.expiresAt, 0);
+  assert.match(c.ttl, /永久/);
+  assert.equal(redeemPairingCode(c.code), true);
+  assert.equal(redeemPairingCode(c.code), true);
+  const row = db.getBootstrapState('http://hub').pairing;
+  assert.equal(row.code, c.code);
+});

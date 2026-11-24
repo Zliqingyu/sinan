@@ -11,7 +11,7 @@ export interface AddDeviceViewProps {
   onBack: () => void;
   onOpenHosts: () => void;
   onCopy: (text: string, msg?: string) => void;
-  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
+  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => void;
 }
 
 type CodeKind = 'temp' | 'day' | 'long' | 'custom';
@@ -33,7 +33,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
   const apply = (kind: CodeKind) => {
     if (kind === 'temp') onRefreshPairingCode({ ttlMinutes: 30, reusable: false });
     if (kind === 'day') onRefreshPairingCode({ ttlDays: 1, reusable: true });
-    if (kind === 'long') onRefreshPairingCode({ ttlDays: 365, reusable: true });
+    if (kind === 'long') onRefreshPairingCode({ permanent: true });
     if (kind === 'custom') {
       const hours = Math.max(1, Math.min(8760, Number(customHours) || 12));
       onRefreshPairingCode({ ttlMinutes: hours * 60, reusable: true });
@@ -116,7 +116,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
             [
               ['temp', en ? 'Temporary · 30 min · single use' : '临时码 · 30 分钟 · 仅一次'],
               ['day', en ? 'One day' : '一日码 · 24 小时'],
-              ['long', en ? 'Long-term · 1 year' : '长期码 · 1 年'],
+              ['long', en ? 'Long-term · permanent' : '长期码 · 永久'],
             ] as const
           ).map(([kind, label]) => (
             <button

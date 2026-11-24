@@ -847,7 +847,7 @@ export default function App() {
   );
 
   const refreshPairingCode = useCallback(
-    (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => {
+    (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => {
       void (async () => {
         try {
           const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {

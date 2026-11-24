@@ -894,27 +894,28 @@ export function deleteKeychainByIndex(idx: number): void {
 /* ---------------- Pairing ---------------- */
 export function issuePairingCode(
   baseUrl: string,
-  opts: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; replace?: boolean } = {},
+  opts: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; replace?: boolean; permanent?: boolean } = {},
 ): PairingInfo {
+  const permanent = opts.permanent === true || opts.ttlDays === 0;
   const requested = opts.ttlMinutes ?? (opts.ttlDays ?? 365) * 1440;
-  const minutes = Math.min(525600, Math.max(5, Math.round(requested)));
-  const ttlMs = minutes * 60 * 1000;
+  const minutes = permanent ? 0 : Math.min(525600, Math.max(5, Math.round(requested)));
+  const ttlMs = permanent ? 0 : minutes * 60 * 1000;
   const maxUses = opts.reusable === false ? 1 : 9999;
   const code = generatePairingCode();
   const now = Date.now();
   // 过期码先清掉；stdio 重试会持续生成内部码
-  db.prepare('DELETE FROM pairing_codes WHERE expires_ms < ?').run(now);
+  db.prepare('DELETE FROM pairing_codes WHERE expires_ms > 0 AND expires_ms < ?').run(now);
   // 默认同一时间只保留一个有效配对码；内部安装用的码不动用户的
   if (opts.replace !== false) db.prepare('DELETE FROM pairing_codes').run();
   db.prepare(
     'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
-  ).run(code, now, now + ttlMs, maxUses);
+  ).run(code, now, permanent ? 0 : now + ttlMs, maxUses);
   const cleanOrigin = baseUrl.replace(/\/$/, '');
-  const ttlText = minutes < 60 ? `${minutes} 分钟` : minutes < 1440 ? `${Math.round(minutes / 60)} 小时` : `${Math.round((minutes / 1440) * 10) / 10} 天`;
+  const ttlText = permanent ? '永久' : minutes < 60 ? `${minutes} 分钟` : minutes < 1440 ? `${Math.round(minutes / 60)} 小时` : `${Math.round((minutes / 1440) * 10) / 10} 天`;
   const next: PairingInfo = {
     code,
-    ttl: `${ttlText}内有效${opts.reusable ? '，可多次使用' : '，仅一次'}`,
-    expiresAt: now + ttlMs,
+    ttl: permanent ? '永久有效，可多次使用' : `${ttlText}内有效${opts.reusable ? '，可多次使用' : '，仅一次'}`,
+    expiresAt: permanent ? 0 : now + ttlMs,
     newDevice: '',
     commands: {
       windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,
@@ -936,7 +937,7 @@ export function redeemPairingCode(code: string): boolean {
   const now = Date.now();
   const res = db
     .prepare(
-      'UPDATE pairing_codes SET uses = uses + 1, used = CASE WHEN uses + 1 >= max_uses THEN 1 ELSE 0 END WHERE code = ? AND uses < max_uses AND expires_ms > ?',
+      'UPDATE pairing_codes SET uses = uses + 1, used = CASE WHEN uses + 1 >= max_uses THEN 1 ELSE 0 END WHERE code = ? AND uses < max_uses AND (expires_ms = 0 OR expires_ms > ?)',
     )
     .run(clean, now);
   return res.changes > 0;

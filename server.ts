@@ -619,7 +619,8 @@ app.post('/api/pairing/refresh', requireAuth, (req, res) => {
   const ttlDays = Number(req.body?.ttlDays) || undefined;
   const ttlMinutes = req.body?.ttlMinutes !== undefined ? Number(req.body.ttlMinutes) : undefined;
   const reusable = req.body?.reusable !== false;
-  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable });
+  const permanent = req.body?.permanent === true;
+  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable, permanent });
   res.json(next);
 });
 

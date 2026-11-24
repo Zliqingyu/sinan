@@ -54,7 +54,7 @@ interface DevicesTabProps {
   route: Extract<RouteState, { tab: 'devices' }>;
   devices: Device[];
   pairing: PairingInfo | null;
-  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
+  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => void;
   sessions: SinanSession[];
   audits: AuditEntry[];
   snippets?: SnippetItem[];
