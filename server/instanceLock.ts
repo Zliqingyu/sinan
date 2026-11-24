@@ -128,14 +128,45 @@ export function acquireDataDirLock(dataDir: string): () => void {
         `Sinan is already running for ${dataDir} (pid ${existingPid}). Stop it first, or use a different SINAN_DATA_DIR.`,
       );
     }
-    // 崩溃留下的 stale lock：确认 pid 不存在后回收
+    // 崩溃留下的 stale lock：先用独占创建的 guard 串行化回收，再比对内容决定是否真的回收。
+    const guardPath = `${lockPath}.reclaim-guard`;
+    const rawText = fs.readFileSync(lockPath, 'utf8');
+    let ownsGuard = false;
+    let guardFd = -1;
     try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      // ignore
-    }
-    if (!tryCreate()) {
-      throw new InstanceLockError(`Could not acquire Sinan data lock: ${dataDir}`);
+      try {
+        guardFd = fs.openSync(guardPath, 'wx', 0o600);
+        ownsGuard = true;
+        fs.writeFileSync(guardFd, String(process.pid));
+        fs.fsyncSync(guardFd);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        const deadline = Date.now() + 2000;
+        while (fs.existsSync(guardPath) && Date.now() < deadline) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        }
+        if (fs.existsSync(guardPath)) {
+          throw new InstanceLockError(`Could not reclaim stale lock (guard stuck): ${dataDir}`);
+        }
+      }
+      if (ownsGuard) {
+        fs.closeSync(guardFd);
+        guardFd = -1;
+        // 内容变了说明别人已经重建锁，不能把新锁删掉
+        if (fs.readFileSync(lockPath, 'utf8') === rawText) fs.unlinkSync(lockPath);
+      }
+      if (!tryCreate()) {
+        throw new InstanceLockError(`Could not acquire Sinan data lock: ${dataDir}`);
+      }
+    } finally {
+      if (guardFd >= 0) fs.closeSync(guardFd);
+      if (ownsGuard) {
+        try {
+          fs.unlinkSync(guardPath);
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 

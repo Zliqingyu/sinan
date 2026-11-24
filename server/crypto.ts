@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 // 密钥来源优先级：环境变量 > data/.{name} 文件 > 生成并落盘（600）
 // 之前每次启动随机生成，重启后已保存的 API key 全部解不开。
@@ -167,7 +170,47 @@ function isPrivateOrBlockedIp(ip: string): boolean {
 }
 
 // 校验过的 IP 挂到 URL 上，真正连接时钉住它，防止 DNS rebinding
-export const VALIDATED_ADDRESS = Symbol('validatedAddress');
+export const VALIDATED_ADDRESSES = Symbol('validatedAddresses');
+
+/**
+ * global fetch 会重新解析域名；这里连到校验过的地址，TLS SNI/Host 仍用原域名。
+ * 传入所有已校验地址，让 Node 可以像 happy-eyeballs 一样逐个尝试。
+ */
+export async function fetchPinnedUrl(url: URL, init: RequestInit): Promise<Response> {
+  const addresses = (url as URL & { [VALIDATED_ADDRESSES]?: string[] })[VALIDATED_ADDRESSES];
+  if (!addresses?.length || addresses.some((a) => !net.isIP(a))) return fetch(url.toString(), init);
+  const transport = url.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = transport.request(
+      url,
+      {
+        ...init,
+        servername: url.hostname,
+        lookup: (_hostname, options, cb) => {
+          const entries = addresses.map((address) => ({
+            address,
+            family: net.isIPv6(address) ? 6 : 4,
+          }));
+          if (options.all) (cb as (err: null, list: typeof entries) => void)(null, entries);
+          else {
+            const first = entries[0];
+            (cb as (err: null, ip: string, family: number) => void)(null, first.address, first.family);
+          }
+        },
+      } as http.RequestOptions,
+      (res) => {
+        resolve(
+          new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, {
+            status: res.statusCode ?? 0,
+            headers: res.headers as unknown as HeadersInit,
+          }),
+        );
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 export async function assertSafeExternalUrl(
   rawUrl: string,
@@ -210,7 +253,9 @@ export async function assertSafeExternalUrl(
   if (allowPrivate) {
     // 放开私网时解析失败也照旧放行；解析成功则同样钉住
     if (resolved.length) {
-      (parsed as URL & { [VALIDATED_ADDRESS]?: string })[VALIDATED_ADDRESS] = resolved[0].address;
+      (parsed as URL & { [VALIDATED_ADDRESSES]?: string[] })[VALIDATED_ADDRESSES] = resolved.map(
+        (entry) => entry.address,
+      );
     }
     return parsed;
   }
@@ -222,6 +267,8 @@ export async function assertSafeExternalUrl(
       throw new Error('Hostname resolves to a blocked private IP');
     }
   }
-  (parsed as URL & { [VALIDATED_ADDRESS]?: string })[VALIDATED_ADDRESS] = resolved[0].address;
+  (parsed as URL & { [VALIDATED_ADDRESSES]?: string[] })[VALIDATED_ADDRESSES] = resolved.map(
+    (entry) => entry.address,
+  );
   return parsed;
 }

@@ -137,6 +137,55 @@ test('多个进程同时启动时只有一个拿到锁', async () => {
   }
 });
 
+test('并发回收过期锁时只有一个进程拿到锁', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-stale-race-'));
+  const lockPath = path.join(dir, '.sinan.lock');
+  fs.writeFileSync(
+    lockPath,
+    JSON.stringify({ pid: 999999, host: os.hostname(), startedAt: new Date(0).toISOString(), startTicks: '0' }),
+  );
+
+  let reentered = false;
+  let second = 'not-run';
+  let secondRelease: (() => void) | null = () => {};
+  const originalOpen = fs.openSync;
+  const interleave = () => {
+    if (reentered) return;
+    reentered = true;
+    try {
+      secondRelease = acquireDataDirLock(dir);
+      second = 'acquired';
+    } catch {
+      second = 'blocked';
+    }
+  };
+  (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((
+    target: string,
+    flags: string | number,
+    ...rest: unknown[]
+  ) => {
+    if (String(target) === `${lockPath}.reclaim-guard` && String(flags).includes('x')) interleave();
+    return (originalOpen as (...args: unknown[]) => number)(target, flags, ...rest);
+  }) as typeof fs.openSync;
+
+  let firstRelease: (() => void) | null = () => {};
+  try {
+    const first = (() => {
+      try {
+        firstRelease = acquireDataDirLock(dir);
+        return 'acquired';
+      } catch {
+        return 'blocked';
+      }
+    })();
+    assert.equal([first, second].filter((o) => o === 'acquired').length, 1, `${first}/${second}`);
+  } finally {
+    firstRelease?.();
+    secondRelease?.();
+    fs.openSync = originalOpen;
+  }
+});
+
 test('PID 被复用后旧锁不再误挡新进程', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-reuse-'));
   fs.writeFileSync(

@@ -1,10 +1,6 @@
 import dns from 'node:dns/promises';
-import http from 'node:http';
-import https from 'node:https';
-import net from 'node:net';
-import { Readable } from 'node:stream';
 import type { ApiProviderConfig, WebSource } from '../src/types/sinan.ts';
-import { assertSafeExternalUrl, VALIDATED_ADDRESS } from './crypto.ts';
+import { assertSafeExternalUrl, fetchPinnedUrl } from './crypto.ts';
 
 function decodeHtmlEntities(input: string): string {
   return input
@@ -167,37 +163,6 @@ async function readLimited(resp: Response, max: number): Promise<string> {
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
 }
 
-// global fetch 会重新解析域名；用校验过的 IP 直接连接，TLS SNI/Host 仍用原域名
-async function fetchPinnedUrl(url: URL, init: RequestInit): Promise<Response> {
-  const address = (url as URL & { [VALIDATED_ADDRESS]?: string })[VALIDATED_ADDRESS];
-  if (!address || !net.isIP(address)) return fetch(url.toString(), init);
-  const transport = url.protocol === 'https:' ? https : http;
-  return new Promise((resolve, reject) => {
-    const req = transport.request(
-      url,
-      {
-        ...init,
-        servername: url.hostname,
-        lookup: (_hostname, options, cb) => {
-          const entry = { address, family: net.isIPv6(address) ? 6 : 4 };
-          if (options.all) (cb as (err: null, entries: typeof entry[]) => void)(null, [entry]);
-          else (cb as (err: null, ip: string, family: number) => void)(null, address, entry.family);
-        },
-      } as http.RequestOptions,
-      (res) => {
-        resolve(
-          new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, {
-            status: res.statusCode ?? 0,
-            headers: res.headers as unknown as HeadersInit,
-          }),
-        );
-      },
-    );
-    req.on('error', reject);
-    req.end();
-  });
-}
-
 export async function fetchWebPageText(rawUrl: string, lookup: typeof dns.lookup = dns.lookup): Promise<{
   url: string;
   title: string;
@@ -218,6 +183,7 @@ export async function fetchWebPageText(rawUrl: string, lookup: typeof dns.lookup
     });
     if (![301, 302, 303, 307, 308].includes(resp.status)) break;
     const location = resp.headers.get('location');
+    await resp.body?.cancel();
     if (!location) throw new Error('Redirect without Location');
     safeUrl = await assertSafeExternalUrl(new URL(location, safeUrl).toString(), lookup);
     resp = null;

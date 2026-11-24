@@ -1,4 +1,5 @@
 import { getClientPlatform } from './platform';
+import { scopedTokenKey } from './tokenScope';
 
 let memoryToken = '';
 
@@ -17,6 +18,12 @@ export function setHubBase(url: string) {
   } catch {
     // ignore storage errors
   }
+}
+
+/** token 按 hub 源隔离，切到别的 hub 不会把 A 的凭据带给 B。 */
+export function tokenKey(): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return scopedTokenKey(getHubBase(), origin);
 }
 
 /**

@@ -24,14 +24,19 @@ function dryRun(dir: string, name: string): string {
   return result.stdout;
 }
 
-test('linux unit keeps the install data dir when .env leaves it empty', () => {
-  const dir = stagedScript('install-service.sh', 'PORT=8420\nSINAN_DATA_DIR=\n');
+test('linux unit lets .env override install defaults', () => {
+  const dir = stagedScript('install-service.sh', 'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\n');
   const unit = dryRun(dir, 'install-service.sh');
   const envFileAt = unit.indexOf('EnvironmentFile=');
-  const dataDirAt = unit.indexOf('Environment="SINAN_DATA_DIR=');
-  assert.ok(envFileAt >= 0 && dataDirAt >= 0);
-  assert.ok(envFileAt < dataDirAt, 'EnvironmentFile must precede Environment so the install value wins');
+  const lastEnvAt = unit.lastIndexOf('Environment=');
+  assert.ok(envFileAt > lastEnvAt, 'EnvironmentFile must load last so .env values win');
   assert.match(unit, new RegExp(`Environment="SINAN_DATA_DIR=${os.homedir()}/sinan-data"`));
+});
+
+test('env example leaves data dir and port commented to avoid empty overrides', () => {
+  const example = fs.readFileSync(path.join(root, 'packaging', 'server', 'env.example'), 'utf8');
+  assert.doesNotMatch(example, /^SINAN_DATA_DIR=\s*$/m);
+  assert.doesNotMatch(example, /^PORT=\s*$/m);
 });
 
 test('macOS LaunchAgent reads PORT and data dir from .env', () => {

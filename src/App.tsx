@@ -42,6 +42,7 @@ import {
   needsHubSetup,
   setAuthToken,
   setUnauthorizedHandler,
+  tokenKey,
 } from './utils/apiClient';
 import {
   applyMemoryProposalApi,
@@ -210,7 +211,7 @@ export default function App() {
     let active = true;
     const autoAuth = async () => {
       try {
-        const saved = localStorage.getItem('sinan:token') || '';
+        const saved = localStorage.getItem(tokenKey()) || '';
         if (saved) {
           setAuthToken(saved);
           setAuthPhase('ready');
@@ -232,7 +233,7 @@ export default function App() {
     };
     setUnauthorizedHandler(() => {
       setAuthToken('');
-      localStorage.removeItem('sinan:token');
+      localStorage.removeItem(tokenKey());
       setAuthPhase('locked');
     });
     void autoAuth();
@@ -1016,7 +1017,7 @@ export default function App() {
                 event.preventDefault();
                 const token = tokenInput.trim();
                 if (!token) return;
-                localStorage.setItem('sinan:token', token);
+                localStorage.setItem(tokenKey(), token);
                 setAuthToken(token);
                 setTokenInput('');
                 setAuthPhase('ready');

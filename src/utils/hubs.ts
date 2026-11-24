@@ -1,4 +1,4 @@
-import { getHubBase, normalizeHubUrl, setHubBase } from './apiClient';
+import { getHubBase, normalizeHubUrl, setAuthToken, setHubBase } from './apiClient';
 import { isNativeApp } from './platform';
 
 export interface SavedHub {
@@ -64,6 +64,7 @@ export function removeHub(url: string): SavedHub[] {
 export function switchHub(url: string) {
   const target = normalizeHubUrl(url);
   if (!target) return;
+  setAuthToken('');
   setHubBase(target === localHubUrl() ? '' : target);
   window.location.reload();
 }
