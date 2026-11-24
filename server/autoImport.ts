@@ -269,11 +269,36 @@ export async function syncTailscaleDevices(): Promise<{
       // 只更新自动导入的 Tailscale 条目，不碰用户手动配置的 SSH 主机。
       const owned = existing.id === id || (existing.tags || []).includes(TAILSCALE_TAG);
       if (!owned) continue;
-      if (existing.status === status && existing.diag === diag && existing.lastActive === lastActive) continue;
-      upsertDevice(
-        { ...existing, status, diag, lastActive, ip: peer.ip || existing.ip, os: existing.os || tailscaleOsLabel(peer.os) },
-        { isReal: true },
-      );
+
+      const patch: Partial<Device> = { status, diag, lastActive };
+      if (peer.ip && peer.ip !== existing.ip) patch.ip = peer.ip;
+      if (!existing.os) patch.os = tailscaleOsLabel(peer.os);
+
+      if (peer.online) {
+        // beta.5 及更早版本把 hub 本机用户名写进了远程设备，这里迁移掉；
+        // 端口仍是默认 22 时顺带探测常见 SSH 端口（如 SG 的 18402）。
+        if (existing.user && existing.user === os.userInfo().username) patch.user = '';
+        if (String(existing.port || '22') === '22') {
+          const guessed = await guessSshPort(peer.ip);
+          if (guessed !== '22') {
+            patch.port = guessed;
+            patch.endpoints = (existing.endpoints || []).map((ep) =>
+              ep.channel === 'Tailscale' ? { ...ep, url: `ssh://${peer.ip}:${guessed}` } : ep,
+            );
+          }
+        }
+      }
+
+      const changed =
+        (patch.status && patch.status !== existing.status) ||
+        (patch.diag && patch.diag !== existing.diag) ||
+        (patch.lastActive && patch.lastActive !== existing.lastActive) ||
+        patch.user !== undefined ||
+        patch.port !== undefined ||
+        patch.ip !== undefined ||
+        patch.os !== undefined;
+      if (!changed) continue;
+      upsertDevice({ ...existing, ...patch }, { isReal: true });
       updated.push(existing.name);
       continue;
     }
