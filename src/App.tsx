@@ -19,7 +19,6 @@ import type {
   KnownHost,
   LivingMemoryOverview,
   NetworkChannelConfig,
-  PairingInfo,
   PortForwardRule,
   PromptPreset,
   RouteState,
@@ -78,7 +77,6 @@ interface BootstrapPayload {
   knownHosts: KnownHost[];
   connLogs: ConnLog[];
   channels: NetworkChannelConfig[];
-  pairing: PairingInfo;
 }
 
 let notifyAllowed = true;
@@ -140,14 +138,8 @@ export default function App() {
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [knownHosts, setKnownHosts] = useState<KnownHost[]>([]);
   const [connLogs, setConnLogs] = useState<ConnLog[]>([]);
-  const [pairing, setPairing] = useState<PairingInfo>({
-    code: '------',
-    ttl: '点击刷新生成',
-    newDevice: '',
-    commands: { windows: '', linux: '' },
-    scriptPreview: { windows: '', linux: '' },
-  });
   const [networkChannels, setNetworkChannels] = useState<NetworkChannelConfig[]>([]);
+
 
   const [providers, setProviders] = useState<ApiProviderConfig[]>([]);
   const [presets, setPresets] = useState<PromptPreset[]>([]);
@@ -293,7 +285,6 @@ export default function App() {
         setKnownHosts(data.knownHosts || []);
         setConnLogs(data.connLogs || []);
         setNetworkChannels(data.channels || []);
-        if (data.pairing) setPairing(data.pairing);
         void fetchMemoryOverview()
           .then((ov) => {
             if (alive) setMemoryOverview(ov);
@@ -824,20 +815,6 @@ export default function App() {
   );
 
   /* ---------------- 配对与真实探针 ---------------- */
-  const refreshPairingCode = useCallback(() => {
-    void (async () => {
-      try {
-        const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
-          method: 'POST',
-          body: JSON.stringify({ ttlDays: 365, reusable: true }),
-        });
-        setPairing(next);
-        toast(en ? 'Pairing code updated' : '配对码已更新');
-      } catch (err) {
-        toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
-      }
-    })();
-  }, [toast, en]);
 
 
   const handleProbeDevice = useCallback(
@@ -1017,7 +994,6 @@ export default function App() {
             onCreateLocalChat={handleCreateLocalChatSession}
             sessions={sessions}
             audits={audits}
-            pairing={pairing}
             snippets={snippets}
             channelFilter={channelFilter}
             onChangeChannelFilter={setChannelFilter}
@@ -1026,7 +1002,6 @@ export default function App() {
             onBack={goBack}
             onToast={toast}
             onCopy={copyText}
-            onRefreshPairingCode={refreshPairingCode}
             enabledAgents={prefs.enabledAgents}
             onProbeDevice={handleProbeDevice}
             onUpdateDevice={(id, updater) =>

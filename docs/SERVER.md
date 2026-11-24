@@ -108,11 +108,7 @@ WantedBy=default.target
 
 ## 把电脑接进来
 
-服务器上的 hub 打开后：设备 → 生成配对码 → 在目标电脑上执行：
-
-```bash
-curl -fsSL "https://hub.example.com/api/agent/install.sh?code=SN-XXXX-XXXX" | bash
-```
+服务器上的 hub 打开后，在同一个局域网或 Tailscale 里的电脑只要 `ssh <主机>` 能登录，就会自动出现在设备列表；没有出现就在 设置 → Vault → Hosts 手动添加。
 
 agent 是**出站**连接，目标电脑不需要开放任何入站端口。
 
@@ -130,4 +126,4 @@ journalctl --user -u sinan-hub -f      # 看日志
 
 ## 和"服务端直接控制"的区别
 
-hub 不直接执行命令；执行发生在**装了 agent 的那台电脑**上。服务器版只是把"控制台"放到公网可达的位置，权限模型和桌面版完全一样（操作模式、配对码、审计）。
+hub 不直接执行命令；执行发生在**装了 agent 的那台电脑**上。服务器版只是把"控制台"放到公网可达的位置，权限模型和桌面版完全一样（操作模式、审计）。

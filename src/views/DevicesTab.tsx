@@ -39,7 +39,6 @@ import type {
   AuditEntry,
   Device,
   DirNode,
-  PairingInfo,
   RouteState,
   SinanSession,
   SnippetItem,
@@ -55,7 +54,6 @@ interface DevicesTabProps {
   devices: Device[];
   sessions: SinanSession[];
   audits: AuditEntry[];
-  pairing: PairingInfo;
   snippets?: SnippetItem[];
   prefs?: AppPrefs;
   isMobile?: boolean;
@@ -66,7 +64,6 @@ interface DevicesTabProps {
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
   onCopy: (text: string, msg?: string) => void;
-  onRefreshPairingCode: () => void;
   enabledAgents?: string[];
   onRefreshLocalHost?: () => Promise<void> | void;
   onCreateLocalChat?: (agentId: string, initialPrompt?: string) => void;
@@ -187,7 +184,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   devices,
   sessions,
   audits,
-  pairing,
   snippets = [],
   prefs,
   isMobile: _isMobile,
@@ -198,7 +194,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onBack,
   onToast,
   onCopy,
-  onRefreshPairingCode,
   enabledAgents = ['claude', 'pi', 'codex', 'gemini'],
   onRefreshLocalHost,
   onCreateLocalChat,
@@ -496,12 +491,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     return (
       <AddDeviceView
         lang={lang}
-        pairing={pairing}
         onBack={onBack}
-        onCopy={onCopy}
-        onToast={onToast}
-        onRefreshPairingCode={onRefreshPairingCode}
-        open
+        onOpenHosts={() => onNavigate({ tab: 'settings', view: 'vault', kind: 'hosts' })}
       />
     );
   }
@@ -2237,8 +2228,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           title={en ? 'Revoke device token?' : '吊销设备令牌？'}
           description={
             en
-              ? `${dev.name} will disconnect immediately and require re-pairing.`
-              : `${dev.name} 会立即断开全部连接，需重新配对才能恢复。`
+              ? `${dev.name} will disconnect immediately and must be connected again.`
+              : `${dev.name} 会立即断开全部连接，需重新接入才能恢复。`
           }
           confirmLabel={en ? 'Revoke' : '吊销'}
           lang={lang}

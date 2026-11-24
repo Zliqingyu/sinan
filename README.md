@@ -41,23 +41,11 @@
 
 两种接法（SSH 接入 / 只走 SSH）的区别、装了什么、怎么卸载，都在 [docs/REMOTE.md](docs/REMOTE.md)。
 
-### 把一台电脑接进来（一行）
+### 把一台电脑接进来
 
-```bash
-curl -fsSL "<HUB>/api/agent/install.sh?code=<CODE>" | bash
-```
+同一个局域网或 Tailscale，并且 `ssh <主机>` 能登录，启动后会自动出现在设备列表。
 
-Windows：`irm "<HUB>/api/agent/install.ps1?code=<CODE>" | iex`
-
-配对码在控制台「设备 → 添加设备」生成，默认长期有效、可重复使用；点刷新换新码。用 Claude Code 的话仓库自带 skill（`.claude/skills/sinan-agent/`），直接说「把这台机器接到司南」即可。
-
-### 一台电脑同时连多个 hub
-
-```bash
-node ~/.sinan-agent/agent.mjs   --hub ws://hub-a:3000/ws/agent   --hub ws://hub-b:3000/ws/agent
-```
-
-每个 hub 各有一份 device token，存在 `~/.sinan-agent/config.json` 的 `hubs` 数组里。第一次用 `--code` 配对：一次配一个，配对完再带另一个 hub 的码跑一次即可（已有 token 的 hub 会自动复用）。同一个 hub 上重复启动会被拒绝，不会互相顶掉。
+没有出现：设置 → Vault → Hosts 手动加 SSH 主机。跨网络时先把两台机器放进同一个 Tailscale。
 
 ### 体检
 
@@ -75,7 +63,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 ✗ providers  没有可用的模型 API
              → 设置 → API 与模型 里加一个 key
 ✗ agents     还没有电脑连上来
-             → 用配对码在那台电脑上跑一次安装命令
+             → 确认 SSH 或 Tailscale 能到那台电脑
 ✓ memory     记忆目录可写
 ```
 
@@ -92,7 +80,7 @@ hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直
 - **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。「远程智能体」和「会话」合并成一个工作台，顶部菜单切换。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
 - **文件与终端**：列目录、读文件、上传下载（带进度条，走 SFTP 流式传输）、重命名、删除、改权限；终端支持多标签，带手机快捷键条。
 - **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
-- **接入远程智能体**：A 能 SSH 到 B 时，B 会自动出现在设备列表，终端、文件、扫描智能体直接走 SSH。点「接入」只是把 B 的 CLI 会话接到 Chat，B 不需要知道 A 的地址、不开端口、不装服务；没有 Node 会自动装便携版到 `~/.sinan-agent/node`。没有 SSH 时才用配对码。详见 [docs/REMOTE.md](docs/REMOTE.md)。
+- **接入远程智能体**：A 能 SSH 到 B 时，B 会自动出现在设备列表，终端、文件、扫描智能体直接走 SSH。点「接入」只是把 B 的 CLI 会话接到 Chat，B 不需要知道 A 的地址、不开端口、不装服务；没有 Node 会自动装便携版到 `~/.sinan-agent/node`。详见 [docs/REMOTE.md](docs/REMOTE.md)。
 - **看看远程电脑装了什么**：SSH 主机自动读取它装了哪些智能体（CLI）（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
 - **SSH 密钥**：Vault → Keychain 可以直接生成 Ed25519 密钥，公钥一键复制；导入私钥时指纹由 `ssh-keygen` 真算，不再用占位符。
 - **Tailscale**：设置 → 通道显示是否安装/已连接，没装给官方下载入口。
