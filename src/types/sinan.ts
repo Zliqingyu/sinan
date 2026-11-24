@@ -426,6 +426,7 @@ export type RouteState =
   | { tab: 'settings'; view: 'skills' }
   | { tab: 'settings'; view: 'agents' }
   | { tab: 'settings'; view: 'local-agents' }
+  | { tab: 'settings'; view: 'agent-link' }
   | { tab: 'settings'; view: 'vault'; kind: VaultKind };
 
 export interface SkillItem {

@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { trustedHost } from './server/hostGuard.ts';
 import http from 'node:http';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -316,6 +317,87 @@ function getRequestOrigin(req: Request): string {
   return requestOrigin;
 }
 
+/* ---------------- Desktop Agent link ---------------- */
+const DESKTOP_AGENT_DIR = (process.env.SINAN_DESKTOP_AGENT_DIR || '').trim();
+const DESKTOP_AGENT_FILE = DESKTOP_AGENT_DIR ? path.join(DESKTOP_AGENT_DIR, 'agent.mjs') : '';
+
+interface DesktopAgentState {
+  hub: string;
+  pid: number;
+  at: number;
+}
+
+function agentPidAlive(pid: number): boolean {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function desktopAgentState(): DesktopAgentState | null {
+  return getKv<DesktopAgentState>('desktopAgent');
+}
+
+function desktopAgentStatus() {
+  const state = desktopAgentState();
+  return {
+    available: Boolean(DESKTOP_AGENT_DIR),
+    connected: Boolean(state?.hub && agentPidAlive(Number(state.pid))),
+    hub: state?.hub || '',
+    pid: state?.pid || 0,
+  };
+}
+
+function normalizeAgentHub(raw: string): string | null {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return null;
+    const proto = u.protocol === 'https:' || u.protocol === 'wss:' ? 'wss' : 'ws';
+    return `${proto}://${u.host}/ws/agent`;
+  } catch {
+    return null;
+  }
+}
+
+function stopDesktopAgent(): void {
+  const state = desktopAgentState();
+  if (!state) return;
+  if (agentPidAlive(Number(state.pid))) {
+    try {
+      process.kill(Number(state.pid));
+    } catch {
+      // ignore
+    }
+  }
+  setKv('desktopAgent', null);
+}
+
+function startDesktopAgent(hub: string, code?: string): { hub: string; pid: number } {
+  if (!DESKTOP_AGENT_DIR || !DESKTOP_AGENT_FILE) throw new Error('Desktop agent is unavailable');
+  const wsUrl = normalizeAgentHub(hub);
+  if (!wsUrl) throw new Error('Hub address is invalid');
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (cleanCode && !/^[A-Z0-9-]{4,32}$/.test(cleanCode)) throw new Error('Pairing code is invalid');
+  fs.mkdirSync(DESKTOP_AGENT_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(DESKTOP_AGENT_FILE, buildAgentMjsScript(), { mode: 0o600 });
+  stopDesktopAgent();
+  const args = [DESKTOP_AGENT_FILE, '--hub', wsUrl];
+  if (cleanCode) args.push('--code', cleanCode);
+  const child = spawn(process.execPath, args, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  });
+  child.unref();
+  const state = { hub: wsUrl, pid: child.pid || 0, at: Date.now() };
+  setKv('desktopAgent', state);
+  return { hub: state.hub, pid: state.pid };
+}
+
 function lanAddressRank(ip: string): number {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n))) return -1;
@@ -622,6 +704,34 @@ app.post('/api/pairing/refresh', requireAuth, (req, res) => {
   const permanent = req.body?.permanent === true;
   const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable, permanent });
   res.json(next);
+});
+
+app.get('/api/desktop/agent', requireAuth, (_req, res) => {
+  res.json(desktopAgentStatus());
+});
+
+app.post('/api/desktop/agent', requireAuth, (req, res) => {
+  if (!DESKTOP_AGENT_DIR) {
+    res.status(404).json({ error: 'Desktop agent unavailable' });
+    return;
+  }
+  try {
+    const hub = String(req.body?.hub || '').trim();
+    const code = String(req.body?.code || '').trim();
+    if (!hub) {
+      res.status(400).json({ error: 'Missing hub address' });
+      return;
+    }
+    const started = startDesktopAgent(hub, code);
+    res.json({ ok: true, ...desktopAgentStatus(), ...started });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Connect failed' });
+  }
+});
+
+app.delete('/api/desktop/agent', requireAuth, (_req, res) => {
+  stopDesktopAgent();
+  res.json(desktopAgentStatus());
 });
 
 /* ---------------- Devices & Real Probes ---------------- */
@@ -2595,6 +2705,17 @@ async function startServer() {
         }
       }
     }, 2000);
+    // 桌面版重启后，把上次配置的 Agent 连接补回来
+    setTimeout(() => {
+      const state = desktopAgentState();
+      if (state?.hub && !agentPidAlive(Number(state.pid))) {
+        try {
+          startDesktopAgent(state.hub);
+        } catch {
+          // agent 配置无效时保持离线，用户可在设置里重连
+        }
+      }
+    }, 3000);
     // hub 重启后把上次接入时建的反向隧道补回来
     setTimeout(() => {
       for (const d of listDevices()) {

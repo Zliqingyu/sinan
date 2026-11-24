@@ -83,6 +83,7 @@ async function startHub(requestedPort = 0) {
     SINAN_DATA_DIR: path.join(app.getPath('userData'), 'data'),
     SINAN_VERSION: app.getVersion(),
     SINAN_DIST_DIR: distDir,
+    SINAN_DESKTOP_AGENT_DIR: path.join(app.getPath('userData'), 'agent'),
   };
   hub = fork(serverEntry, [], { env, stdio: 'inherit', windowsHide: true });
   hub.on('message', (msg) => {

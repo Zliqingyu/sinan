@@ -20,6 +20,7 @@ import {
   Sliders,
   ScrollText,
   Terminal,
+  Link2,
   Trash2,
 } from 'lucide-react';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
@@ -49,6 +50,7 @@ import type {
 import { ProvidersManager } from './ProvidersManager';
 import { useIsMobileClient } from '../utils/platform';
 import { ChannelsView } from './settings/ChannelsView';
+import { DesktopAgentLinkView } from './settings/DesktopAgentLinkView';
 import { McpServersView } from './McpServersView';
 import { SkillsView } from './SkillsView';
 import { PROTOCOLS } from './settings/hostTypes';
@@ -57,6 +59,7 @@ import { VaultView } from './settings/VaultView';
 import { apiFetch, getHubBase, openExternal } from '../utils/apiClient';
 import { matchesKind } from '../utils/channels';
 import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS, getEnabledAgentsForDevice } from '../data/cliAgents';
+import { isDesktopApp } from '../utils/platform';
 
 function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
   if (!latest) return false;
@@ -662,6 +665,10 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   }
 
   /* ---------------- 1. API & Models ---------------- */
+  if (route.view === 'agent-link') {
+    return <DesktopAgentLinkView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
+
   if (route.view === 'providers') {
     return (
       <ProvidersManager
@@ -1044,6 +1051,27 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
 
         {/* System */}
+        {isDesktopApp() && !isMobile && !getHubBase() && (
+          <>
+            <div className="text-[12px] font-semibold mt-4 mb-1.5 px-1" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'Connect' : '连接'}
+            </div>
+            <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
+              <button
+                type="button"
+                onClick={() => onNavigate({ tab: 'settings', view: 'agent-link' })}
+                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+              >
+                <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Connect to another Sinan' : '连接到另一台 Sinan'}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+              </button>
+            </div>
+          </>
+        )}
+
         <div className="text-[12px] font-semibold mt-4 mb-1.5 px-1" style={{ color: 'var(--fg-2)' }}>
           {en ? 'System' : '系统'}
         </div>
