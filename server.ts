@@ -459,6 +459,15 @@ function matchesApiToken(token: string): boolean {
   return timingSafeEqual(token, expected);
 }
 
+function apiTokenConfigured(): boolean {
+  return Boolean((process.env.SINAN_API_TOKEN || '').trim());
+}
+
+/** 免密登录只用于明确开启的本地开发环境；配置长期令牌后一律关闭。 */
+function autoAuthAllowed(): boolean {
+  return !apiTokenConfigured() && (process.env.SINAN_ALLOW_AUTO_AUTH || '').trim() === '1';
+}
+
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -475,10 +484,14 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/auth/status', (_req, res) => {
-  res.json({ configured: false, envManaged: false, autoAuth: true });
+  res.json({ configured: apiTokenConfigured(), envManaged: false, autoAuth: autoAuthAllowed() });
 });
 
 app.post('/api/auth/auto', (_req, res) => {
+  if (!autoAuthAllowed()) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
   res.json({ token: signSessionToken('admin'), testMode: true });
 });
 
@@ -1435,6 +1448,10 @@ app.post('/api/machines/:id/purge', requireAuth, (req, res) => {
   if (!machineApiPrecondition(res)) return;
   if (req.body?.confirm !== true) {
     res.status(400).json({ error: 'Missing confirm:true' });
+    return;
+  }
+  if (req.params.id === getLocalMachineId(getDbHandle())) {
+    res.status(400).json({ error: 'Cannot purge the local hub machine' });
     return;
   }
   try {

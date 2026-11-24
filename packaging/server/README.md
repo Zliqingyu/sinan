@@ -51,6 +51,8 @@ start.cmd
 | `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（明确知道风险时再用） |
 | `SINAN_TRUST_PROXY` | 反向代理不在 loopback 时设置 |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 不扫描 `~/.ssh/config` 和 Tailscale 设备 |
+| `SINAN_API_TOKEN` | 长期 Bearer token；设置后前端需输入该 token |
+| `SINAN_ALLOW_AUTO_AUTH=1` | 免密自动登录，仅限可信本地开发环境；默认关闭 |
 
 完整列表见仓库 `docs/SERVER.md`。
 

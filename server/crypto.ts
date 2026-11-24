@@ -166,7 +166,13 @@ function isPrivateOrBlockedIp(ip: string): boolean {
   return true;
 }
 
-export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+// 校验过的 IP 挂到 URL 上，真正连接时钉住它，防止 DNS rebinding
+export const VALIDATED_ADDRESS = Symbol('validatedAddress');
+
+export async function assertSafeExternalUrl(
+  rawUrl: string,
+  lookup: typeof dns.lookup = dns.lookup,
+): Promise<URL> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -177,24 +183,37 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     throw new Error('Only HTTP/HTTPS URLs are allowed');
   }
   // 自建/本地模型端点（Ollama、LM Studio、内网网关）由用户显式放开
-  if (process.env.SINAN_ALLOW_PRIVATE_PROVIDERS === '1') return parsed;
+  const allowPrivate = process.env.SINAN_ALLOW_PRIVATE_PROVIDERS === '1';
   const host = parsed.hostname.toLowerCase();
   if (
-    !host ||
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host === 'metadata.google.internal'
+    !allowPrivate &&
+    (!host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal')
   ) {
     throw new Error('Blocked local or internal host');
   }
   if (net.isIP(host)) {
-    if (isPrivateOrBlockedIp(host)) {
+    if (!allowPrivate && isPrivateOrBlockedIp(host)) {
       throw new Error('Blocked private or loopback IP address');
     }
     return parsed;
   }
-  const resolved = await dns.lookup(host, { all: true });
+  let resolved: Array<{ address: string; family: number }> = [];
+  try {
+    resolved = await lookup(host, { all: true });
+  } catch (err) {
+    if (!allowPrivate) throw err;
+  }
+  if (allowPrivate) {
+    // 放开私网时解析失败也照旧放行；解析成功则同样钉住
+    if (resolved.length) {
+      (parsed as URL & { [VALIDATED_ADDRESS]?: string })[VALIDATED_ADDRESS] = resolved[0].address;
+    }
+    return parsed;
+  }
   if (!resolved.length) {
     throw new Error('DNS resolution returned no records');
   }
@@ -203,5 +222,6 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
       throw new Error('Hostname resolves to a blocked private IP');
     }
   }
+  (parsed as URL & { [VALIDATED_ADDRESS]?: string })[VALIDATED_ADDRESS] = resolved[0].address;
   return parsed;
 }

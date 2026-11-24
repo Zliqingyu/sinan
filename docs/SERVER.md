@@ -86,7 +86,8 @@ WantedBy=default.target
 | `APP_URL` | 反向代理/自定义域名访问时填写固定公网地址，例如 `https://hub.example.com`；也用于配对地址生成 |
 | `SINAN_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔；默认只允许 IP、localhost、`*.ts.net`、`*.local` |
 | `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（仅在明确知道风险时使用） |
-| `SINAN_API_TOKEN` | 给 MCP/脚本用的长期 Bearer token |
+| `SINAN_API_TOKEN` | 给 MCP/脚本用的长期 Bearer token；设置后前端需在连接页输入该 token |
+| `SINAN_ALLOW_AUTO_AUTH=1` | 允许免密自动登录，仅限可信本地开发环境；默认关闭，设置 `SINAN_API_TOKEN` 后无效 |
 | `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 

@@ -456,7 +456,9 @@ export function ensureStrongIdentifier(
   }
 
   const owner = db
-    .prepare('SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ?')
+    .prepare(
+      "SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ? AND state = 'active'",
+    )
     .get(type, hash) as { machine_id: string } | undefined;
   if (owner?.machine_id) {
     if (stored && stored !== owner.machine_id) {
@@ -536,7 +538,9 @@ export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: s
 
   // 这个 node id 已经登记过：按已有归属处理，weak 线索不能改变它
   const owner = db
-    .prepare('SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ?')
+    .prepare(
+      "SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ? AND state = 'active'",
+    )
     .get(type, hash) as { machine_id: string } | undefined;
   if (owner?.machine_id) {
     if (stored && stored !== owner.machine_id) {

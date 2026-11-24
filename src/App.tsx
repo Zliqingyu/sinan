@@ -98,6 +98,7 @@ export default function App() {
   // 打包成 App 后界面不和 hub 同源，第一次必须先填 hub 地址
   const [hubReady, setHubReady] = useState<boolean>(() => !needsHubSetup());
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
+  const [tokenInput, setTokenInput] = useState('');
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('agents');
@@ -209,6 +210,12 @@ export default function App() {
     let active = true;
     const autoAuth = async () => {
       try {
+        const saved = localStorage.getItem('sinan:token') || '';
+        if (saved) {
+          setAuthToken(saved);
+          setAuthPhase('ready');
+          return;
+        }
         const res = await fetch(apiUrl('/api/auth/auto'), { method: 'POST' });
         if (res.ok) {
           const data = (await res.json()) as { token?: string };
@@ -221,16 +228,12 @@ export default function App() {
       } catch {
         // ignore
       }
-      if (active) setAuthPhase('ready');
+      if (active) setAuthPhase('locked');
     };
     setUnauthorizedHandler(() => {
       setAuthToken('');
-      void fetch(apiUrl('/api/auth/auto'), { method: 'POST' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { token?: string } | null) => {
-          if (data?.token) setAuthToken(data.token);
-        })
-        .catch(() => {});
+      localStorage.removeItem('sinan:token');
+      setAuthPhase('locked');
     });
     void autoAuth();
     return () => {
@@ -1002,6 +1005,44 @@ export default function App() {
         {authPhase === 'checking' && (
           <div className="flex-1 grid place-items-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
             {en ? 'Loading Console…' : '正在加载控制台…'}
+          </div>
+        )}
+
+        {authPhase === 'locked' && (
+          <div className="flex-1 grid place-items-center p-6">
+            <form
+              className="w-full max-w-sm flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const token = tokenInput.trim();
+                if (!token) return;
+                localStorage.setItem('sinan:token', token);
+                setAuthToken(token);
+                setTokenInput('');
+                setAuthPhase('ready');
+              }}
+            >
+              <div className="text-[13px]" style={{ color: 'var(--fg-2)' }}>
+                {en
+                  ? 'Enter the hub API token (SINAN_API_TOKEN).'
+                  : '请输入 hub 的 API token（SINAN_API_TOKEN）。'}
+              </div>
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(event) => setTokenInput(event.target.value)}
+                placeholder={en ? 'API token' : 'API token'}
+                className="w-full rounded-lg border px-3 py-2 text-[13px]"
+                style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
+              />
+              <button
+                type="submit"
+                className="rounded-lg px-4 py-2 text-[13px]"
+                style={{ background: 'var(--accent)', color: 'var(--bg)' }}
+              >
+                {en ? 'Connect' : '连接'}
+              </button>
+            </form>
           </div>
         )}
 

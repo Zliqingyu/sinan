@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,6 +47,106 @@ test('崩溃留下的 stale lock 会被回收', () => {
   fs.writeFileSync(
     path.join(dir, '.sinan.lock'),
     JSON.stringify({ pid: 99999999, host: os.hostname(), startedAt: new Date(0).toISOString() }),
+  );
+  const release = acquireDataDirLock(dir);
+  release();
+});
+
+test('并发启动时，另一个进程不会读到只创建了一半的锁文件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-race-'));
+  const lockPath = path.join(dir, '.sinan.lock');
+  const original = fs.writeFileSync;
+  let sawIncompleteLock = false;
+  (fs as unknown as { writeFileSync: typeof fs.writeFileSync }).writeFileSync = ((
+    target: Parameters<typeof fs.writeFileSync>[0],
+    ...rest: unknown[]
+  ) => {
+    if (typeof target === 'number') {
+      let fdPath = '';
+      try {
+        fdPath = fs.readlinkSync(`/proc/self/fd/${target}`);
+      } catch {
+        // 非 Linux 上跳过探测
+      }
+      if (fdPath === lockPath && fs.existsSync(lockPath)) {
+        sawIncompleteLock = fs.readFileSync(lockPath, 'utf8').length === 0;
+      }
+    }
+    return (original as (...args: unknown[]) => void)(target, ...rest);
+  }) as typeof fs.writeFileSync;
+  try {
+    const release = acquireDataDirLock(dir);
+    release();
+  } finally {
+    fs.writeFileSync = original;
+  }
+  assert.equal(sawIncompleteLock, false, '锁文件必须在 JSON 完整写入后才对并发进程可见');
+});
+
+test('多个进程同时启动时只有一个拿到锁', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-concurrent-'));
+  const moduleUrl = new URL('../server/instanceLock.ts', import.meta.url).href;
+  const code = `
+    import fs from 'node:fs';
+    const { acquireDataDirLock } = await import(${JSON.stringify(moduleUrl)});
+    const [dir, result, releaseFile] = process.argv.slice(1);
+    try {
+      const release = acquireDataDirLock(dir);
+      fs.writeFileSync(result, 'acquired');
+      while (!fs.existsSync(releaseFile)) await new Promise((r) => setTimeout(r, 20));
+      release();
+    } catch (err) {
+      fs.writeFileSync(result, 'blocked:' + (err?.message || err));
+    }
+  `;
+  const results = Array.from({ length: 4 }, (_, i) => path.join(dir, `result-${i}`));
+  const releaseFile = path.join(dir, 'release');
+  const children = results.map(
+    (result) =>
+      new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          ['--import', 'tsx', '--input-type=module', '-e', code, dir, result, releaseFile],
+          { stdio: ['ignore', 'ignore', 'pipe'] },
+        );
+        let stderr = '';
+        child.stderr.on('data', (chunk) => {
+          stderr += String(chunk);
+        });
+        child.on('error', reject);
+        child.on('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`child exited ${code}: ${stderr}`)),
+        );
+      }),
+  );
+  try {
+    for (let i = 0; i < 500 && results.some((r) => !fs.existsSync(r)); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(results.every((r) => fs.existsSync(r)), '所有并发启动进程都应完成决策');
+    const outcomes = results.map((r) => fs.readFileSync(r, 'utf8'));
+    assert.equal(outcomes.filter((o) => o === 'acquired').length, 1, '并发启动只能有一个成功者');
+    assert.equal(
+      outcomes.filter((o) => o.startsWith('blocked:')).length,
+      3,
+      '其余进程必须被现有锁拒绝',
+    );
+  } finally {
+    fs.writeFileSync(releaseFile, 'go');
+    await Promise.all(children);
+  }
+});
+
+test('PID 被复用后旧锁不再误挡新进程', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-lock-reuse-'));
+  fs.writeFileSync(
+    path.join(dir, '.sinan.lock'),
+    JSON.stringify({
+      pid: process.pid,
+      host: os.hostname(),
+      startedAt: new Date(0).toISOString(),
+      startTicks: '1',
+    }),
   );
   const release = acquireDataDirLock(dir);
   release();

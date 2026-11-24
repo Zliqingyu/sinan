@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,8 +27,23 @@ function installSignalCleanup(): void {
 
 export class InstanceLockError extends Error {}
 
+/** Linux 的 /proc/<pid>/stat 第 22 项是进程启动 tick，用来识别 PID 复用。 */
+function processStartTicks(pid: number): string | null {
+  try {
+    if (process.platform !== 'linux') return null;
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/);
+    return fields[19] || null;
+  } catch {
+    return null;
+  }
+}
+
 function writeLock(lockPath: string): void {
-  const fd = fs.openSync(lockPath, 'wx', 0o600);
+  // 先写完整内容到临时文件，再用 link 的独占创建语义原子发布：
+  // 并发启动者要么看不到锁，要么看到完整 JSON，不会把空锁当 stale 删掉。
+  const tmpPath = `${lockPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const fd = fs.openSync(tmpPath, 'wx', 0o600);
   try {
     fs.writeFileSync(
       fd,
@@ -35,12 +51,18 @@ function writeLock(lockPath: string): void {
         pid: process.pid,
         host: os.hostname(),
         startedAt: new Date().toISOString(),
+        startTicks: processStartTicks(process.pid),
       }),
       'utf8',
     );
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
+  }
+  try {
+    fs.linkSync(tmpPath, lockPath);
+  } finally {
+    fs.unlinkSync(tmpPath);
   }
 }
 
@@ -75,22 +97,33 @@ export function acquireDataDirLock(dataDir: string): () => void {
   if (!tryCreate()) {
     let existingPid = 0;
     let existingHost = '';
+    let existingStartTicks: string | null = null;
     try {
       const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as {
         pid?: unknown;
         host?: unknown;
+        startTicks?: unknown;
       };
       existingPid = Number(raw.pid) || 0;
       existingHost = typeof raw.host === 'string' ? raw.host : '';
+      existingStartTicks =
+        typeof raw.startTicks === 'string' || typeof raw.startTicks === 'number'
+          ? String(raw.startTicks)
+          : null;
     } catch {
       existingPid = 0;
+      existingStartTicks = null;
     }
     // 从别的机器复制过来的 data 目录，PID 在本机没有意义，直接视为 stale
     const sameHost = !existingHost || existingHost === os.hostname();
-    if (sameHost && existingPid === process.pid) {
+    const liveStartTicks = existingPid ? processStartTicks(existingPid) : null;
+    const pidReused = Boolean(
+      existingStartTicks && liveStartTicks && existingStartTicks !== liveStartTicks,
+    );
+    if (sameHost && !pidReused && existingPid === process.pid) {
       throw new InstanceLockError(`Sinan data dir is already locked by this process: ${dataDir}`);
     }
-    if (sameHost && existingPid && pidAlive(existingPid)) {
+    if (sameHost && !pidReused && existingPid && pidAlive(existingPid)) {
       throw new InstanceLockError(
         `Sinan is already running for ${dataDir} (pid ${existingPid}). Stop it first, or use a different SINAN_DATA_DIR.`,
       );

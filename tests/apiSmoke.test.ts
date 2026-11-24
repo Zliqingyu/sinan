@@ -47,6 +47,7 @@ test('真实 server 启动、认证、机器 API、404 与单实例锁释放', a
       SINAN_DIST_DIR: path.join(root, 'dist'),
       SINAN_DESKTOP_AGENT_DIR: path.join(dataDir, 'agent'),
       SINAN_DISABLE_AUTO_IMPORT: '1',
+      SINAN_ALLOW_AUTO_AUTH: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

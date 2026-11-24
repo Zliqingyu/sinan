@@ -40,11 +40,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$APP_DIR
+# EnvironmentFile 必须在 Environment 之前：systemd 后写的 Environment 才有最终优先级。
+EnvironmentFile=-$APP_DIR/.env
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
 Environment=SINAN_VERSION=$VERSION
 Environment=\"SINAN_DATA_DIR=$DATA_DIR\"
-EnvironmentFile=-$APP_DIR/.env
 ExecStart=\"$NODE_BIN\" \"$APP_DIR/server.cjs\"
 Restart=always
 RestartSec=3

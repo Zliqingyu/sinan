@@ -28,6 +28,13 @@ function savePendingMap(map: Record<string, StoredPendingAction>): void {
   setKv(ACTION_KV_KEY, Object.fromEntries(entries));
 }
 
+/** 只更新当前动作：写前重新读取，避免长任务把并发写入的状态覆盖回旧值。 */
+function savePendingAction(actionId: string, stored: StoredPendingAction): void {
+  const map = loadPendingMap();
+  map[actionId] = stored;
+  savePendingMap(map);
+}
+
 /** 只读待处理动作，用于在真正执行前记录审批决定。 */
 function peekPendingAction(actionId: string): PendingDeviceAction | null {
   return loadPendingMap()[actionId]?.action || null;
@@ -494,8 +501,7 @@ async function resolvePendingDeviceActionCore(
   approve: boolean,
   allowLocalHost = true,
 ): Promise<PendingDeviceAction> {
-  const map = loadPendingMap();
-  const stored = map[actionId];
+  const stored = loadPendingMap()[actionId];
   if (!stored) {
     throw new Error('Action not found or expired');
   }
@@ -506,8 +512,7 @@ async function resolvePendingDeviceActionCore(
 
   if (!approve) {
     const rejected: PendingDeviceAction = { ...cur, status: 'rejected' };
-    map[actionId] = { ...stored, action: rejected };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: rejected });
     return rejected;
   }
 
@@ -518,8 +523,7 @@ async function resolvePendingDeviceActionCore(
         status: 'failed',
         output: 'Mobile client cannot execute local host action',
       };
-      map[actionId] = { ...stored, action: failed };
-      savePendingMap(map);
+      savePendingAction(actionId, { ...stored, action: failed });
       return failed;
     }
 
@@ -583,8 +587,7 @@ async function resolvePendingDeviceActionCore(
         output,
         exitCode,
       };
-      map[actionId] = { ...stored, action: done };
-      savePendingMap(map);
+      savePendingAction(actionId, { ...stored, action: done });
       return done;
     } catch (err) {
       const failed: PendingDeviceAction = {
@@ -592,8 +595,7 @@ async function resolvePendingDeviceActionCore(
         status: 'failed',
         output: err instanceof Error ? err.message : 'Execution failed',
       };
-      map[actionId] = { ...stored, action: failed };
-      savePendingMap(map);
+      savePendingAction(actionId, { ...stored, action: failed });
       return failed;
     }
   }
@@ -605,8 +607,7 @@ async function resolvePendingDeviceActionCore(
       status: 'failed',
       output: 'Device unavailable or revoked',
     };
-    map[actionId] = { ...stored, action: failed };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: failed });
     return failed;
   }
   if (!isLocalTargetId(dev.id) && !dev.sec.extExec) {
@@ -615,8 +616,7 @@ async function resolvePendingDeviceActionCore(
       status: 'failed',
       output: `Extended execution is disabled for ${dev.name}. Enable it in Devices → Security.`,
     };
-    map[actionId] = { ...stored, action: failed };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: failed });
     return failed;
   }
 
@@ -627,8 +627,7 @@ async function resolvePendingDeviceActionCore(
       status: 'failed',
       output: `Device "${dev.name}" is not connected via WSS Agent or SSH. Pair your computer under Devices first.`,
     };
-    map[actionId] = { ...stored, action: failed };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: failed });
     return failed;
   }
 
@@ -702,8 +701,7 @@ async function resolvePendingDeviceActionCore(
       output,
       exitCode,
     };
-    map[actionId] = { ...stored, action: done };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: done });
     return done;
   } catch (err) {
     const failed: PendingDeviceAction = {
@@ -711,8 +709,7 @@ async function resolvePendingDeviceActionCore(
       status: 'failed',
       output: err instanceof Error ? err.message : 'Execution failed',
     };
-    map[actionId] = { ...stored, action: failed };
-    savePendingMap(map);
+    savePendingAction(actionId, { ...stored, action: failed });
     return failed;
   }
 }

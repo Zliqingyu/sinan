@@ -308,7 +308,7 @@ export function attachAgentSocket(
       const user = String(msg.user || 'agent');
       const { raw: deviceToken, hash: tokenHash } = createDeviceToken();
 
-      // 同一台机器已经有 SSH 主机条目时，直接合并成一条，SSH 和 agent 共用
+      // 配对码不认证设备身份：同名 SSH 条目只能提供机器绑定线索，不能被接管
       const normHost = normalizeHostName(hostname);
       const sshHost = listDevices().find(
         (d) =>
@@ -316,11 +316,7 @@ export function attachAgentSocket(
           !d.agentConnected &&
           (normalizeHostName(d.remoteHostname || '') === normHost || normalizeHostName(d.name) === normHost),
       );
-      const devId = sshHost
-        ? sshHost.id
-        : getDevicePublic(hostname)
-          ? `${hostname}-${crypto.randomBytes(2).toString('hex')}`
-          : hostname;
+      const devId = `${hostname}-${crypto.randomBytes(4).toString('hex')}`;
       // 连接不能定义机器身份；只沿用已有设备/SSH 条目的绑定，新设备交给 agentNodeId 强身份
       const existingMachineId = sshHost?.machineId || getDevicePublic(hostname)?.machineId || '';
       const machineId =
@@ -331,7 +327,7 @@ export function attachAgentSocket(
       const device: Device = {
         id: devId,
         machineId,
-        name: sshHost?.name || hostname,
+        name: hostname,
         os: osName,
         arch,
         channel: 'Relay',
@@ -339,37 +335,28 @@ export function attachAgentSocket(
         status: 'online',
         isReal: true,
         agentConnected: true,
-        ip: sshHost?.ip || remoteIp || 'wss-tunnel',
+        ip: remoteIp || 'wss-tunnel',
         lastActive: '刚刚',
-        user: sshHost?.user || user,
-        port: sshHost?.port || '22',
-        keyId: sshHost?.keyId || 'sinan-wss',
-        keyPath: sshHost?.keyPath,
+        user,
+        port: '22',
+        keyId: 'sinan-wss',
         remoteHostname: hostname,
-        tunnelPort: sshHost?.tunnelPort,
-        agentRemote: sshHost?.agentRemote,
-        stdioAgent: sshHost?.stdioAgent,
-        nodePath: sshHost?.nodePath,
-        manual: sshHost?.manual,
-        authType: sshHost?.authType,
         workdirs,
         agentVer: String(msg.agentVer || 'sinan-agent-mjs 1.1.0'),
         uptime: String(msg.uptime || '0 分钟'),
-        diag: sshHost?.keyPath ? '正常 · SSH + WSS 实时在线' : '正常 · WSS 实时在线',
+        diag: '正常 · WSS 实时在线',
         heartbeat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
         agents,
         sec: { extExec: true, roOutside: true, revoked: false },
-        endpoints: sshHost?.endpoints?.length
-          ? sshHost.endpoints
-          : [
-              {
-                label: 'WSS Tunnel',
-                url: `wss://hub/agent/${devId}`,
-                channel: 'Relay',
-                active: true,
-                latencyMs: 18,
-              },
-            ],
+        endpoints: [
+          {
+            label: 'WSS Tunnel',
+            url: `wss://hub/agent/${devId}`,
+            channel: 'Relay',
+            active: true,
+            latencyMs: 18,
+          },
+        ],
         files: null,
       };
 
@@ -872,13 +859,13 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
 Description=Sinan Agent
 After=network-online.target
 [Service]
-ExecStart=$NODE_BIN $HOME/.sinan-agent/agent.mjs --hub "${wsUrl}" --code "${code}"
+ExecStart="$NODE_BIN" "$HOME/.sinan-agent/agent.mjs" --hub "${wsUrl}" --code "${code}"
 Restart=always
 RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
-  if systemctl --user daemon-reload && systemctl --user enable sinan-agent && systemctl --user restart sinan-agent; then
+  if systemctl --user daemon-reload && systemctl --user enable sinan-agent && systemctl --user restart sinan-agent && systemctl --user is-active --quiet sinan-agent; then
     SERVICE_OK=1
   fi
 fi

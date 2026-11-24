@@ -240,6 +240,10 @@ export async function executeChatTool(
     }
 
     if (name === 'mcp_list_tools') {
+      {
+        const denied = denyRead(chatControlMode());
+        if (denied) return finish('error', denied, { error: 'chat control mode: off' });
+      }
       const wanted = typeof args.server === 'string' ? args.server.trim() : '';
       // 手机端不跑本机 stdio MCP，只能看到远程 HTTP / SSE
       const servers = listMcpServers().filter((srv) => {
@@ -260,6 +264,11 @@ export async function executeChatTool(
     }
 
     if (name === 'mcp_call') {
+      {
+        const mode = chatControlMode();
+        const denied = denyExec(mode);
+        if (denied) return finish('error', denied, { error: `chat control mode: ${mode}` });
+      }
       const wanted = String(args.server || '').trim();
       const srv = listMcpServers().find((s) => {
         if (!s.enabled) return false;

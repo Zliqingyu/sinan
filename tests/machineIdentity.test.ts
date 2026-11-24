@@ -650,6 +650,49 @@ test('SSH 隧道里的远程主机不会被并进 hub 本机', () => {
   assert.notEqual(row.machine_id, localId);
 });
 
+test('keepSeparate 后重复 agent node id 不能重新绑回旧机器', () => {
+  const { db } = makeDb();
+  runMachineMigrations(db);
+  makeMachine(db, 'm_original_agent');
+  makeMachine(db, 'm_cloned_agent');
+  const nodeId = `m_${'ab'.repeat(16)}`;
+  const nodeRef = ref('agent_node_id', nodeId, 'strong');
+  assert.equal(registerIdentifier(db, 'm_original_agent', nodeRef).ok, true);
+  const duplicate = registerIdentifier(db, 'm_cloned_agent', nodeRef);
+  assert.ok(!duplicate.ok);
+  assert.equal(keepSeparate(db, duplicate.conflictId), true);
+
+  insertDevice(db, device('cloned-agent'));
+  const result = ensureAgentIdentity(db, 'cloned-agent', nodeId);
+  assert.equal(result.status, 'needs_review', '歧义强标识不能被 owner 查询重新认领');
+  const row = db.prepare('SELECT machine_id FROM devices WHERE id = ?').get('cloned-agent') as {
+    machine_id: string;
+  };
+  assert.notEqual(row.machine_id, 'm_original_agent', '不能绑回旧机器');
+  assert.equal(row.machine_id, '', '歧义标识不应自动回填绑定');
+});
+
+test('keepSeparate 后重复 SSH 强指纹不能重新绑回旧机器', () => {
+  const { db } = makeDb();
+  runMachineMigrations(db);
+  makeMachine(db, 'm_original_ssh');
+  makeMachine(db, 'm_cloned_ssh');
+  const fpRef = ref('linux_machine_id', '0123456789abcdef0123456789abcdef', 'strong');
+  assert.equal(registerIdentifier(db, 'm_original_ssh', fpRef).ok, true);
+  const duplicate = registerIdentifier(db, 'm_cloned_ssh', fpRef);
+  assert.ok(!duplicate.ok);
+  assert.equal(keepSeparate(db, duplicate.conflictId), true);
+
+  insertDevice(db, device('cloned-ssh'));
+  const result = ensureStrongIdentifier(db, 'cloned-ssh', fpRef);
+  assert.equal(result.status, 'needs_review', '歧义强标识不能被 owner 查询重新认领');
+  const row = db.prepare('SELECT machine_id FROM devices WHERE id = ?').get('cloned-ssh') as {
+    machine_id: string;
+  };
+  assert.notEqual(row.machine_id, 'm_original_ssh', '不能绑回旧机器');
+  assert.equal(row.machine_id, '', '歧义标识不应自动回填绑定');
+});
+
 test('升级迁移开启已有设备的扩展执行，保留其它安全设置', () => {
   const { db } = makeDb([
     device('legacy-exec', {

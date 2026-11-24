@@ -494,6 +494,36 @@ test('手动清理尊重未到期的 retain_until', () => {
   assert.equal(listMachineEvents(db, machineId, { kind: 'file.uploaded', limit: 5 }).events.length, 1);
 });
 
+test('retainUntilMs 不能超出事件保留窗口，100 年值也会被清理', () => {
+  const { db, deviceId, machineId } = setup();
+  const now = Date.now();
+  const recorded = recordMachineEvent(db, {
+    deviceId,
+    actorType: 'user',
+    source: 'user',
+    kind: 'file.uploaded',
+    summary: 'forever',
+    dedupeKey: 'ret:forever',
+    retainUntilMs: now + 100 * 365 * 86400000,
+  });
+  assert.equal(recorded.ok, true);
+  const ev = listMachineEvents(db, machineId, { kind: 'file.uploaded', limit: 10 }).events.find(
+    (e) => e.dedupeKey === 'ret:forever',
+  )!;
+  assert.ok(
+    ev.retainUntilMs! <= ev.recordedMs + ev.retentionDays * 86400000,
+    'retain_until 必须被夹紧到该事件的保留窗口内',
+  );
+  const removed = cleanupMachineEvents(db, ev.recordedMs + 91 * 86400000);
+  assert.ok(removed >= 1, '到期的普通事件应被删除');
+  assert.equal(
+    listMachineEvents(db, machineId, { limit: 50 }).events.some(
+      (e) => e.dedupeKey === 'ret:forever',
+    ),
+    false,
+  );
+});
+
 test('非法 retentionDays 回退 90 天，不压成 1 天', () => {
   const { db, deviceId, machineId } = setup();
   recordMachineEvent(db, {

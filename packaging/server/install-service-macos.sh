@@ -31,6 +31,20 @@ if [ "$NODE_MAJOR" -lt 22 ]; then
 fi
 
 VERSION="$(cat "$APP_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
+
+# LaunchAgent 不会读 .env，和 Linux/Windows 安装脚本保持一致：只取这两个键，空值忽略。
+if [ -f "$APP_DIR/.env" ]; then
+  while IFS='=' read -r key value || [ -n "${key:-}" ]; do
+    case "$key" in ''|\#*) continue ;; esac
+    key="$(printf '%s' "$key" | tr -d '[:space:]')"
+    value="$(printf '%s' "${value:-}" | sed 's/^"//; s/"$//')"
+    case "$key" in
+      PORT) [ -n "$value" ] && PORT="$value" ;;
+      SINAN_DATA_DIR) [ -n "$value" ] && DATA_DIR="$value" ;;
+    esac
+  done < "$APP_DIR/.env"
+fi
+
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" "$DATA_DIR"
 
 xml_escape() {

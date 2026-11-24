@@ -293,9 +293,11 @@ export function recordMachineEvent(
     if (riskLevel === 'high' || riskLevel === 'critical') {
       retentionDays = Math.max(365, retentionDays);
     }
+    const rawRetainUntil = Number(input.retainUntilMs);
     const retainUntilMs =
-      Number.isFinite(Number(input.retainUntilMs)) && Number(input.retainUntilMs) > 0
-        ? Math.round(Number(input.retainUntilMs))
+      Number.isFinite(rawRetainUntil) && rawRetainUntil > 0
+        ? // 保留豁免不能超出这条事件自身的保留窗口，否则可永久逃避清理
+          Math.min(Math.round(rawRetainUntil), recordedMs + retentionDays * 86400000)
         : null;
     const executionResult =
       input.executionResult && RESULTS.has(input.executionResult) ? input.executionResult : null;
