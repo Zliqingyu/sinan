@@ -137,7 +137,7 @@ interface SettingsTabProps {
 
 
 
-/** hub 所在的局域网地址：手机第一次连接要填这个。 */
+/** 手机连接地址：Tailscale 优先（外出可用），局域网作同 Wi-Fi 备选。 */
 const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err') => void }> = ({ en, onToast }) => {
   const [current, setCurrent] = React.useState<number | null>(null);
   const [draft, setDraft] = React.useState('');
@@ -192,46 +192,68 @@ const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err')
   );
 };
 
+type HubAddressEntry = { url: string; kind: 'lan' | 'tailscale' | 'public' };
+
 const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = ({ en, onToast }) => {
-  const [urls, setUrls] = React.useState<string[]>([]);
+  const [entries, setEntries] = React.useState<HubAddressEntry[]>([]);
   React.useEffect(() => {
     let active = true;
-    void apiFetch<{ urls: string[] }>('/api/system/addresses')
+    void apiFetch<{ urls?: string[]; entries?: HubAddressEntry[] }>('/api/system/addresses')
       .then((r) => {
-        if (active) setUrls(r.urls || []);
+        if (!active) return;
+        const list =
+          r.entries ||
+          (r.urls || []).map((url) => ({
+            url,
+            kind: (url.includes('://100.') ? 'tailscale' : 'lan') as HubAddressEntry['kind'],
+          }));
+        setEntries(list);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
-  if (!urls.length) return null;
+  if (!entries.length) return null;
   return (
-    <button
-      type="button"
-      onClick={() => {
-        void navigator.clipboard?.writeText(urls[0]);
-        onToast(en ? 'Address copied' : '地址已复制');
-      }}
-      className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-    >
-      <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-      <div className="flex-1 min-w-0">
-        <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-          {en ? 'Phone address' : '手机填这个地址'}
-        </div>
-        <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-          {urls[0]}
-        </div>
-        <div className="text-[10.5px] truncate" style={{ color: 'var(--fg-3)' }}>
-          {en ? 'LAN or Tailscale' : '同一局域网或 Tailscale'}
-        </div>
+    <div className="px-4 py-2.5">
+      <div className="flex items-center gap-3 mb-1.5">
+        <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+        <span className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+          {en ? 'Phone address' : '手机连接地址'}
+        </span>
       </div>
-      <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
-        {en ? 'Copy' : '复制'}
-      </span>
-      <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-    </button>
+      <div className="space-y-1">
+        {entries.map((e) => (
+          <button
+            key={e.url}
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(e.url);
+              onToast(en ? 'Address copied' : '地址已复制');
+            }}
+            className="w-full min-h-[36px] px-2 rounded-lg border flex items-center gap-2 text-left cursor-pointer"
+            style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
+          >
+            <span
+              className="text-[10.5px] px-1.5 py-0.5 rounded shrink-0"
+              style={{
+                background: e.kind === 'tailscale' ? 'var(--accent-weak)' : 'var(--raised)',
+                color: e.kind === 'tailscale' ? 'var(--accent)' : 'var(--fg-3)',
+              }}
+            >
+              {e.kind === 'tailscale' ? 'Tailscale' : e.kind === 'public' ? (en ? 'Public' : '公网') : en ? 'LAN' : '局域网'}
+            </span>
+            <span className="flex-1 min-w-0 truncate font-mono-tabular text-[11px]" style={{ color: 'var(--fg-2)' }}>
+              {e.url}
+            </span>
+            <span className="text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+              {en ? 'Copy' : '复制'}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 };
 

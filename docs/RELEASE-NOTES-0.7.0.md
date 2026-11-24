@@ -1,7 +1,12 @@
-# 司南 0.7.0-beta.6 发布说明
+# 司南 0.7.0-beta.7 发布说明
 
 发布日期：2026-11-24
-版本：`0.7.0-beta.6`
+版本：`0.7.0-beta.7`
+
+## beta.7 变更
+
+- 手机连接地址不再只显示局域网 IP：Tailscale 地址优先并单独标注，局域网和公网地址分列，点哪条复制哪条
+- 配对命令的默认地址也改为 Tailscale 优先，手机/其他电脑外出时可直接使用
 
 ## beta.6 变更
 
@@ -69,7 +74,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.6-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.7-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -77,17 +82,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.6-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.7-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.6-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.7-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.6-linux-x86_64.AppImage
-./sinan-0.7.0-beta.6-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.7-linux-x86_64.AppImage
+./sinan-0.7.0-beta.7-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -95,8 +100,8 @@ chmod +x sinan-0.7.0-beta.6-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.6-linux.tar.gz
-cd sinan-server-0.7.0-beta.6
+tar -xzf sinan-server-0.7.0-beta.7-linux.tar.gz
+cd sinan-server-0.7.0-beta.7
 ./start.sh
 ```
 

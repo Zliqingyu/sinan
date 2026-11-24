@@ -410,10 +410,10 @@ function lanAddressRank(ip: string): number {
   const [a, b] = parts;
   if (a === 169 && b === 254) return -1; // link-local, 手机连不上
   if (a === 127) return -1;
-  if (a === 192 && b === 168) return 0;
-  if (a === 10) return 1;
-  if (a === 172 && b >= 16 && b <= 31) return 2;
-  if (a === 100 && b >= 64 && b <= 127) return 3; // Tailscale
+  if (a === 100 && b >= 64 && b <= 127) return 0; // Tailscale 优先：手机外出也能连
+  if (a === 192 && b === 168) return 1;
+  if (a === 10) return 2;
+  if (a === 172 && b >= 16 && b <= 31) return 3;
   return 5;
 }
 
@@ -519,8 +519,17 @@ app.post('/api/system/port', requireAuth, (req, res) => {
 });
 
 app.get('/api/system/addresses', requireAuth, (_req, res) => {
-  const urls = lanAddresses().map((ip) => `http://${ip}:${listeningPort}`);
-  res.json({ port: listeningPort, urls });
+  const entries = lanAddresses().map((ip) => {
+    const [a, b] = ip.split('.').map(Number);
+    const kind =
+      a === 100 && b >= 64 && b <= 127
+        ? 'tailscale'
+        : a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+          ? 'lan'
+          : 'public';
+    return { url: `http://${ip}:${listeningPort}`, kind };
+  });
+  res.json({ port: listeningPort, urls: entries.map((e) => e.url), entries });
 });
 
 // 一键自检：给人、给 agent、给 CI 看的健康检查。不需要登录，只返回布尔和计数。

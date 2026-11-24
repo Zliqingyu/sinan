@@ -58,7 +58,7 @@ node scripts/doctor.mjs --hub http://192.168.1.10:3000
 逐项检查 hub、数据库、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
 
 ```
-司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.6
+司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.7
 
 ✓ hub        hub 在跑（端口 3000）
 ✓ database   SQLite 可读写
