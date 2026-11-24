@@ -419,7 +419,6 @@ export type RouteState =
   | { tab: 'sinan'; view: 'chat'; id: string }
   | { tab: 'chat'; view: 'chat'; id: string }
   | { tab: 'settings'; view: 'list' }
-  | { tab: 'settings'; view: 'audit' }
   | { tab: 'settings'; view: 'providers' }
   | { tab: 'settings'; view: 'channels' }
   | { tab: 'settings'; view: 'mcp' }

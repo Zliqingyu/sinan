@@ -319,9 +319,11 @@ function getRequestOrigin(req: Request): string {
 
 /* ---------------- Desktop Agent link ---------------- */
 // 桌面版显式传入 userData/agent；服务器版默认落在数据目录，安装包自带同一套 agent。
+// 显式设成空字符串可禁用内置 Agent；不设置则用默认目录。
 const DESKTOP_AGENT_DIR = (
-  process.env.SINAN_DESKTOP_AGENT_DIR ||
-  path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'), 'agent')
+  process.env.SINAN_DESKTOP_AGENT_DIR !== undefined
+    ? process.env.SINAN_DESKTOP_AGENT_DIR
+    : path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'), 'agent')
 ).trim();
 const DESKTOP_AGENT_FILE = DESKTOP_AGENT_DIR ? path.join(DESKTOP_AGENT_DIR, 'agent.mjs') : '';
 

@@ -7,7 +7,7 @@
 
 - 添加设备、连接到另一台 Sinan 等页面去掉解释性长文案，统一为短句和单一动作
 - 远程智能体页合并重复的「运行中 / 审计」入口；审计不再跳转设置页，抽屉内直接展开全部
-- 服务器版默认内置 Agent（`SINAN_DATA_DIR/agent`），与桌面版能力一致
+- 服务器版默认内置 Agent（`SINAN_DATA_DIR/agent`），与桌面版能力一致；如需关闭，把 `SINAN_DESKTOP_AGENT_DIR` 设为空字符串
 - 设备页、通道页、连接页等说明文字统一缩短
 
 ## 这版是什么
@@ -123,5 +123,6 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 - macOS 通用包、Windows / Linux 只在 CI 构建，没有在真实对应系统上长期运行
 - 没有真实手机做 LAN / Tailscale 长稳测试，Android 只做了模拟器启动 smoke
 - 服务器版不内置 Node.js
+- 同一台机器跑多个 hub 时，内置 Agent 共用 `~/.sinan-agent` 身份，不建议同时接不同 hub
 - 自定义域名 / 公网 TLS 不在本版范围；推荐局域网、Tailscale 或 SSH 隧道
 - 不做 RAG / 向量库，不做中心化 SaaS，不做机器自动合并或拆分

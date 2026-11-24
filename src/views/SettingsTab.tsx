@@ -704,51 +704,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   }
 
 
-  /* ---------------- 2. Audit ---------------- */
-  if (route.view === 'audit') {
-    return (
-      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
-        <AppHeader
-          title={en ? 'Audit' : '审计'}
-          sub={en ? `${audits.length} entries` : `${audits.length} 条`}
-          lang={lang}
-          onBack={onBack}
-        />
-        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
-          <div className="max-w-3xl mx-auto w-full">
-          <div className="rounded-2xl border px-3.5 py-1 divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-            {audits.map((a, idx) => (
-              <div key={idx} className="py-2.5 flex items-start gap-2.5">
-                <span className="w-[78px] shrink-0 font-mono-tabular text-[11px] pt-0.5" style={{ color: 'var(--fg-3)' }}>
-                  {lz(lang, a.t)}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px]" style={{ color: 'var(--fg)' }}>
-                    {lz(lang, a.act)}
-                  </div>
-                  <div className="text-[11px] font-mono-tabular mt-0.5" style={{ color: 'var(--fg-3)' }}>
-                    {a.dev}
-                  </div>
-                </div>
-                <span
-                  className="px-2 py-0.5 rounded font-mono-tabular text-[11px] shrink-0"
-                  style={{
-                    background:
-                      a.res === 'ok' ? 'var(--ok-weak)' : a.res === 'warn' ? 'var(--warn-weak)' : 'var(--err-weak)',
-                    color: a.res === 'ok' ? 'var(--ok)' : a.res === 'warn' ? 'var(--warn)' : 'var(--err)',
-                  }}
-                >
-                  {a.res === 'ok' ? (en ? 'OK' : '正常') : a.res === 'warn' ? (en ? 'Warn' : '警告') : (en ? 'Error' : '异常')}
-                </span>
-              </div>
-            ))}
-          </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   /* ---------------- 3. Termius-style Vault ---------------- */
   if (route.view === 'vault') {
     return (

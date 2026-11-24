@@ -58,22 +58,20 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
       <div className="sn-scroll flex-1 px-4 md:px-6 py-4">
         <div className="max-w-xl mx-auto w-full space-y-3">
           <div className={card} style={cardStyle}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
-                {en ? 'Pairing code' : '配对码'}
-              </span>
-              <span className="text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                {ttlLabel(pairing)}
-              </span>
+            <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
+              {en ? 'Pairing code' : '配对码'}
             </div>
             <button
               type="button"
               onClick={() => setCodeSheet(true)}
-              className="w-full min-h-[56px] rounded-xl border border-dashed flex items-center px-4 cursor-pointer"
+              className="w-full min-h-[56px] rounded-xl border border-dashed flex items-center justify-between gap-2 px-4 cursor-pointer"
               style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
             >
               <span className="font-mono-tabular text-[20px] font-bold tracking-wider" style={{ color: 'var(--fg)' }}>
                 {pairing?.code || '—'}
+              </span>
+              <span className="text-[11.5px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                {ttlLabel(pairing)}
               </span>
             </button>
             <div className="flex items-center justify-between gap-2">
