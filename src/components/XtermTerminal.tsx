@@ -85,7 +85,7 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
     setConnState('connecting');
     setErrorMsg('');
     term.writeln(
-      `\x1b[90m[SSH2] Connecting ${device.user || 'root'}@${device.ip}:${device.port || '22'}...\x1b[0m`,
+      `\x1b[90m[Terminal] Connecting ${device.user ? `${device.user}@` : ''}${device.ip}:${device.port || '22'}...\x1b[0m`,
     );
 
     const ws = openSshSocket(device.id, term.cols || 80, term.rows || 24);
@@ -101,16 +101,22 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
         };
         if (msg.type === 'ssh:ready') {
           setConnState('ready');
-          term.writeln(`\x1b[32m[SSH2] Connected (${msg.banner})\x1b[0m`);
+          term.writeln(`\x1b[32m[${String(msg.banner || '').includes('agent') ? 'Agent' : 'SSH'}] Connected (${msg.banner})\x1b[0m`);
           term.focus();
         } else if (msg.type === 'ssh:data' && typeof msg.data === 'string') {
           term.write(msg.data);
         } else if (msg.type === 'ssh:error') {
+          const raw = msg.message || 'Connection failed';
+          const hint = /ECONNREFUSED/i.test(raw)
+            ? en
+              ? ' (no SSH on target; connect its Sinan agent to this hub instead)'
+              : '（目标机没有 SSH；让它的司南 Agent 接入当前 hub 即可走终端）'
+            : '';
           setConnState('error');
-          setErrorMsg(msg.message || 'SSH connection failed');
-          term.writeln(`\x1b[31m[SSH2 Error] ${msg.message || 'Connection failed'}\x1b[0m`);
+          setErrorMsg(`${raw}${hint}`);
+          term.writeln(`\x1b[31m[Terminal Error] ${raw}\x1b[0m\r\n\x1b[33m${hint.trim()}\x1b[0m`);
         } else if (msg.type === 'ssh:exit') {
-          term.writeln('\r\n\x1b[90m[SSH2] Session closed.\x1b[0m');
+          term.writeln('\r\n\x1b[90m[Terminal] Session closed.\x1b[0m');
           onExit();
         }
       } catch {
@@ -162,10 +168,10 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--term-bg)' }}>
       <AppHeader
-        title={`${device.user || 'root'}@${device.name}`}
+        title={`${device.user ? `${device.user}@` : ''}${device.name}`}
         sub={
           connState === 'ready'
-            ? `SSH2 PTY · ${device.ip}:${device.port || '22'}`
+            ? `${device.ip}:${device.port || '22'}`
             : connState === 'connecting'
               ? en
                 ? `Connecting ${device.ip}...`

@@ -155,8 +155,8 @@ function buildDoctorSteps(dev: Device, lang: Lang, liveProbe?: LiveProbeResult |
             : '中继或内网节点无响应，机器可能休眠或被拦截。'),
       next: dev.manual
         ? (en
-            ? 'Open Terminal directly via SSH, or install the probe from Add Device.'
-            : '用 SSH 终端救急，或安装探针。')
+            ? 'Open the terminal, or install the probe from Add Device.'
+            : '用终端救急，或安装探针。')
         : (en
             ? 'Check power and network, or verify the tunnel / relay daemon.'
             : '检查电源与网络，或确认 Tailscale / Relay 在运行。'),
@@ -740,7 +740,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
                   >
                     <Terminal className="w-4 h-4" />
-                    <span>{en ? 'Terminal' : 'SSH 终端'}</span>
+                    <span>{en ? 'Terminal' : '终端'}</span>
                   </button>
                   {!dev.agentConnected && (
                     <button

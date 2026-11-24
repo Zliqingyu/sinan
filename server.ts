@@ -2609,29 +2609,26 @@ async function startServer() {
                 correlationId: termId,
               });
             };
-            // 有 agent、又没有可用的 SSH 地址（例如 NAT 后面）时，终端走 agent 的本地 shell
-            if (dev?.agentConnected && !dev.keyPath) {
-              if (
-                !attachAgentTerminalSocket(ws, msg.deviceId, cols, rows, () =>
-                  markTerminalOpened('agent'),
-                )
-              ) {
-                recordMachineEvent(getDbHandle(), {
-                  deviceId: msg.deviceId,
-                  actorType: 'system',
-                  actorId: 'terminal',
-                  source: 'server',
-                  kind: 'connection.error',
-                  summary: 'Terminal agent unavailable',
-                  detail: { transport: 'agent', code: 'agent_unavailable', message: 'agent unavailable' },
-                });
-                ws.send(JSON.stringify({ type: 'ssh:error', message: 'agent unavailable' }));
-              }
-            } else {
-              // SSH 连接成功并分配 PTY 后才算真正 opened；连接失败只有 ssh:error
-              attachSshTerminalSocket(ws, msg.deviceId, cols, rows, broadcast, () =>
-                markTerminalOpened('ssh'),
+            // 终端优先走已连接的 Agent（Tailscale/公网都行，不需要 sshd）；
+            // 没有 Agent 再回退 SSH。两条路都不可用时给出明确提示。
+            const agentReady = Boolean(dev && isAgentConnected(dev.id));
+            const agentAttached =
+              agentReady &&
+              attachAgentTerminalSocket(ws, msg.deviceId, cols, rows, () =>
+                markTerminalOpened('agent'),
               );
+            if (!agentAttached) {
+              if (dev && dev.ip) {
+                // SSH 连接成功并分配 PTY 后才算真正 opened；连接失败只有 ssh:error
+                attachSshTerminalSocket(ws, msg.deviceId, cols, rows, broadcast, () =>
+                  markTerminalOpened('ssh'),
+                );
+              } else {
+                ws.send(JSON.stringify({
+                  type: 'ssh:error',
+                  message: '此设备没有可用终端：Agent 未连接，SSH 地址也未配置',
+                }));
+              }
             }
             ws.once('close', () => {
               if (!termOpened) return;
