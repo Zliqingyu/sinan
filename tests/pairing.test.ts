@@ -8,11 +8,11 @@ process.env.SINAN_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sinan-pairin
 const db = await import('../server/db.ts');
 const { issuePairingCode, redeemPairingCode } = db;
 
-test('默认配对码一次性、24 小时', () => {
+test('默认配对码长期有效、可重复使用', () => {
   const a = issuePairingCode('http://hub');
   assert.equal(redeemPairingCode(a.code), true);
-  assert.equal(redeemPairingCode(a.code), false, '第二次必须失败');
-  assert.ok((a.expiresAt || 0) - Date.now() > 23 * 3600_000, '默认有效期约 24 小时');
+  assert.equal(redeemPairingCode(a.code), true, '长期码可以重复使用');
+  assert.ok((a.expiresAt || 0) - Date.now() > 364 * 24 * 3600_000, '默认有效期约一年');
 });
 
 test('长期码 7 天内可多次使用', () => {

@@ -20,7 +20,6 @@
 | `install-service-macos.sh` | macOS LaunchAgent |
 | `install-service-windows.ps1` | Windows 登录启动计划任务 |
 | `.env.example` | 配置模板 |
-| `reset-passcode.mjs` | 忘记控制台密码时重置 |
 
 ## 直接启动
 
@@ -38,7 +37,7 @@ Windows：
 start.cmd
 ```
 
-然后打开 `http://<这台机器的 IP>:3000`。首次打开会要求设置控制台密码。
+然后打开 `http://<这台机器的 IP>:3000`。
 
 ## 配置
 
@@ -48,23 +47,12 @@ start.cmd
 |---|---|
 | `PORT` | 监听端口，默认 3000 |
 | `SINAN_DATA_DIR` | SQLite 和密钥目录，默认包内 `data/` |
-| `SINAN_ADMIN_PASSCODE` | 固定控制台密码 |
 | `SINAN_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔 |
 | `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（明确知道风险时再用） |
 | `SINAN_TRUST_PROXY` | 反向代理不在 loopback 时设置 |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 不扫描 `~/.ssh/config` 和 Tailscale 设备 |
 
 完整列表见仓库 `docs/SERVER.md`。
-
-## 忘记控制台密码
-
-先停服务，然后：
-
-```bash
-node reset-passcode.mjs --data-dir "$HOME/sinan-data" --yes
-```
-
-数据目录按实际 `SINAN_DATA_DIR` 替换；如果设置了 `SINAN_ADMIN_PASSCODE`，先移除该环境变量。
 
 ## 装成开机服务
 
@@ -107,7 +95,6 @@ Windows 计划任务不会捕获 stdout；需要日志时请用 NSSM 等工具�
 
 ## 安全
 
-- 暴露到公网前必须设置 `SINAN_ADMIN_PASSCODE`
 - 优先用 Tailscale 或只监听内网，不要直接把 3000 端口开到公网
 - 反向代理时设置 `APP_URL` 或把域名加入 `SINAN_ALLOWED_HOSTS`
 - 数据目录包含数据库和密钥，备份时一并按敏感文件处理

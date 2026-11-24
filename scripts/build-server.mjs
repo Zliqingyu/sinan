@@ -23,13 +23,11 @@ for (const entry of fs.readdirSync(templateDir)) {
   fs.cpSync(path.join(templateDir, entry), path.join(stage, target), { recursive: true });
 }
 fs.writeFileSync(path.join(stage, 'VERSION'), `${version}\n`);
-fs.cpSync(path.join(repoRoot, 'scripts', 'reset-passcode.mjs'), path.join(stage, 'reset-passcode.mjs'));
 for (const file of [
   'start.sh',
   'start.command',
   'install-service.sh',
   'install-service-macos.sh',
-  'reset-passcode.mjs',
 ]) {
   fs.chmodSync(path.join(stage, file), 0o755);
 }

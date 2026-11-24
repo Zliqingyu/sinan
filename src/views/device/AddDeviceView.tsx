@@ -13,8 +13,7 @@ export interface AddDeviceViewProps {
   onBack: () => void;
   onCopy: (text: string, msg?: string) => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
-  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
-  onOpenPairSheet: () => void;
+  onRefreshPairingCode: () => void;
   open: boolean;
 }
 
@@ -25,7 +24,6 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
   onCopy,
   onToast,
   onRefreshPairingCode,
-  onOpenPairSheet,
   open,
 }) => {
   const en = lang === 'en';
@@ -55,7 +53,7 @@ return (
       <div className="grid grid-cols-1 md:grid-cols-[1fr_200px] gap-3">
         <div className="rounded-2xl border p-3.5 flex flex-col justify-center" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
           <div className="text-[12px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
-            {en ? 'Pairing code' : '配对码'} · {lz(lang, pairing.ttl)}
+            {en ? 'Pairing code' : '配对码'}
           </div>
           <div
             className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed font-mono-tabular text-[20px] font-bold tracking-wider"
@@ -83,15 +81,6 @@ return (
               <RefreshCw className="w-4 h-4" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenPairSheet()}
-            className="mt-2 self-start text-[11.5px] cursor-pointer"
-            style={{ color: 'var(--accent)' }}
-          >
-            {en ? 'Code options' : '配对码选项'}
-          </button>
-
           <div className="mt-2.5 pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--divider)' }}>
             <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
               {en ? 'This computer\'s address' : '这台电脑的地址'}

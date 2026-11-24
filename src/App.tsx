@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Compass, Cpu, MessagesSquare, SlidersHorizontal } from 'lucide-react';
-import { AuthGate } from './components/AuthGate';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useSinanStreaming } from './hooks/useSinanStreaming';
 import { useStandaloneStreaming } from './hooks/useStandaloneStreaming';
@@ -99,11 +98,6 @@ export default function App() {
   // 打包成 App 后界面不和 hub 同源，第一次必须先填 hub 地址
   const [hubReady, setHubReady] = useState<boolean>(() => !needsHubSetup());
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
-  const [authStatus, setAuthStatus] = useState<{ configured: boolean; envManaged: boolean }>({
-    configured: true,
-    envManaged: false,
-  });
-
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('agents');
@@ -218,55 +212,32 @@ export default function App() {
   /* ---------------- Auth Check on Boot ---------------- */
   useEffect(() => {
     let active = true;
-
-    const tryAutoAuth = async (): Promise<boolean> => {
+    const autoAuth = async () => {
       try {
         const res = await fetch(apiUrl('/api/auth/auto'), { method: 'POST' });
-        if (!res.ok) return false;
-        const data = (await res.json()) as { token?: string };
-        if (data.token && active) {
-          setAuthToken(data.token);
-          setAuthPhase('ready');
-          return true;
+        if (res.ok) {
+          const data = (await res.json()) as { token?: string };
+          if (data.token && active) {
+            setAuthToken(data.token);
+            setAuthPhase('ready');
+            return;
+          }
         }
       } catch {
-        // fallback to locked
+        // ignore
       }
-      return false;
+      if (active) setAuthPhase('ready');
     };
-
     setUnauthorizedHandler(() => {
       setAuthToken('');
-      void (async () => {
-        try {
-          const stRes = await fetch(apiUrl('/api/auth/status'));
-          if (stRes.ok) {
-            const st = (await stRes.json()) as { configured: boolean; envManaged: boolean; autoAuth?: boolean };
-            if (active) setAuthStatus(st);
-            if (!st.configured && st.autoAuth && (await tryAutoAuth())) {
-              return;
-            }
-          }
-        } catch {
-          // ignore
-        }
-        if (active) setAuthPhase('locked');
-      })();
+      void fetch(apiUrl('/api/auth/auto'), { method: 'POST' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { token?: string } | null) => {
+          if (data?.token) setAuthToken(data.token);
+        })
+        .catch(() => {});
     });
-
-    void (async () => {
-      try {
-        const st = await apiFetch<{ configured: boolean; envManaged: boolean; autoAuth?: boolean }>('/api/auth/status');
-        if (!active) return;
-        setAuthStatus(st);
-        if (!st.configured && st.autoAuth && (await tryAutoAuth())) {
-          return;
-        }
-        if (active) setAuthPhase('locked');
-      } catch {
-        if (active) setAuthPhase('locked');
-      }
-    })();
+    void autoAuth();
     return () => {
       active = false;
     };
@@ -853,15 +824,15 @@ export default function App() {
   );
 
   /* ---------------- 配对与真实探针 ---------------- */
-  const refreshPairingCode = useCallback((opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => {
+  const refreshPairingCode = useCallback(() => {
     void (async () => {
       try {
         const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
           method: 'POST',
-          body: JSON.stringify(opts || {}),
+          body: JSON.stringify({ ttlDays: 365, reusable: true }),
         });
         setPairing(next);
-        toast(next.ttl || (en ? 'Pairing code updated' : '配对码已更新'));
+        toast(en ? 'Pairing code updated' : '配对码已更新');
       } catch (err) {
         toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
       }
@@ -1033,19 +1004,6 @@ export default function App() {
           <div className="flex-1 grid place-items-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
             {en ? 'Loading Console…' : '正在加载控制台…'}
           </div>
-        )}
-
-        {authPhase === 'locked' && (
-          <AuthGate
-            lang={prefs.lang}
-            configured={authStatus.configured}
-            envManaged={authStatus.envManaged}
-            onToggleLang={(l) => setPrefs((p) => ({ ...p, lang: l }))}
-            onAuthenticated={(token) => {
-              setAuthToken(token);
-              setAuthPhase('ready');
-            }}
-          />
         )}
 
         {authPhase === 'ready' && route.tab === 'devices' && (

@@ -1034,7 +1034,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           >
             <Sliders className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
             <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Theme · Font · Density' : '主题 · 字号 · 密度'}
+              {en ? 'Appearance' : '样式'}
             </div>
             <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
               {themeText} / {fontText} / {densityText}
@@ -1455,11 +1455,11 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--divider)' }}>
             <span className="text-[14px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Remember filters' : '记住筛选'}
+              {en ? 'Remember selections' : '记住选择'}
             </span>
             <ToggleSwitch
               checked={prefs.memFilters}
-              label={en ? 'Remember filters' : '记住筛选'}
+              label={en ? 'Remember selections' : '记住选择'}
               onChange={(next) => onUpdatePrefs({ memFilters: next })}
             />
           </div>

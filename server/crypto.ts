@@ -63,20 +63,6 @@ export function randomToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
-export function hashPassword(pass: string, saltHex?: string): { hash: string; salt: string } {
-  const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(pass, salt, 64).toString('hex');
-  return { hash: derived, salt };
-}
-
-export function verifyPassword(pass: string, storedHash: string, salt: string): boolean {
-  if (!pass || !storedHash || !salt) return false;
-  const { hash } = hashPassword(pass, salt);
-  const a = Buffer.from(hash, 'hex');
-  const b = Buffer.from(storedHash, 'hex');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
 
 export interface SessionTokenPayload {
   sub: string;

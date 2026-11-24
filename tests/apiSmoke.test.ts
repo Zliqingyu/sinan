@@ -45,7 +45,6 @@ test('真实 server 启动、认证、机器 API、404 与单实例锁释放', a
       NODE_ENV: 'production',
       SINAN_DATA_DIR: dataDir,
       SINAN_DIST_DIR: path.join(root, 'dist'),
-      SINAN_DEV_AUTO_AUTH: '1',
       SINAN_DISABLE_AUTO_IMPORT: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],

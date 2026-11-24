@@ -38,14 +38,11 @@ import {
   addKeychainItem,
   appendAudit,
   appendConnLog,
-  checkPasscode,
-  claimInitialPasscode,
   deleteDevice,
   deleteKeychainByIndex,
   deletePreset,
   deleteProvider,
   deleteStandaloneSession,
-  getAuthStatus,
   getBootstrapState,
   getDevicePublic,
   getKv,
@@ -227,10 +224,7 @@ app.set(
 );
 // 公开 JSON 端点不需要 32MB body；在解析前挡住超大请求
 app.use((req, res, next) => {
-  const publicJson =
-    req.path === '/api/auth/claim' ||
-    req.path === '/api/auth/login' ||
-    req.path === '/api/auth/auto';
+  const publicJson = req.path === '/api/auth/auto';
   const length = Number(req.headers['content-length'] || 0);
   if (publicJson && Number.isFinite(length) && length > 16 * 1024) {
     res.status(413).json({ error: 'Payload too large' });
@@ -292,29 +286,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// 认证端点简单限流：同一 IP 每分钟最多 10 次
-const authHits = new Map<string, { n: number; t: number }>();
-function authLimiter(req: Request, res: Response, next: NextFunction) {
-  const ip = req.ip || 'unknown';
-  const now = Date.now();
-  if (authHits.size > 5000) {
-    for (const [key, hit] of authHits) {
-      if (now - hit.t > 60_000) authHits.delete(key);
-    }
-  }
-  const cur = authHits.get(ip);
-  if (!cur || now - cur.t > 60_000) {
-    authHits.set(ip, { n: 1, t: now });
-    return next();
-  }
-  cur.n += 1;
-  if (cur.n > 10) {
-    res.status(429).json({ error: 'Too many attempts, try again in a minute' });
-    return;
-  }
-  next();
-}
-
 const clientSockets = new Set<WebSocket>();
 
 function broadcast(evt: { type: string; payload: unknown }) {
@@ -327,17 +298,22 @@ function broadcast(evt: { type: string; payload: unknown }) {
 }
 
 function getRequestOrigin(req: Request): string {
-  const envUrl = (process.env.APP_URL || '').trim();
-  if (envUrl && envUrl !== 'MY_APP_URL') {
-    return envUrl.replace(/\/$/, '');
-  }
   const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000')
     .split(',')[0]
     .trim();
   const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(hostHeader) ? hostHeader : 'localhost:3000';
   const safeProto = protoHeader === 'https' ? 'https' : 'http';
-  return `${safeProto}://${safeHost}`;
+  const requestOrigin = `${safeProto}://${safeHost}`;
+  const host = hostHeader.split(':')[0].toLowerCase();
+  if (host && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    return requestOrigin;
+  }
+  const envUrl = (process.env.APP_URL || '').trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    return envUrl.replace(/\/$/, '');
+  }
+  return requestOrigin;
 }
 
 function lanAddressRank(ip: string): number {
@@ -411,46 +387,11 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/auth/status', (_req, res) => {
-  res.json({ ...getAuthStatus(), autoAuth: process.env.SINAN_DEV_AUTO_AUTH === '1' });
-});
-
-app.post('/api/auth/claim', authLimiter, (req, res) => {
-  const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
-  if (passcode.length < 4) {
-    res.status(400).json({ error: 'Passcode must be at least 4 characters' });
-    return;
-  }
-  const ok = claimInitialPasscode(passcode);
-  if (!ok) {
-    res.status(409).json({ error: 'Passcode already configured' });
-    return;
-  }
-  const token = signSessionToken('admin');
-  res.json({ token });
-});
-
-app.post('/api/auth/login', authLimiter, (req, res) => {
-  const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
-  if (!checkPasscode(passcode)) {
-    res.status(401).json({ error: 'Invalid passcode' });
-    return;
-  }
-  const token = signSessionToken('admin');
-  res.json({ token });
+  res.json({ configured: false, envManaged: false, autoAuth: true });
 });
 
 app.post('/api/auth/auto', (_req, res) => {
-  if (process.env.SINAN_DEV_AUTO_AUTH !== '1') {
-    res.status(403).json({ error: 'Auto auth is disabled' });
-    return;
-  }
-  const status = getAuthStatus();
-  if (status.configured) {
-    res.status(403).json({ error: 'Passcode is configured' });
-    return;
-  }
-  const token = signSessionToken('admin');
-  res.json({ token, testMode: true });
+  res.json({ token: signSessionToken('admin'), testMode: true });
 });
 
 app.get('/api/agent/agent.mjs', (_req, res) => {
@@ -616,14 +557,6 @@ app.get('/api/system/doctor', (_req, res) => {
     hint: dbOk ? undefined : '检查 data/ 目录权限和磁盘空间',
   });
 
-  const auth = getAuthStatus();
-  checks.push({
-    id: 'auth',
-    ok: auth.configured,
-    detail: auth.configured ? '已设置控制台密码' : '还没设置控制台密码',
-    hint: auth.configured ? undefined : '打开界面设置一个，否则同网段任何人都能进',
-  });
-
   const providers = listProvidersMasked();
   const ready = providers.filter((p) => p.enabled && p.hasKey);
   checks.push({
@@ -683,9 +616,9 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
 });
 
 app.post('/api/pairing/refresh', requireAuth, (req, res) => {
-  const ttlDays = Number(req.body?.ttlDays) || 1;
+  const ttlDays = Number(req.body?.ttlDays) || 365;
   const ttlMinutes = req.body?.ttlMinutes !== undefined ? Number(req.body.ttlMinutes) : undefined;
-  const reusable = Boolean(req.body?.reusable);
+  const reusable = req.body?.reusable !== false;
   const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable });
   res.json(next);
 });

@@ -36,11 +36,9 @@ import type {
 import {
   decryptSecret,
   encryptSecret,
-  hashPassword,
   maskSecret,
   randomToken,
   sha256Hex,
-  verifyPassword,
 } from './crypto.ts';
 import { runMachineMigrations } from './machine/migrations.ts';
 import { acquireDataDirLock } from './instanceLock.ts';
@@ -103,12 +101,6 @@ db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA busy_timeout = 5000;
 
-  CREATE TABLE IF NOT EXISTS auth_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    passcode_hash TEXT NOT NULL,
-    salt TEXT NOT NULL,
-    claimed_at TEXT NOT NULL
-  );
 
   CREATE TABLE IF NOT EXISTS kv_store (
     key TEXT PRIMARY KEY,
@@ -301,48 +293,6 @@ seedIfEmpty();
 cleanupDemoSeed();
 // 机器层：Schema 与回填在同一事务里；失败不阻塞旧功能。
 runMachineMigrations(db);
-
-/* ---------------- Auth ---------------- */
-export function getAuthStatus(): { configured: boolean; envManaged: boolean } {
-  const envPass = (process.env.SINAN_ADMIN_PASSCODE || '').trim();
-  if (envPass) {
-    return { configured: true, envManaged: true };
-  }
-  const row = db.prepare('SELECT id FROM auth_config WHERE id = 1').get() as { id: number } | undefined;
-  return { configured: Boolean(row), envManaged: false };
-}
-
-export function claimInitialPasscode(passcode: string): boolean {
-  const clean = passcode.trim();
-  if (clean.length < 4) return false;
-  const envPass = (process.env.SINAN_ADMIN_PASSCODE || '').trim();
-  if (envPass) return false;
-  const existing = db.prepare('SELECT id FROM auth_config WHERE id = 1').get();
-  if (existing) return false;
-  const { hash, salt } = hashPassword(clean);
-  const res = db
-    .prepare(
-      'INSERT OR IGNORE INTO auth_config (id, passcode_hash, salt, claimed_at) VALUES (1, ?, ?, ?)',
-    )
-    .run(hash, salt, new Date().toISOString());
-  return res.changes > 0;
-}
-
-export function checkPasscode(passcode: string): boolean {
-  const clean = passcode.trim();
-  if (!clean) return false;
-  const envPass = (process.env.SINAN_ADMIN_PASSCODE || '').trim();
-  if (envPass) {
-    const a = Buffer.from(sha256Hex(clean));
-    const b = Buffer.from(sha256Hex(envPass));
-    return a.length === b.length && Boolean(a.equals(b));
-  }
-  const row = db
-    .prepare('SELECT passcode_hash, salt FROM auth_config WHERE id = 1')
-    .get() as { passcode_hash: string; salt: string } | undefined;
-  if (!row) return false;
-  return verifyPassword(clean, row.passcode_hash, row.salt);
-}
 
 /* ---------------- Devices ---------------- */
 /**
@@ -946,10 +896,10 @@ export function issuePairingCode(
   baseUrl: string,
   opts: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; replace?: boolean } = {},
 ): PairingInfo {
-  const requested = opts.ttlMinutes ?? (opts.ttlDays ?? 1) * 1440;
+  const requested = opts.ttlMinutes ?? (opts.ttlDays ?? 365) * 1440;
   const minutes = Math.min(525600, Math.max(5, Math.round(requested)));
   const ttlMs = minutes * 60 * 1000;
-  const maxUses = opts.reusable ? 9999 : 1;
+  const maxUses = opts.reusable === false ? 1 : 9999;
   const code = generatePairingCode();
   const now = Date.now();
   // 过期码先清掉；stdio 重试会持续生成内部码

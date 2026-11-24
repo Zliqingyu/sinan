@@ -66,7 +66,7 @@ interface DevicesTabProps {
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
   onCopy: (text: string, msg?: string) => void;
-  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean }) => void;
+  onRefreshPairingCode: () => void;
   enabledAgents?: string[];
   onRefreshLocalHost?: () => Promise<void> | void;
   onCreateLocalChat?: (agentId: string, initialPrompt?: string) => void;
@@ -311,10 +311,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; parent: string; isDir: boolean } | null>(null);
   const [fileOpBusy, setFileOpBusy] = useState(false);
   const [fileProgress, setFileProgress] = useState<{ kind: 'up' | 'down'; name: string; pct: number } | null>(null);
-  const [pairSheetOpen, setPairSheetOpen] = useState(false);
-  const [pairMinutes, setPairMinutes] = useState(10080);
-  const [pairReusable, setPairReusable] = useState(true);
-  const [pairCustomHours, setPairCustomHours] = useState('24');
 
   const [termTabs, setTermTabs] = useState<string[]>([]);
   const [activeTermId, setActiveTermId] = useState('');
@@ -505,7 +501,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         onCopy={onCopy}
         onToast={onToast}
         onRefreshPairingCode={onRefreshPairingCode}
-        onOpenPairSheet={() => setPairSheetOpen(true)}
         open
       />
     );
@@ -2663,31 +2658,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           </div>
         )}
 
-        {devices.length > 0 &&
-          devices.every((d) => d.id === LOCAL_HOST_ID || d.id === 'local') &&
-          channelFilter === 'all' && (
-            <div className="rounded-2xl border p-3.5 flex items-center gap-3" style={{ background: 'var(--accent-weak)', borderColor: 'var(--accent)' }}>
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Only this computer is connected' : '目前只连接了本机'}
-                </div>
-                <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--fg-2)' }}>
-                  {en
-                    ? 'Add another computer to run commands, open terminals, and build machine knowledge.'
-                    : '连接另一台电脑后，才能远程执行、开终端、积累机器知识。'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
-                className="shrink-0 min-h-[40px] px-3 rounded-xl font-semibold text-[12.5px] cursor-pointer"
-                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-              >
-                <Plus className="w-4 h-4 inline -mt-0.5" /> {en ? 'Add device' : '添加设备'}
-              </button>
-            </div>
-          )}
-
         {filteredDevices.length ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 md:gap-3">
           {filteredDevices.map((d) => {
@@ -2797,9 +2767,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <button type="button" onClick={() => onRefreshPairingCode()} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--fg-2)' }}>
                         {en ? 'Refresh' : '刷新'}
                       </button>
-                      <button type="button" onClick={() => onRefreshPairingCode({ ttlDays: 7, reusable: true })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
-                        {en ? '7-day' : '7 天码'}
-                      </button>
                     </div>
                     <div className="pl-7 space-y-1">
                       {(['linux', 'windows'] as const).map((k) => (
@@ -2811,40 +2778,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                         </div>
                       ))}
                       <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {en ? 'If this computer can SSH to it, skip this code: open that device and use Join.' : '能 SSH 过去的话不用这个码：在设备页打开那台电脑点「接入」。'}
-                      </div>
-                      <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                        {en ? 'Other computer also has Sinan? Enter this address and code in its Add Device.' : '另一台也装了司南：在它的「添加设备」里填这里的地址和码。'}
+                        {en ? 'SSH-reachable computers appear automatically. Otherwise run the command above.' : '能 SSH 到的电脑会自动出现；否则在另一台运行上面的命令。'}
                       </div>
                     </div>
                   </div>
 
-                  <div className="px-3 py-2.5 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}>2</span>
-                    <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg)' }}>
-                      {en ? 'Run it on the other computer; it connects back.' : '在另一台电脑上运行，它会自己连回来。'}
-                    </span>
-                  </div>
-
-                  <div className="px-3 py-2.5 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>3</span>
-                    <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-                      {en ? 'Model API (Chat only)' : '模型 API（只有会话需要）'}
-                    </span>
-                    <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'providers' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
-                      {en ? 'Open' : '去设置'}
-                    </button>
-                  </div>
-
-                  <div className="px-3 py-2.5 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: 'var(--input)', color: 'var(--fg-3)' }}>4</span>
-                    <span className="flex-1 text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-                      {en ? 'Channels (LAN / Tailscale / tunnel)' : '通道（局域网 / Tailscale / 隧道）'}
-                    </span>
-                    <button type="button" onClick={() => onNavigate({ tab: 'settings', view: 'channels' })} className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] cursor-pointer" style={{ background: 'var(--input)', color: 'var(--accent)' }}>
-                      {en ? 'Channels' : '通道管理'}
-                    </button>
-                  </div>
                 </div>
 
                 <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
@@ -2870,77 +2808,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         )}
         </div>
       </div>
-
-      {/* Pairing code options */}
-      <BottomSheet
-        open={pairSheetOpen}
-        title={en ? 'Pairing code options' : '配对码选项'}
-        lang={lang}
-        onClose={() => setPairSheetOpen(false)}
-      >
-        <div className="space-y-3 pb-2">
-          <div className="grid grid-cols-3 gap-1.5">
-            {[
-              [30, en ? '30 min' : '30 分钟'],
-              [60, en ? '1 hour' : '1 小时'],
-              [1440, en ? '1 day' : '1 天'],
-              [10080, en ? '7 days' : '7 天'],
-              [43200, en ? '30 days' : '30 天'],
-              [0, en ? 'Custom' : '自定义'],
-            ].map(([mins, label]) => (
-              <button
-                key={String(mins)}
-                type="button"
-                onClick={() => setPairMinutes(Number(mins))}
-                className="min-h-[36px] rounded-xl border text-[12px] font-medium cursor-pointer"
-                style={{
-                  borderColor: 'var(--divider)',
-                  background: pairMinutes === Number(mins) ? 'var(--selected-bg)' : 'var(--input)',
-                  color: pairMinutes === Number(mins) ? 'var(--fg)' : 'var(--fg-2)',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {pairMinutes === 0 && (
-            <div className="flex items-center gap-2">
-              <input
-                value={pairCustomHours}
-                onChange={(e) => setPairCustomHours(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                inputMode="numeric"
-                className="flex-1 min-h-[38px] px-3 rounded-xl border font-mono-tabular text-[13px] outline-none"
-                style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-              />
-              <span className="text-[12px]" style={{ color: 'var(--fg-2)' }}>{en ? 'hours' : '小时'}</span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setPairReusable((v) => !v)}
-            className="w-full min-h-[38px] rounded-xl border text-[12.5px] cursor-pointer"
-            style={{
-              borderColor: 'var(--divider)',
-              background: pairReusable ? 'var(--selected-bg)' : 'var(--input)',
-              color: pairReusable ? 'var(--fg)' : 'var(--fg-2)',
-            }}
-          >
-            {pairReusable ? (en ? 'Reusable' : '可多次使用') : (en ? 'Single use' : '仅一次')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const minutes = pairMinutes === 0 ? Math.max(5, Number(pairCustomHours) * 60 || 1440) : pairMinutes;
-              onRefreshPairingCode({ ttlMinutes: minutes, reusable: pairReusable });
-              setPairSheetOpen(false);
-            }}
-            className="w-full min-h-[42px] rounded-xl font-semibold text-[13px] cursor-pointer"
-            style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-          >
-            {en ? 'Generate' : '生成'}
-          </button>
-        </div>
-      </BottomSheet>
 
       {/* Channel Filter Sheet */}
       <BottomSheet open={filterSheetOpen} title={en ? 'Filter by Channel' : '按连接通道筛选'} lang={lang} onClose={() => setFilterSheetOpen(false)}>

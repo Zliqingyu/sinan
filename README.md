@@ -65,15 +65,13 @@ node ~/.sinan-agent/agent.mjs   --hub ws://hub-a:3000/ws/agent   --hub ws://hub-
 node scripts/doctor.mjs --hub http://192.168.1.10:3000
 ```
 
-逐项检查 hub、数据库、密码、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
+逐项检查 hub、数据库、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
 
 ```
 司南 doctor · http://127.0.0.1:3000 · v0.3.2
 
 ✓ hub        hub 在跑（端口 3000）
 ✓ database   SQLite 可读写
-✗ auth       还没设置控制台密码
-             → 打开界面设置一个，否则同网段任何人都能进
 ✗ providers  没有可用的模型 API
              → 设置 → API 与模型 里加一个 key
 ✗ agents     还没有电脑连上来
@@ -136,7 +134,7 @@ npx bun install --frozen-lockfile
 npm run dev        # http://localhost:3000
 ```
 
-第一次打开会让你设控制台密码，然后去「设置 → API 与模型」填自己的 key。
+第一次打开直接进入控制台，然后去「设置 → API 与模型」填自己的 key。
 
 打包：
 
