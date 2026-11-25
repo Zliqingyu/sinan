@@ -88,6 +88,7 @@ git commit -m "feat: give controlled agent a stable identity key"
   - `parseControlledPairingString(raw: string): ControlledPairing`（含 `host`, `publicKey`, `shortCode`, `expiresAt`, `signature`）
   - `verifyControlledPairing(p: ControlledPairing, now: number): 'ok' | 'expired' | 'bad_signature'`
   - `buildHubInvite(hubUrl: string, token: string, key: SigningKey, expiresAt: number): string`
+  - `buildControlledPairingString(host: string, publicKey: string, shortCode: string, expiresAt: number, key: SigningKey): string`（B 侧由本地 hub 接口调用，浏览器不直接使用 node:crypto）
 
 - [ ] **Step 1: Write the failing test**
 
@@ -128,6 +129,7 @@ git commit -m "feat: add signed pairing strings and hub signing key"
 **Interfaces:**
 - Consumes: Task 1 身份、Task 2 `verifyControlledPairing`。
 - Produces: `startTailscalePairListener(options): Promise<() => void>`；A 端确认 RPC `POST /api/pairing/v2/confirm`。
+- 约束：`server/agentScript.ts` 生成的是独立 `agent.mjs` 字符串，不能 import TS 模块；`server/agentPairListener.ts` 是测试目标，生成脚本里需要内联同等逻辑（由 Task 3 实现者自行保持两份一致）。
 
 - [ ] **Step 1: Write the failing test**
 
@@ -171,8 +173,9 @@ git commit -m "feat: one-time Tailscale pairing confirmation"
 - Create: `tests/manualPairing.test.ts`
 
 **Interfaces:**
-- Consumes: Task 2 全部函数。
-- Produces: `POST /api/pairing/v2/accept` 返回 `invite` 字符串；B 端保存邀请串后调用 Task 1 身份握手。
+- Consumes: Task 2 全部函数（含 `buildControlledPairingString`）。
+- Produces: B 侧本地 `POST /api/pairing/v2/create` 生成被控端配对串；A 侧 `POST /api/pairing/v2/accept` 返回 `invite` 字符串；B 端保存邀请串后调用 Task 1 身份握手。
+- 约束：配对串必须由 B 本地 hub 服务端生成，前端只展示/录入，避免浏览器依赖 `node:crypto`。
 
 - [ ] **Step 1: Write the failing test**
 

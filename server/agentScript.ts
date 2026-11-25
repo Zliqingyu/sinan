@@ -31,6 +31,53 @@ if (STDIO) {
 const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
 
+// 被控端稳定身份：Ed25519 私钥留在 identity.json（600），握手只上报公钥、指纹与签名
+const IDENTITY_FILE = path.join(CFG_DIR, 'identity.json');
+const IDENTITY_CHALLENGE_PREFIX = 'sinan-agent-identity-v1|';
+function loadOrCreateIdentity() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(IDENTITY_FILE, 'utf8'));
+    if (saved && typeof saved.privateKey === 'string' && typeof saved.publicKey === 'string' && typeof saved.fingerprint === 'string') return saved;
+  } catch {}
+  const keys = crypto.generateKeyPairSync('ed25519');
+  const der = keys.publicKey.export({ type: 'spki', format: 'der' });
+  const id = {
+    privateKey: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    publicKey: der.toString('base64'),
+    fingerprint: crypto.createHash('sha256').update(der).digest('hex'),
+  };
+  try {
+    fs.mkdirSync(CFG_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(IDENTITY_FILE, JSON.stringify(id, null, 2), { mode: 0o600, flag: 'wx' });
+    fs.chmodSync(IDENTITY_FILE, 0o600);
+    return id;
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      try {
+        const published = JSON.parse(fs.readFileSync(IDENTITY_FILE, 'utf8'));
+        if (published && published.privateKey && published.publicKey && published.fingerprint) return published;
+      } catch {}
+    }
+    console.error('[sinan-agent] identity write failed:', err && err.message ? err.message : err);
+    return id;
+  }
+}
+const DEVICE_IDENTITY = loadOrCreateIdentity();
+function identityFields(hub) {
+  const fields = {
+    identityPublicKey: DEVICE_IDENTITY.publicKey,
+    identityFingerprint: DEVICE_IDENTITY.fingerprint,
+    identitySignature: '',
+  };
+  try {
+    const challenge = IDENTITY_CHALLENGE_PREFIX + hub;
+    fields.identitySignature = crypto.sign(null, Buffer.from(challenge, 'utf8'), crypto.createPrivateKey(DEVICE_IDENTITY.privateKey)).toString('base64');
+  } catch (err) {
+    console.error('[sinan-agent] identity signature failed:', err && err.message ? err.message : err);
+  }
+  return fields;
+}
+
 // 持久机器身份：首次生成后写入文件；临时文件 + 原子 link 发布，避免并发覆盖或半截文件
 const NODE_ID_FILE = path.join(CFG_DIR, 'machine-id');
 const NODE_ID_RE = /^m_[0-9a-f]{32}$/;
@@ -587,6 +634,7 @@ async function startLink(hub) {
       arch: process.arch,
       user: os.userInfo().username,
       ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
+      ...identityFields(hub),
       workdirs,
       agents,
       agentVer: 'sinan-agent-mjs 1.1.0',
@@ -598,6 +646,7 @@ async function startLink(hub) {
       type: 'hello',
       deviceToken: entry.deviceToken,
       ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
+      ...identityFields(hub),
       workdirs,
       agents,
       uptime: Math.floor(os.uptime() / 60) + 'm',

@@ -170,8 +170,13 @@ db.exec(`
   );
 `);
 
-// 老库补列：允许多次使用的长期配对码
-for (const col of ['uses INTEGER NOT NULL DEFAULT 0', 'max_uses INTEGER NOT NULL DEFAULT 1']) {
+// 老库补列：允许多次使用的长期配对码 + v2 配对串元数据（旧列保留）
+for (const col of [
+  'uses INTEGER NOT NULL DEFAULT 0',
+  'max_uses INTEGER NOT NULL DEFAULT 1',
+  "issuer TEXT NOT NULL DEFAULT ''",
+  "pubkey_fingerprint TEXT NOT NULL DEFAULT ''",
+]) {
   try {
     db.exec(`ALTER TABLE pairing_codes ADD COLUMN ${col}`);
   } catch {
