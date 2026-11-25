@@ -13,15 +13,19 @@ import {
 import {
   backfillMachineBindings,
   backfillUnboundDevices,
+  confirmIdentityRotation,
   ensureAgentIdentity,
+  ensureAgentPublicKey,
   ensureLocalMachine,
   getLocalMachineId,
   ensureStrongIdentifier,
   hashIdentifier,
   keepSeparate,
+  listIdentityReviews,
   registerIdentifier,
   resolveDevice,
   resolveIdentifiers,
+  revokeMachine,
   type IdentifierRef,
 } from '../server/machine/identity.ts';
 
@@ -691,6 +695,72 @@ test('keepSeparate 后重复 SSH 强指纹不能重新绑回旧机器', () => {
   };
   assert.notEqual(row.machine_id, 'm_original_ssh', '不能绑回旧机器');
   assert.equal(row.machine_id, '', '歧义标识不应自动回填绑定');
+});
+
+test('公钥轮换：node id 与其它参数不变时保留 machine_id，needs_review 后覆盖旧公钥', () => {
+  const { db } = makeDb([device('rotate-agent', { remoteHostname: 'rotate-host' })]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const nodeId = `m_${'77'.repeat(16)}`;
+  const oldFingerprint = 'a'.repeat(64);
+  const newFingerprint = 'b'.repeat(64);
+
+  const first = ensureAgentIdentity(db, 'rotate-agent', nodeId, oldFingerprint);
+  assert.equal(first.status, 'resolved');
+  if (first.status !== 'resolved') return;
+  const machineId = first.machineId;
+
+  const review = ensureAgentIdentity(db, 'rotate-agent', nodeId, newFingerprint);
+  assert.equal(review.status, 'needs_review', '密钥轮换不能静默覆盖，也不能新建机器');
+  const row = db.prepare('SELECT machine_id FROM devices WHERE id = ?').get('rotate-agent') as {
+    machine_id: string;
+  };
+  assert.equal(row.machine_id, machineId);
+  assert.equal(
+    count(db, 'SELECT COUNT(*) as c FROM machines WHERE name = ?', 'rotate-agent'),
+    1,
+    '不能凭空生成新机器',
+  );
+  const storedHash = db
+    .prepare(
+      `SELECT identifier_hash FROM machine_identifiers
+       WHERE machine_id = ? AND identifier_type = 'agent_identity_pubkey' AND state = 'active'`,
+    )
+    .get(machineId) as { identifier_hash: string };
+  assert.equal(storedHash.identifier_hash, hashIdentifier(oldFingerprint));
+
+  assert.ok(listIdentityReviews(db).some((r) => r.machineId === machineId && r.value === newFingerprint));
+  const confirmed = confirmIdentityRotation(db, machineId, 'agent_identity_pubkey', newFingerprint);
+  assert.equal(confirmed.status, 'resolved');
+  const updatedHash = db
+    .prepare(
+      `SELECT identifier_hash FROM machine_identifiers
+       WHERE machine_id = ? AND identifier_type = 'agent_identity_pubkey' AND state = 'active'`,
+    )
+    .get(machineId) as { identifier_hash: string };
+  assert.equal(updatedHash.identifier_hash, hashIdentifier(newFingerprint));
+  assert.equal(listIdentityReviews(db).length, 0);
+});
+
+test('撤销机器：删除机器记录，重新加入参数相同也必须生成新 machine_id', () => {
+  const { db } = makeDb([device('revoked-agent', { remoteHostname: 'revoked-host' })]);
+  assert.equal(runMachineMigrations(db).status, 'ok');
+  const nodeId = `m_${'88'.repeat(16)}`;
+  const fingerprint = 'c'.repeat(64);
+  const first = ensureAgentIdentity(db, 'revoked-agent', nodeId, fingerprint);
+  assert.equal(first.status, 'resolved');
+  if (first.status !== 'resolved') return;
+  const oldMachine = first.machineId;
+
+  assert.equal(revokeMachine(db, oldMachine).ok, true);
+  assert.equal(count(db, 'SELECT COUNT(*) as c FROM machines WHERE id = ?', oldMachine), 0);
+  assert.equal(count(db, 'SELECT COUNT(*) as c FROM machine_identifiers WHERE machine_id = ?', oldMachine), 0);
+
+  const again = ensureAgentIdentity(db, 'revoked-agent', nodeId, fingerprint);
+  assert.equal(again.status, 'resolved');
+  if (again.status !== 'resolved') return;
+  assert.notEqual(again.machineId, oldMachine, '撤销后的同参数设备必须是新机器');
+  const pub = ensureAgentPublicKey(db, 'revoked-agent', fingerprint);
+  assert.equal(pub.status === 'resolved' && pub.machineId, again.machineId);
 });
 
 test('升级迁移开启已有设备的扩展执行，保留其它安全设置', () => {

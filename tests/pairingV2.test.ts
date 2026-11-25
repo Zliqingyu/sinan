@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  buildControlledPairingString,
   buildHubInvite,
   getOrCreateHubSigningKey,
   parseControlledPairingString,
@@ -109,6 +110,33 @@ test('短码不是 6 位数字直接拒绝', () => {
   assert.throws(() => parseControlledPairingString(short), /6 位/);
   assert.throws(() => parseControlledPairingString(letters), /6 位/);
   assert.throws(() => parseControlledPairingString(long), /6 位/);
+});
+
+test('buildControlledPairingString produces a parseable, verifiable pairing string', () => {
+  const keys = crypto.generateKeyPairSync('ed25519');
+  const privateKey = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+  const der = keys.publicKey.export({ format: 'der', type: 'spki' });
+  const signingKey = {
+    privateKey,
+    publicKey: der.toString('base64'),
+    fingerprint: crypto.createHash('sha256').update(der).digest('hex'),
+  };
+  const expiresAt = Date.now() + 10 * 60_000;
+  const raw = buildControlledPairingString(
+    'https://b.example:8420',
+    signingKey.publicKey,
+    '654321',
+    expiresAt,
+    signingKey,
+  );
+
+  const parsed = parseControlledPairingString(raw);
+  assert.equal(parsed.host, 'https://b.example:8420');
+  assert.equal(parsed.publicKey, signingKey.publicKey);
+  assert.equal(parsed.shortCode, '654321');
+  assert.equal(parsed.expiresAt, expiresAt);
+  assert.equal(verifyControlledPairing(parsed, expiresAt - 1), 'ok');
+  assert.equal(signingKey.fingerprint.length, 64);
 });
 
 test('hub 签名密钥持久化、复用且文件权限为 600', () => {

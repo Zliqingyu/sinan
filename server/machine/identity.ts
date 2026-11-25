@@ -25,12 +25,17 @@ interface ResolveInternal {
   via: IdentifierRef[];
 }
 
+export const AGENT_PUBLIC_KEY_IDENTIFIER = 'agent_identity_pubkey';
+export const SSH_HOST_KEY_IDENTIFIER = 'ssh_host_key';
+
 const STRONG_TYPES = new Set([
   'local_hub_id',
   'linux_machine_id',
   'darwin_platform_uuid',
   'windows_smbios_uuid',
   'agent_node_id',
+  AGENT_PUBLIC_KEY_IDENTIFIER,
+  SSH_HOST_KEY_IDENTIFIER,
 ]);
 
 const LOCAL_CONNECTION_IDS = new Set(['__local__', 'local', 'localhost', '本机']);
@@ -112,6 +117,235 @@ export function machineExists(db: DatabaseSync, machineId: string): boolean {
 export function getLocalMachineId(db: DatabaseSync): string | null {
   const raw = kvGet(db, 'localMachineId');
   return typeof raw === 'string' && /^m_[0-9a-f]{32}$/.test(raw) ? raw : null;
+}
+
+/** 当前连接在数据库中已有的机器绑定；无效/已撤销的旧绑定按未绑定处理。 */
+export function getBoundMachineId(db: DatabaseSync, deviceId: string): string {
+  const row = db.prepare('SELECT machine_id FROM devices WHERE id = ?').get(deviceId) as
+    | { machine_id: string }
+    | undefined;
+  const raw = String(row?.machine_id || '').trim();
+  return raw && machineExists(db, raw) ? raw : '';
+}
+
+/** 指纹值允许 hex（agent 身份）与 SSH256:<base64>（host key），但拒绝空白与超长脏数据。 */
+function normalizeStrongValue(value: unknown): string {
+  const trimmed = String(value || '').trim();
+  if (!trimmed || trimmed.length > 256 || /\s/.test(trimmed)) return '';
+  if (!/^[A-Za-z0-9+/_:=.-]+$/.test(trimmed)) return '';
+  return trimmed;
+}
+
+function activeOwner(db: DatabaseSync, type: string, hash: string): string {
+  const row = db
+    .prepare(
+      "SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ? AND state = 'active'",
+    )
+    .get(type, hash) as { machine_id: string } | undefined;
+  return row?.machine_id || '';
+}
+
+function activeEntry(
+  db: DatabaseSync,
+  machineId: string,
+  type: string,
+): { id: string; hash: string } | null {
+  const row = db
+    .prepare(
+      "SELECT id, identifier_hash FROM machine_identifiers WHERE machine_id = ? AND identifier_type = ? AND state = 'active'",
+    )
+    .get(machineId, type) as { id: string; identifier_hash: string } | undefined;
+  return row ? { id: row.id, hash: row.identifier_hash } : null;
+}
+
+interface PendingReview {
+  machineId: string;
+  type: string;
+  value: string;
+  hash: string;
+  source: IdentifierSource;
+  reason: string;
+  detectedMs: number;
+}
+
+function reviewKey(machineId: string, type: string): string {
+  return `machineIdentityReview:${machineId}:${type}`;
+}
+
+function readReview(db: DatabaseSync, machineId: string, type: string): PendingReview | null {
+  const raw = kvGet(db, reviewKey(machineId, type));
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Partial<PendingReview>;
+  return typeof value.value === 'string' && typeof value.hash === 'string'
+    ? {
+        machineId,
+        type,
+        value: value.value,
+        hash: value.hash,
+        source: value.source || 'manual',
+        reason: value.reason || 'identifier_changed',
+        detectedMs: Number(value.detectedMs) || Date.now(),
+      }
+    : null;
+}
+
+function clearReview(db: DatabaseSync, machineId: string, type: string): void {
+  db.prepare('DELETE FROM kv_store WHERE key = ?').run(reviewKey(machineId, type));
+}
+
+/**
+ * 变化待复核：只记录新值与候选机器，绝不改写活跃标识或设备绑定。
+ * 用户确认后由 confirmIdentityRotation 覆盖旧值。
+ */
+export function recordIdentityReview(
+  db: DatabaseSync,
+  deviceId: string,
+  type: string,
+  value: string,
+  reason = 'identifier_changed',
+): ResolveResult {
+  const normalized = normalizeStrongValue(value);
+  if (!normalized) return resolveDevice(db, deviceId);
+  const source: IdentifierSource = type === SSH_HOST_KEY_IDENTIFIER ? 'ssh' : 'agent';
+  const ref: IdentifierRef = { type, value: normalized, strength: 'strong', source };
+  const { hash } = normalizeIdentifier(ref);
+  const machineId = getBoundMachineId(db, deviceId);
+  if (!machineId) {
+    recordConflict(db, type, hash, []);
+    return { status: 'needs_review', candidates: [], identifiers: [ref] };
+  }
+  kvSet(db, reviewKey(machineId, type), {
+    value: normalized,
+    hash,
+    source,
+    reason,
+    detectedMs: Date.now(),
+  } satisfies Partial<PendingReview>);
+  recordConflict(db, type, hash, [machineId]);
+  return { status: 'needs_review', candidates: [machineId], identifiers: [ref] };
+}
+
+export function listIdentityReviews(db: DatabaseSync): Array<{
+  machineId: string;
+  type: string;
+  value: string;
+  candidates: string[];
+  detectedMs: number;
+  reason: string;
+}> {
+  const rows = db
+    .prepare("SELECT key, value FROM kv_store WHERE key LIKE 'machineIdentityReview:%'")
+    .all() as Array<{ key: string; value: string }>;
+  const reviews: Array<{
+    machineId: string;
+    type: string;
+    value: string;
+    candidates: string[];
+    detectedMs: number;
+    reason: string;
+  }> = [];
+  for (const row of rows) {
+    const [, machineId, type] = row.key.split(':');
+    if (!machineId || !type || !machineExists(db, machineId)) continue;
+    const pending = readReview(db, machineId, type);
+    if (!pending) continue;
+    reviews.push({
+      machineId,
+      type,
+      value: pending.value,
+      candidates: [machineId],
+      detectedMs: pending.detectedMs,
+      reason: pending.reason,
+    });
+  }
+  return reviews.sort((a, b) => b.detectedMs - a.detectedMs);
+}
+
+/** 用户确认后把待复核的新指纹覆盖旧指纹；没有确认记录时什么都不做。 */
+export function confirmIdentityRotation(
+  db: DatabaseSync,
+  machineId: string,
+  type: string,
+  value?: string,
+): ResolveResult {
+  const pending = readReview(db, machineId, type);
+  if (!pending || !machineExists(db, machineId)) return { status: 'unresolved' };
+  if (value && normalizeStrongValue(value) !== pending.value) {
+    return { status: 'needs_review', candidates: [machineId], identifiers: [] };
+  }
+  const owner = activeOwner(db, type, pending.hash);
+  if (owner && owner !== machineId) {
+    return { status: 'needs_review', candidates: [machineId, owner], identifiers: [] };
+  }
+  const ref: IdentifierRef = {
+    type,
+    value: pending.value,
+    strength: 'strong',
+    source: pending.source,
+  };
+  if (!owner) {
+    const current = activeEntry(db, machineId, type);
+    if (current) {
+      try {
+        db.prepare(
+          `UPDATE machine_identifiers
+           SET identifier_hash = ?, source = ?, verified_ms = ?, state = 'active'
+           WHERE id = ?`,
+        ).run(pending.hash, pending.source, Date.now(), current.id);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/UNIQUE constraint failed/i.test(message)) throw err;
+        const owners = db
+          .prepare('SELECT machine_id FROM machine_identifiers WHERE identifier_type = ? AND identifier_hash = ?')
+          .all(type, pending.hash) as Array<{ machine_id: string }>;
+        return {
+          status: 'needs_review',
+          candidates: Array.from(new Set([machineId, ...owners.map((o) => o.machine_id)])),
+          identifiers: [ref],
+        };
+      }
+    } else {
+      const reg = registerIdentifier(db, machineId, ref);
+      if (!reg.ok) {
+        return {
+          status: 'needs_review',
+          candidates: Array.from(new Set([machineId, ...reg.existingMachineIds])),
+          identifiers: [ref],
+        };
+      }
+    }
+  }
+  clearReview(db, machineId, type);
+  db.prepare(
+    `UPDATE machine_identity_conflicts
+     SET resolution = 'accepted_rotation', resolved_ms = ?
+     WHERE identifier_type = ? AND identifier_hash = ? AND resolved_ms IS NULL`,
+  ).run(Date.now(), type, pending.hash);
+  return { status: 'resolved', machineId, via: [ref] };
+}
+
+/** 撤销机器：删除机器记录及其全部标识/待复核状态；重新加入必然拿到新的 machine_id。 */
+export function revokeMachine(db: DatabaseSync, machineId: string): { ok: boolean } {
+  if (!machineExists(db, machineId) || machineId === getLocalMachineId(db)) return { ok: false };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare("UPDATE devices SET machine_id = '' WHERE machine_id = ?").run(machineId);
+    db.prepare('DELETE FROM machine_identifiers WHERE machine_id = ?').run(machineId);
+    db.prepare('DELETE FROM kv_store WHERE key LIKE ?').run(`machineIdentityReview:${machineId}:%`);
+    db.prepare('DELETE FROM machine_identity_conflicts WHERE candidate_machine_ids_json LIKE ?').run(
+      `%${machineId}%`,
+    );
+    db.prepare('DELETE FROM machines WHERE id = ?').run(machineId);
+    db.exec('COMMIT');
+    return { ok: true };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
 }
 
 function createMachine(
@@ -431,6 +665,103 @@ export function resolveDevice(
   return { status: 'needs_review', candidates: r.candidates, identifiers: r.via };
 }
 
+/**
+ * 单个强标识归属：device 已有绑定 > 标识已有归属 > 新建机器。
+ * 已有绑定与新指纹冲突时不改绑、不覆盖；轮换走 needs_review + confirmIdentityRotation。
+ */
+function bindStrongRef(db: DatabaseSync, deviceId: string, ref: IdentifierRef): ResolveResult {
+  const row = db.prepare('SELECT data, machine_id FROM devices WHERE id = ?').get(deviceId) as
+    | { data: string; machine_id: string }
+    | undefined;
+  if (!row) return { status: 'unresolved' };
+  const { type, hash } = normalizeIdentifier(ref);
+  const normalizedRef = { ...ref, type, value: String(ref.value).trim() };
+  const owner = activeOwner(db, type, hash);
+  const stored = getBoundMachineId(db, deviceId);
+
+  if (stored) {
+    if (owner && owner !== stored) {
+      recordConflict(db, type, hash, [stored, owner]);
+      return { status: 'needs_review', candidates: [stored, owner], identifiers: [normalizedRef] };
+    }
+    const current = activeEntry(db, stored, type);
+    if (current && current.hash !== hash) {
+      return recordIdentityReview(db, deviceId, type, normalizedRef.value, 'identifier_changed');
+    }
+    if (!current) {
+      const reg = registerIdentifier(db, stored, normalizedRef);
+      if (!reg.ok) {
+        return {
+          status: 'needs_review',
+          candidates: Array.from(new Set([stored, ...reg.existingMachineIds])),
+          identifiers: [normalizedRef],
+        };
+      }
+    }
+    return { status: 'resolved', machineId: stored, via: [normalizedRef] };
+  }
+
+  if (owner) {
+    if (!machineExists(db, owner)) {
+      return { status: 'needs_review', candidates: [owner], identifiers: [normalizedRef] };
+    }
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(owner, deviceId);
+    return { status: 'resolved', machineId: owner, via: [normalizedRef] };
+  }
+
+  let name = deviceId;
+  try {
+    name = String((JSON.parse(row.data) as Device).name || deviceId);
+  } catch {
+    // ignore
+  }
+  const machineId = `m_${crypto.randomBytes(16).toString('hex')}`;
+  createMachine(db, machineId, name, 'strong');
+  const reg = registerIdentifier(db, machineId, normalizedRef);
+  if (!reg.ok) {
+    db.prepare('DELETE FROM machines WHERE id = ?').run(machineId);
+    return {
+      status: 'needs_review',
+      candidates: Array.from(new Set([machineId, ...reg.existingMachineIds])),
+      identifiers: [normalizedRef],
+    };
+  }
+  db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(machineId, deviceId);
+  return { status: 'resolved', machineId, via: [normalizedRef] };
+}
+
+/** 被控端 Ed25519 身份公钥指纹（Task 1 fingerprint / Task 2 pubkey_fingerprint）。 */
+export function ensureAgentPublicKey(
+  db: DatabaseSync,
+  deviceId: string,
+  publicKeyFingerprint: string,
+): ResolveResult {
+  const normalized = normalizeStrongValue(publicKeyFingerprint);
+  if (!normalized) return resolveDevice(db, deviceId);
+  return bindStrongRef(db, deviceId, {
+    type: AGENT_PUBLIC_KEY_IDENTIFIER,
+    value: normalized,
+    strength: 'strong',
+    source: 'agent',
+  });
+}
+
+/** SSH host key 指纹：首次 TOFU，之后变化只能经 needs_review 确认，不能自动接受。 */
+export function ensureSshHostKeyFingerprint(
+  db: DatabaseSync,
+  deviceId: string,
+  fingerprint: string,
+): ResolveResult {
+  const normalized = normalizeStrongValue(fingerprint);
+  if (!normalized) return resolveDevice(db, deviceId);
+  return bindStrongRef(db, deviceId, {
+    type: SSH_HOST_KEY_IDENTIFIER,
+    value: normalized,
+    strength: 'strong',
+    source: 'ssh',
+  });
+}
+
 /** Agent 首次上报持久 node id 时调用：没有绑定就为它建档。 */
 export function ensureStrongIdentifier(
   db: DatabaseSync,
@@ -501,7 +832,7 @@ export function ensureStrongIdentifier(
   return { status: 'resolved', machineId, via: [ref] };
 }
 
-export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: string): ResolveResult {
+function ensureNodeIdentity(db: DatabaseSync, deviceId: string, value: string): ResolveResult {
   const trimmed = String(value || '').trim();
   if (!/^m_[0-9a-f]{32}$/.test(trimmed)) return resolveDevice(db, deviceId);
   const ref: IdentifierRef = {
@@ -579,6 +910,70 @@ export function ensureAgentIdentity(db: DatabaseSync, deviceId: string, value: s
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(machineId, deviceId);
   }
   return { status: 'resolved', machineId, via: [ref] };
+}
+
+/**
+ * Agent 握手：node id 与身份公钥指纹一起上报。
+ * 原有只传 node id 的调用保持旧行为（旧 device token / 旧 agent 迁移期仍可用）。
+ */
+export function ensureAgentIdentity(
+  db: DatabaseSync,
+  deviceId: string,
+  value: string,
+  publicKeyFingerprint?: string,
+): ResolveResult {
+  const normalized = normalizeStrongValue(publicKeyFingerprint);
+  const nodeId = String(value || '').trim();
+  const nodeValid = /^m_[0-9a-f]{32}$/.test(nodeId);
+  if (!nodeValid || !normalized) {
+    const legacy = ensureNodeIdentity(db, deviceId, value);
+    return !nodeValid && normalized ? ensureAgentPublicKey(db, deviceId, normalized) : legacy;
+  }
+
+  const pubRef: IdentifierRef = {
+    type: AGENT_PUBLIC_KEY_IDENTIFIER,
+    value: normalized,
+    strength: 'strong',
+    source: 'agent',
+  };
+  const pubHash = normalizeIdentifier(pubRef).hash;
+  const nodeHash = hashIdentifier(nodeId);
+  const pubOwner = activeOwner(db, pubRef.type, pubHash);
+  const nodeOwner = activeOwner(db, 'agent_node_id', nodeHash);
+  const stored = getBoundMachineId(db, deviceId);
+  if (pubOwner && nodeOwner && pubOwner !== nodeOwner) {
+    recordConflict(db, pubRef.type, pubHash, [pubOwner, nodeOwner]);
+    return {
+      status: 'needs_review',
+      candidates: [pubOwner, nodeOwner],
+      identifiers: [pubRef],
+    };
+  }
+  const conflicting = [pubOwner, nodeOwner].filter((owner) => owner && stored && owner !== stored);
+  if (conflicting.length) {
+    const candidates = Array.from(new Set([stored, ...conflicting]));
+    if (pubOwner && pubOwner !== stored) recordConflict(db, pubRef.type, pubHash, candidates);
+    if (nodeOwner && nodeOwner !== stored) {
+      recordConflict(db, 'agent_node_id', nodeHash, candidates);
+    }
+    return { status: 'needs_review', candidates, identifiers: [pubRef] };
+  }
+  if (!stored && pubOwner && !nodeOwner) {
+    // 公钥已有归属而 node id 是新的：沿用原机器，不另建设备
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(pubOwner, deviceId);
+  }
+
+  const nodeResult = ensureNodeIdentity(db, deviceId, value);
+  if (nodeResult.status === 'unresolved') return nodeResult;
+  const pubResult = ensureAgentPublicKey(db, deviceId, normalized);
+  if (pubResult.status === 'resolved' && nodeResult.status === 'resolved') {
+    return {
+      status: 'resolved',
+      machineId: nodeResult.machineId,
+      via: [...nodeResult.via, ...pubResult.via],
+    };
+  }
+  return pubResult;
 }
 
 function runBackfill(

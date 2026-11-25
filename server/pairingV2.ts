@@ -123,6 +123,22 @@ export function verifyControlledPairing(
   return p.expiresAt <= now ? 'expired' : 'ok';
 }
 
+/** 由 B 本地 hub 接口调用：浏览器拿不到 node:crypto，配对串只能在服务端签名。 */
+export function buildControlledPairingString(
+  host: string,
+  publicKey: string,
+  shortCode: string,
+  expiresAt: number,
+  key: SigningKey,
+): string {
+  const canonicalPayload = canonical({ host, publicKey, shortCode, expiresAt });
+  const signature = crypto
+    .sign(null, Buffer.from(canonicalPayload), crypto.createPrivateKey(key.privateKey))
+    .toString('base64');
+  const params = new URLSearchParams({ host, pub: publicKey, code: shortCode, exp: String(expiresAt), sig: signature });
+  return `${PAIR_PREFIX}${params}`;
+}
+
 export function buildHubInvite(
   hubUrl: string,
   token: string,

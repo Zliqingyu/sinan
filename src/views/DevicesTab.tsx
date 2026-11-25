@@ -13,6 +13,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  Link2,
   Plus,
   RefreshCw,
   Server,
@@ -230,6 +231,18 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       deviceCount: number;
     }>
   >([]);
+  // v2 配对：A 端确认 Tailscale 上 B 的一次性端点，或录入 B 的配对串
+  const [pairPanelOpen, setPairPanelOpen] = useState(false);
+  const [pairEndpoint, setPairEndpoint] = useState('');
+  const [pairPeer, setPairPeer] = useState<{ name: string; host: string; fingerprint: string; shortCode: string } | null>(null);
+  const [pairTypedCode, setPairTypedCode] = useState('');
+  const [pairNotice, setPairNotice] = useState('');
+  const [pairBusy, setPairBusy] = useState(false);
+  const [manualPairOpen, setManualPairOpen] = useState(false);
+  const [manualPairing, setManualPairing] = useState('');
+  const [manualCode, setManualCode] = useState('');
+  const [manualResult, setManualResult] = useState<{ invite: string; hubFingerprint: string } | null>(null);
+  const [manualBusy, setManualBusy] = useState(false);
   const [longPressDev, setLongPressDev] = useState<Device | null>(null);
   const lpTimer = useRef<number | null>(null);
   const lpFired = useRef(false);
@@ -244,6 +257,62 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       .then(setInbox)
       .catch(() => setInbox(null));
   }, [route.view]);
+
+  const loadTailnetPeer = async () => {
+    setPairBusy(true);
+    setPairNotice('');
+    setPairPeer(null);
+    setPairTypedCode('');
+    try {
+      const peer = await apiFetch<{ name: string; host: string; fingerprint: string; shortCode: string }>(
+        '/api/pairing/v2/peer',
+        { method: 'POST', body: JSON.stringify({ endpoint: pairEndpoint.trim() }) },
+      );
+      setPairPeer(peer);
+    } catch (err) {
+      setPairNotice(err instanceof Error ? err.message : (en ? 'Peer unreachable' : '无法读取被控端'));
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const confirmTailnetPair = async () => {
+    if (!pairPeer || pairTypedCode !== pairPeer.shortCode) return;
+    setPairBusy(true);
+    setPairNotice('');
+    try {
+      await apiFetch('/api/pairing/v2/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: pairEndpoint.trim(),
+          shortCode: pairTypedCode,
+          fingerprint: pairPeer.fingerprint,
+        }),
+      });
+      setPairNotice(en ? 'Confirmed. The temporary port is closed.' : '已确认，临时端口已关闭。');
+    } catch (err) {
+      setPairNotice(err instanceof Error ? err.message : (en ? 'Confirmation failed' : '确认失败'));
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const acceptManualPairing = async () => {
+    setManualBusy(true);
+    setManualResult(null);
+    setPairNotice('');
+    try {
+      const result = await apiFetch<{ invite: string; hubFingerprint: string }>('/api/pairing/v2/accept', {
+        method: 'POST',
+        body: JSON.stringify({ pairing: manualPairing.trim(), shortCode: manualCode.trim() }),
+      });
+      setManualResult(result);
+    } catch (err) {
+      setPairNotice(err instanceof Error ? err.message : (en ? 'Pairing rejected' : '配对串被拒绝'));
+    } finally {
+      setManualBusy(false);
+    }
+  };
 
   const openMachines = () => {
     setMachinesOpen(true);
@@ -2525,6 +2594,26 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setPairPanelOpen(true)}
+              aria-label={en ? 'Confirm pairing' : '确认配对'}
+              title={en ? 'Confirm pairing' : '确认配对'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--fg-2)' }}
+            >
+              <Shield className="w-[20px] h-[20px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setManualPairOpen(true)}
+              aria-label={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
+              title={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--fg-2)' }}
+            >
+              <Link2 className="w-[20px] h-[20px]" />
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
               aria-label={en ? 'Add device' : '添加设备'}
               className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
@@ -2582,6 +2671,147 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               {en ? 'No machines yet.' : '还没有机器。'}
             </div>
           )}
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={pairPanelOpen}
+        title={en ? 'Confirm Tailscale pairing' : '确认 Tailscale 配对'}
+        lang={lang}
+        onClose={() => setPairPanelOpen(false)}
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Read the one-time endpoint published by the controlled device, then compare its fingerprint and six-digit code out of band before confirming.'
+              : '读取被控端临时端点发布的身份信息，带外核对指纹与 6 位短码后再确认。'}
+          </p>
+          <input
+            aria-label={en ? 'Tailnet endpoint' : 'Tailnet 端点'}
+            value={pairEndpoint}
+            onChange={(e) => setPairEndpoint(e.target.value)}
+            placeholder="http://100.x.y.z:8420"
+            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[12.5px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <button
+            type="button"
+            disabled={pairBusy || !pairEndpoint.trim()}
+            onClick={() => void loadTailnetPeer()}
+            className="min-h-[40px] px-4 rounded-xl border text-[13px] cursor-pointer disabled:opacity-50"
+            style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
+          >
+            {en ? 'Read device information' : '读取被控端信息'}
+          </button>
+          {pairPeer && (
+            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
+              <div className="text-[13px]" style={{ color: 'var(--fg)' }}>
+                {pairPeer.name}
+              </div>
+              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'Fingerprint' : '指纹'}: {pairPeer.fingerprint}
+              </div>
+              <div className="text-[12px] font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                {en ? 'Short code' : '短码'}: {pairPeer.shortCode}
+              </div>
+              <input
+                aria-label={en ? 'Code shown on controlled device' : '被控端显示的短码'}
+                value={pairTypedCode}
+                onChange={(e) => setPairTypedCode(e.target.value)}
+                maxLength={6}
+                inputMode="numeric"
+                placeholder={en ? 'Enter the code shown on B' : '输入 B 端显示的短码'}
+                className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13px]"
+                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              {pairTypedCode !== pairPeer.shortCode && (
+                <div className="text-[12px]" style={{ color: 'var(--warn)' }}>
+                  {en ? 'Codes do not match — confirmation disabled.' : '短码不一致，确认已禁用。'}
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={pairBusy || pairTypedCode !== pairPeer.shortCode}
+                onClick={() => void confirmTailnetPair()}
+                className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
+                style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                {en ? 'Confirm and bind' : '确认并绑定'}
+              </button>
+            </div>
+          )}
+          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>{pairNotice}</div>}
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={manualPairOpen}
+        title={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
+        lang={lang}
+        onClose={() => setManualPairOpen(false)}
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Paste the pairing string generated by the controlled device, then enter the short code shown there. Verify the fingerprint before sending the invite back.'
+              : '粘贴被控端生成的配对串并填入其短码；把返回的邀请串交给被控端前请核对指纹。'}
+          </p>
+          <textarea
+            aria-label={en ? 'Controlled pairing string' : '被控端配对串'}
+            value={manualPairing}
+            onChange={(e) => setManualPairing(e.target.value)}
+            rows={3}
+            placeholder="sinan-pair://v1?host=..."
+            className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <input
+            aria-label={en ? 'Short code' : '短码'}
+            value={manualCode}
+            onChange={(e) => setManualCode(e.target.value)}
+            maxLength={6}
+            inputMode="numeric"
+            placeholder={en ? 'Six-digit code' : '6 位短码'}
+            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <button
+            type="button"
+            disabled={manualBusy || !manualPairing.trim() || !/^\d{6}$/.test(manualCode)}
+            onClick={() => void acceptManualPairing()}
+            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            {en ? 'Verify and create invite' : '验签并生成邀请串'}
+          </button>
+          {manualResult && (
+            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
+              <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'Hub fingerprint (verify on B)' : 'Hub 指纹（在 B 端核对）'}:
+              </div>
+              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                {manualResult.hubFingerprint}
+              </div>
+              <textarea
+                aria-label={en ? 'Hub invite' : 'Hub 邀请串'}
+                readOnly
+                value={manualResult.invite}
+                rows={3}
+                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] break-all"
+                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <button
+                type="button"
+                onClick={() => onCopy(manualResult.invite, en ? 'Invite copied' : '邀请串已复制')}
+                className="min-h-[40px] px-4 rounded-xl border inline-flex items-center gap-2 text-[13px] cursor-pointer"
+                style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
+              >
+                <Copy className="w-4 h-4" />
+                {en ? 'Copy invite' : '复制邀请串'}
+              </button>
+            </div>
+          )}
+          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>{pairNotice}</div>}
         </div>
       </BottomSheet>
 

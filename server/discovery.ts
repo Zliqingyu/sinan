@@ -43,6 +43,21 @@ export function isTailscaleIPv4(ip: string): boolean {
   return a === 100 && b >= 64 && b <= 127;
 }
 
+/** 本机可绑定的 tailnet 地址；配对端点只允许监听这里，不能落到 LAN。 */
+export function listLocalTailnetAddresses(
+  interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
+): string[] {
+  const out: string[] = [];
+  for (const infos of Object.values(interfaces)) {
+    for (const info of infos || []) {
+      if (info && info.family === 'IPv4' && !info.internal && isTailscaleIPv4(info.address)) {
+        out.push(info.address);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
 export function isPrivateIPv4(ip: string): boolean {
   const n = ipv4ToInt(ip);
   if (n < 0) return false;

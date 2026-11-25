@@ -27,10 +27,18 @@ import {
   verifySessionToken,
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
-import { discoverNetwork, tailscaleStatus } from './server/discovery.ts';
+import { discoverNetwork, isTailscaleIPv4, tailscaleStatus } from './server/discovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice, syncTailscaleDevices } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
+import { loadOrCreateIdentity } from './server/agentIdentity.ts';
+import {
+  buildControlledPairingString,
+  buildHubInvite,
+  getOrCreateHubSigningKey,
+  parseControlledPairingString,
+  verifyControlledPairing,
+} from './server/pairingV2.ts';
 import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
 import { generateSshKey, inspectPrivateKey } from './server/sshKeys.ts';
@@ -326,6 +334,10 @@ const DESKTOP_AGENT_DIR = (
     : path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'), 'agent')
 ).trim();
 const DESKTOP_AGENT_FILE = DESKTOP_AGENT_DIR ? path.join(DESKTOP_AGENT_DIR, 'agent.mjs') : '';
+// 被控端身份与 hub 连接配置与生成的 agent.mjs 共用同一目录。
+const AGENT_CONFIG_DIR = (
+  process.env.SINAN_AGENT_CONFIG_DIR || path.join(os.homedir(), '.sinan-agent')
+).trim();
 
 interface DesktopAgentState {
   hub: string;
@@ -723,6 +735,245 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
   const enabled = Boolean(req.body?.enabled);
   setKv('chatTabEnabled', enabled);
   res.json({ enabled });
+});
+
+// 浏览器不能直连被控端的 http tailnet 端点（混合内容/CORS）；A hub 只代理 tailnet 地址。
+function tailnetPairEndpoint(raw: unknown): string | null {
+  try {
+    const url = new URL(String(raw || '').trim());
+    if (url.protocol !== 'http:' || !isTailscaleIPv4(url.hostname)) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function callTailnetPairEndpoint(
+  endpoint: string,
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; data: Record<string, unknown> }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(`${endpoint}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post('/api/pairing/v2/peer', requireAuth, async (req, res) => {
+  const endpoint = tailnetPairEndpoint(req.body?.endpoint);
+  if (!endpoint) {
+    res.status(400).json({ error: 'Tailscale 配对端点必须是 100.64.0.0/10 内的 http 地址' });
+    return;
+  }
+  try {
+    const peer = await callTailnetPairEndpoint(endpoint, '/api/pairing/v2/info');
+    if (peer.status !== 200) {
+      res.status(peer.status).json({ error: peer.data.error || '被控端配对端点不可用' });
+      return;
+    }
+    res.json(peer.data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Peer unreachable' });
+  }
+});
+
+app.post('/api/pairing/v2/confirm', requireAuth, async (req, res) => {
+  const endpoint = tailnetPairEndpoint(req.body?.endpoint);
+  if (!endpoint) {
+    res.status(400).json({ error: 'Tailscale 配对端点必须是 100.64.0.0/10 内的 http 地址' });
+    return;
+  }
+  const shortCode = String(req.body?.shortCode || '').trim();
+  if (!/^\d{6}$/.test(shortCode)) {
+    res.status(400).json({ error: '短码必须是 6 位数字' });
+    return;
+  }
+  const fingerprint = String(req.body?.fingerprint || '').trim();
+  if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+    res.status(400).json({ error: '缺少要核对的公钥指纹' });
+    return;
+  }
+  // 一次性配对码：B 保存后用它发起 pair 握手，消费一次即失效。
+  const code = issuePairingCode(getAdvertisedOrigin(req), {
+    ttlMinutes: 10,
+    reusable: false,
+    replace: false,
+  });
+  const hub = normalizeAgentHub(getAdvertisedOrigin(req));
+  if (!hub) {
+    res.status(400).json({ error: 'Hub address is invalid' });
+    return;
+  }
+  try {
+    const result = await callTailnetPairEndpoint(endpoint, '/api/pairing/v2/confirm', {
+      shortCode,
+      fingerprint,
+      hub,
+      token: code.code,
+    });
+    res.status(result.status).json(result.data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Peer unreachable' });
+  }
+});
+
+const PAIR_HUB_PREFIX = 'sinan-hub://v1?';
+const PAIR_TTL_MS = 10 * 60_000;
+
+function canonicalV2(payload: Record<string, unknown>): string {
+  return JSON.stringify(
+    Object.fromEntries(Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))),
+  );
+}
+
+// B 侧本地 hub：浏览器不能碰 node:crypto，配对串必须在这里签名。
+app.post('/api/pairing/v2/create', requireAuth, (req, res) => {
+  try {
+    const identity = loadOrCreateIdentity(AGENT_CONFIG_DIR);
+    const host = String(req.body?.host || getAdvertisedOrigin(req)).trim().replace(/\/$/, '');
+    const shortCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const expiresAt = Date.now() + PAIR_TTL_MS;
+    const pairing = buildControlledPairingString(
+      host,
+      identity.publicKey,
+      shortCode,
+      expiresAt,
+      identity,
+    );
+    res.json({
+      pairing,
+      host,
+      publicKey: identity.publicKey,
+      fingerprint: identity.fingerprint,
+      shortCode,
+      expiresAt,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not create pairing string' });
+  }
+});
+
+// A 侧：验签 + 短码带外核对 + 过期检查全部硬失败，通过后签发一次性邀请令牌。
+app.post('/api/pairing/v2/accept', requireAuth, (req, res) => {
+  let pairing;
+  try {
+    pairing = parseControlledPairingString(String(req.body?.pairing || ''));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid pairing string' });
+    return;
+  }
+  const shownCode = String(req.body?.shortCode || '').trim();
+  if (!/^\d{6}$/.test(shownCode) || shownCode !== pairing.shortCode) {
+    res.status(400).json({ error: '短码不匹配，配对被拒绝' });
+    return;
+  }
+  const verdict = verifyControlledPairing(pairing, Date.now());
+  if (verdict !== 'ok') {
+    res.status(400).json({ error: verdict === 'expired' ? '配对串已过期' : '配对串签名无效' });
+    return;
+  }
+  const hub = getAdvertisedOrigin(req).replace(/\/$/, '');
+  const code = issuePairingCode(hub, { ttlMinutes: 10, reusable: false, replace: false });
+  const key = getOrCreateHubSigningKey(
+    path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data')),
+  );
+  try {
+    const bFingerprint = crypto
+      .createHash('sha256')
+      .update(Buffer.from(pairing.publicKey, 'base64'))
+      .digest('hex');
+    getDbHandle()
+      .prepare("UPDATE pairing_codes SET issuer = 'v2', pubkey_fingerprint = ? WHERE code = ?")
+      .run(bFingerprint, code.code);
+  } catch (err) {
+    console.warn('[pairing-v2] could not store pairing metadata:', err instanceof Error ? err.message : err);
+  }
+  const expiresAt = Date.now() + PAIR_TTL_MS;
+  res.json({
+    invite: buildHubInvite(hub, code.code, key, expiresAt),
+    hubFingerprint: key.fingerprint,
+    hub,
+    expiresAt,
+  });
+});
+
+// B 侧：用户核对 A 的公钥指纹后，才把邀请串里的 hub 地址与一次性令牌写入 agent 配置。
+app.post('/api/pairing/v2/invite', requireAuth, (req, res) => {
+  const raw = String(req.body?.invite || '').trim();
+  if (!raw.startsWith(PAIR_HUB_PREFIX)) {
+    res.status(400).json({ error: '无效的 hub 邀请串' });
+    return;
+  }
+  const params = new URLSearchParams(raw.slice(PAIR_HUB_PREFIX.length));
+  const hubUrl = params.get('hub') || '';
+  const publicKey = params.get('pub') || '';
+  const fingerprint = params.get('fp') || '';
+  const token = params.get('token') || '';
+  const exp = params.get('exp') || '';
+  const signature = params.get('sig') || '';
+  if (
+    !hubUrl ||
+    !publicKey ||
+    !/^[0-9a-f]{64}$/.test(fingerprint) ||
+    !/^[A-Z0-9-]{4,32}$/.test(token) ||
+    !/^\d+$/.test(exp) ||
+    !signature
+  ) {
+    res.status(400).json({ error: 'hub 邀请串字段不完整' });
+    return;
+  }
+  const shownFingerprint = String(req.body?.fingerprint || '').trim();
+  if (shownFingerprint !== fingerprint) {
+    res.status(400).json({ error: 'Hub 指纹不匹配，未保存邀请串' });
+    return;
+  }
+  const expiresAt = Number(exp);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+    res.status(400).json({ error: 'hub 邀请串已过期' });
+    return;
+  }
+  try {
+    const der = Buffer.from(publicKey, 'base64');
+    const computed = crypto.createHash('sha256').update(der).digest('hex');
+    if (computed !== fingerprint) {
+      res.status(400).json({ error: 'Hub 公钥指纹不匹配' });
+      return;
+    }
+    const pub = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+    const payload = canonicalV2({ hubUrl, token, publicKey, fingerprint, expiresAt });
+    if (!crypto.verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))) {
+      res.status(400).json({ error: 'hub 邀请串签名无效' });
+      return;
+    }
+    const wsHub = normalizeAgentHub(hubUrl);
+    if (!wsHub) {
+      res.status(400).json({ error: 'Hub address is invalid' });
+      return;
+    }
+    fs.mkdirSync(AGENT_CONFIG_DIR, { recursive: true, mode: 0o700 });
+    const cfgFile = path.join(AGENT_CONFIG_DIR, 'config.json');
+    let cfg: { hubs: Array<Record<string, unknown>> } = { hubs: [] };
+    try {
+      const saved = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { hubs?: Array<Record<string, unknown>> };
+      if (saved && Array.isArray(saved.hubs)) cfg = { hubs: saved.hubs };
+    } catch {}
+    cfg.hubs = cfg.hubs.filter((h) => h.hub !== wsHub);
+    cfg.hubs.push({ hub: wsHub, deviceId: '', deviceToken: '', pairCode: token });
+    fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+    res.json({ ok: true, hub: wsHub, hubFingerprint: fingerprint });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid invite' });
+  }
 });
 
 app.post('/api/pairing/refresh', requireAuth, (req, res) => {

@@ -344,6 +344,20 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [presetPromptDraft, setPresetPromptDraft] = useState('');
+  // 被控端（B）配对串与 hub 邀请串：签名/验签都在本地 hub API，前端只展示与核对指纹。
+  const [pairCreateOpen, setPairCreateOpen] = useState(false);
+  const [pairCreated, setPairCreated] = useState<{
+    pairing: string;
+    fingerprint: string;
+    shortCode: string;
+    expiresAt: number;
+  } | null>(null);
+  const [pairErr, setPairErr] = useState('');
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteRaw, setInviteRaw] = useState('');
+  const [inviteFingerprint, setInviteFingerprint] = useState('');
+  const [inviteVerified, setInviteVerified] = useState<{ hub: string; fingerprint: string } | null>(null);
+  const [pairSaving, setPairSaving] = useState(false);
 
 
 
@@ -413,6 +427,43 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       .then(setTsInfo)
       .catch(() => setTsInfo({ installed: false, connected: false, cli: false, peers: 0 }));
   }, []);
+
+  const createControlledPairing = async () => {
+    setPairSaving(true);
+    setPairErr('');
+    setPairCreated(null);
+    try {
+      const created = await apiFetch<{
+        pairing: string;
+        fingerprint: string;
+        shortCode: string;
+        expiresAt: number;
+      }>('/api/pairing/v2/create', { method: 'POST', body: JSON.stringify({}) });
+      setPairCreated(created);
+    } catch (err) {
+      setPairErr(err instanceof Error ? err.message : (en ? 'Could not create pairing string' : '生成配对串失败'));
+    } finally {
+      setPairSaving(false);
+    }
+  };
+
+  const saveHubInvite = async () => {
+    setPairSaving(true);
+    setPairErr('');
+    setInviteVerified(null);
+    try {
+      const saved = await apiFetch<{ hub: string; hubFingerprint: string }>('/api/pairing/v2/invite', {
+        method: 'POST',
+        body: JSON.stringify({ invite: inviteRaw.trim(), fingerprint: inviteFingerprint.trim() }),
+      });
+      setInviteVerified({ hub: saved.hub, fingerprint: saved.hubFingerprint });
+      onToast(en ? 'Hub invite saved' : 'Hub 邀请串已保存');
+    } catch (err) {
+      setPairErr(err instanceof Error ? err.message : (en ? 'Could not save invite' : '保存邀请串失败'));
+    } finally {
+      setPairSaving(false);
+    }
+  };
 
   /* ---------------- 1.1 MCP Servers ---------------- */
   if (route.view === 'mcp') {
@@ -1065,6 +1116,28 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                 </span>
                 <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
               </button>
+              <button
+                type="button"
+                onClick={() => { setPairCreateOpen(true); setPairErr(''); }}
+                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+              >
+                <Shield className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Create controlled pairing string' : '生成被控端配对串'}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+              </button>
+              <button
+                type="button"
+                onClick={() => { setInviteOpen(true); setPairErr(''); }}
+                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+              >
+                <KeyRound className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Enter hub invite' : '录入 Hub 邀请串'}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+              </button>
             </div>
           </>
         )}
@@ -1215,6 +1288,107 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
         </div>
       </div>
+
+      <BottomSheet
+        open={pairCreateOpen}
+        title={en ? 'Controlled pairing string' : '被控端配对串'}
+        lang={lang}
+        onClose={() => setPairCreateOpen(false)}
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'This string is signed locally. Give it to the controlling hub together with the six-digit code; the code must be compared out of band.'
+              : '配对串由本机 hub 签名。把它连同 6 位短码交给控制端；短码必须带外核对。'}
+          </p>
+          <button
+            type="button"
+            disabled={pairSaving}
+            onClick={() => void createControlledPairing()}
+            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            {en ? 'Generate pairing string' : '生成配对串'}
+          </button>
+          {pairCreated && (
+            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
+              <div className="text-[12px] font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                {en ? 'Short code' : '短码'}: {pairCreated.shortCode}
+              </div>
+              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
+                {en ? 'Your fingerprint' : '本机指纹'}: {pairCreated.fingerprint}
+              </div>
+              <textarea
+                aria-label={en ? 'Pairing string' : '配对串'}
+                readOnly
+                value={pairCreated.pairing}
+                rows={3}
+                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] break-all"
+                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+              />
+              <button
+                type="button"
+                onClick={() => onCopy(pairCreated.pairing, en ? 'Pairing string copied' : '配对串已复制')}
+                className="min-h-[40px] px-4 rounded-xl border inline-flex items-center gap-2 text-[13px] cursor-pointer"
+                style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
+              >
+                <Copy className="w-4 h-4" />
+                {en ? 'Copy pairing string' : '复制配对串'}
+              </button>
+            </div>
+          )}
+          {pairErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairErr}</div>}
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={inviteOpen}
+        title={en ? 'Hub invite' : 'Hub 邀请串'}
+        lang={lang}
+        onClose={() => setInviteOpen(false)}
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Paste the invite returned by the controlling hub and type the fingerprint it displayed. Nothing is saved until both match.'
+              : '粘贴控制端返回的邀请串并填入其显示的指纹；两者匹配前不会保存。'}
+          </p>
+          <textarea
+            aria-label={en ? 'Hub invite' : 'Hub 邀请串'}
+            value={inviteRaw}
+            onChange={(e) => setInviteRaw(e.target.value)}
+            rows={3}
+            placeholder="sinan-hub://v1?hub=..."
+            className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <input
+            aria-label={en ? 'Hub fingerprint shown by A' : 'A 端显示的 Hub 指纹'}
+            value={inviteFingerprint}
+            onChange={(e) => setInviteFingerprint(e.target.value)}
+            placeholder={en ? '64-hex fingerprint' : '64 位十六进制指纹'}
+            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[12px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <button
+            type="button"
+            disabled={pairSaving || !inviteRaw.trim() || !/^[0-9a-f]{64}$/.test(inviteFingerprint.trim())}
+            onClick={() => void saveHubInvite()}
+            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            {en ? 'Verify fingerprint and save' : '核对指纹并保存'}
+          </button>
+          {inviteVerified && (
+            <div className="rounded-xl border p-3 text-[12px]" style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}>
+              {en ? 'Saved hub' : '已保存 Hub'}: {inviteVerified.hub}
+              <br />
+              {inviteVerified.fingerprint}
+            </div>
+          )}
+          {pairErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairErr}</div>}
+        </div>
+      </BottomSheet>
 
       {/* Backup & restore */}
       <BottomSheet

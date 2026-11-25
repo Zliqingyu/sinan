@@ -18,6 +18,7 @@ import {
   getDbHandle,
 } from './db.ts';
 import { ensureAgentIdentity, machineExists, resolveDevice } from './machine/identity.ts';
+import { resolveAgentIdentityFields } from './agentIdentityVerify.ts';
 import { recordMachineEvent } from './machine/events.ts';
 import { recordAgentSinanEvent } from './machine/agentEvents.ts';
 
@@ -119,6 +120,8 @@ export function attachAgentSocket(
   remoteIp: string,
   broadcast: (evt: { type: string; payload: unknown }) => void,
 ) {
+  const upgradeReq = (ws as unknown as { _req?: { headers?: Record<string, unknown> } })._req;
+  const hubHost = String(upgradeReq?.headers?.host || process.env.APP_URL || '').replace(/^https?:\/\//, '');
   let boundDeviceId: string | null = null;
   let sessionBinding = '';
   let eventConnectionId = '';
@@ -365,7 +368,8 @@ export function attachAgentSocket(
       // 先落机器身份，再写事件：全新设备首次配对时，事件写入依赖 machine_id
       if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
         try {
-          ensureAgentIdentity(getDbHandle(), saved.id, msg.agentNodeId);
+          const fingerprint = resolveAgentIdentityFields(msg, hubHost);
+          ensureAgentIdentity(getDbHandle(), saved.id, msg.agentNodeId, fingerprint || undefined);
         } catch {
           // 机器身份失败不能影响 agent 配对
         }
@@ -461,7 +465,8 @@ export function attachAgentSocket(
       // 先落机器身份，再写在线事件；否则恢复/旧库中的未绑定设备会丢首条 online
       if (typeof msg.agentNodeId === 'string' && msg.agentNodeId) {
         try {
-          ensureAgentIdentity(getDbHandle(), updated.id, msg.agentNodeId);
+          const fingerprint = resolveAgentIdentityFields(msg, hubHost);
+          ensureAgentIdentity(getDbHandle(), updated.id, msg.agentNodeId, fingerprint || undefined);
         } catch {
           // 机器身份失败不能影响 agent 重连
         }

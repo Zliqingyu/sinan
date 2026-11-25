@@ -17,6 +17,11 @@ import {
   listDevices,
 } from './db.ts';
 import { recordMachineEvent } from './machine/events.ts';
+import {
+  ensureSshHostKeyFingerprint,
+  recordIdentityReview,
+  SSH_HOST_KEY_IDENTIFIER,
+} from './machine/identity.ts';
 
 function nowLogTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour12: false });
@@ -37,6 +42,46 @@ function recordSshError(device: Device, code: string, message: string): void {
   } catch (err) {
     console.warn('[machine-events] ssh hook failed:', err instanceof Error ? err.message : err);
   }
+}
+
+/**
+ * SSH host key 校验：首次 TOFU 并把指纹写入设备所属机器；
+ * 同一地址指纹变化只进 needs_review，仍然拒绝连接，绝不静默接受。
+ */
+export function verifyHostKeyForDevice(
+  device: Device,
+  fp: string,
+  addr: string,
+  db: Parameters<typeof ensureSshHostKeyFingerprint>[0] = getDbHandle(),
+): boolean {
+  const known = getKnownHost(addr);
+  if (!known) {
+    addKnownHostIfMissing(addr, fp);
+    try {
+      ensureSshHostKeyFingerprint(db, device.id, fp);
+    } catch (err) {
+      console.warn('[ssh-host-binding] register failed:', err instanceof Error ? err.message : err);
+    }
+    return true;
+  }
+  if (known.fp === fp) {
+    try {
+      // 旧库里 known_hosts 有记录但机器层还没绑定：补登记，不改变已有归属
+      ensureSshHostKeyFingerprint(db, device.id, fp);
+    } catch (err) {
+      console.warn('[ssh-host-binding] backfill failed:', err instanceof Error ? err.message : err);
+    }
+    return true;
+  }
+  appendConnLog({ t: nowLogTime(), line: `ssh    host key mismatch · ${addr}` });
+  appendAudit({ t: '刚刚', dev: device.name, act: `主机指纹不匹配 (${addr})`, res: 'err' });
+  recordSshError(device, 'host_key_mismatch', `Host key mismatch for ${addr}`);
+  try {
+    recordIdentityReview(db, device.id, SSH_HOST_KEY_IDENTIFIER, fp, 'host_key_mismatch');
+  } catch (err) {
+    console.warn('[ssh-host-binding] review failed:', err instanceof Error ? err.message : err);
+  }
+  return false;
 }
 
 export function probeTcpHost(host: string, port: number, timeoutMs = 4500): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
@@ -84,21 +129,8 @@ function buildConnectConfig(deviceId: string): {
     readyTimeout: 10000,
     keepaliveInterval: (device.keepAliveSec || 30) * 1000,
     hostHash: 'sha256',
-    hostVerifier: (hashedKey: string) => {
-      const fp = `SHA256:${hashedKey}`;
-      const addr = `${device.ip}:${port}`;
-      const known = getKnownHost(addr);
-      if (!known) {
-        addKnownHostIfMissing(addr, fp);
-        return true;
-      }
-      if (known.fp === fp) return true;
-      // 指纹变了：拒绝连接，并留痕（和 OpenSSH / Termius 的行为一致）
-      appendConnLog({ t: nowLogTime(), line: `ssh    host key mismatch · ${addr}` });
-      appendAudit({ t: '刚刚', dev: device.name, act: `主机指纹不匹配 (${addr})`, res: 'err' });
-      recordSshError(device, 'host_key_mismatch', `Host key mismatch for ${addr}`);
-      return false;
-    },
+    hostVerifier: (hashedKey: string) =>
+      verifyHostKeyForDevice(device, `SHA256:${hashedKey}`, `${device.ip}:${port}`),
   };
 
   config.tryKeyboard = true;

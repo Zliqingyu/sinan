@@ -194,6 +194,105 @@ function saveCfg(cfg) {
   fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 
+// Tailscale 临时配对端点：内联实现与 server/agentPairListener.ts 对齐（agent.mjs 不能 import TS 模块）
+const PAIR_LISTEN = getArg('pair-listen') || process.env.SINAN_PAIR_LISTEN || '';
+const PAIR_PRINT = args.includes('--pair-print');
+const PAIR_PORT = Number(getArg('pair-port')) || 0;
+const PAIR_TIMEOUT_MS = 10 * 60 * 1000;
+const PAIR_INFO = PAIR_LISTEN ? {
+  name: os.hostname(),
+  host: PAIR_LISTEN,
+  publicKey: DEVICE_IDENTITY.publicKey,
+  fingerprint: DEVICE_IDENTITY.fingerprint,
+  shortCode: String(crypto.randomInt(0, 1000000)).padStart(6, '0'),
+  expiresAt: Date.now() + PAIR_TIMEOUT_MS,
+} : null;
+function isTailnetPairAddress(ip) {
+  const parts = String(ip).split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  return parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127;
+}
+function printPairInfo() {
+  console.error('[sinan-agent] pairingInfo ' + JSON.stringify(PAIR_INFO));
+}
+function startPairEndpoint() {
+  return new Promise((resolve, reject) => {
+    if (!PAIR_INFO || !isTailnetPairAddress(PAIR_INFO.host)) {
+      reject(new Error('Tailscale pairing endpoint must bind a 100.64.0.0/10 address'));
+      return;
+    }
+    if (PAIR_PRINT) { printPairInfo(); resolve(null); return; }
+    let timer = null;
+    let confirmed = false;
+    let server;
+    const closeAndResolve = (result) => {
+      if (timer) clearTimeout(timer);
+      try { server.close(); } catch {}
+      resolve(result);
+    };
+    const send = (res, status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    server = http.createServer(async (req, res) => {
+      const route = (req.url || '/').split('?')[0];
+      if (req.method === 'GET' && route === '/api/pairing/v2/info') {
+        send(res, 200, { ...PAIR_INFO, channels: [], endpoints: [] });
+        return;
+      }
+      if (req.method === 'POST' && route === '/api/pairing/v2/confirm') {
+        if (confirmed) { send(res, 409, { error: 'Pairing already confirmed' }); return; }
+        let raw = '';
+        try {
+          raw = await new Promise((ok, bad) => {
+            let size = 0;
+            req.setEncoding('utf8');
+            req.on('data', (chunk) => {
+              size += chunk.length;
+              if (size > 4096) { bad(new Error('body too large')); req.destroy(); } else raw += chunk;
+            });
+            req.on('end', () => ok(raw));
+            req.on('error', bad);
+          });
+        } catch { send(res, 400, { error: 'Invalid confirmation body' }); return; }
+        let body = {};
+        try { body = raw ? JSON.parse(raw) : {}; } catch { send(res, 400, { error: 'Invalid confirmation body' }); return; }
+        const code = String(body.shortCode || '');
+        if (!/^\\d{6}$/.test(code) || code !== PAIR_INFO.shortCode) {
+          send(res, 400, { error: '短码不匹配，确认失败' });
+          return;
+        }
+        if (body.fingerprint && body.fingerprint !== PAIR_INFO.fingerprint) {
+          send(res, 400, { error: '公钥指纹不匹配，确认失败' });
+          return;
+        }
+        if (PAIR_INFO.expiresAt <= Date.now()) {
+          send(res, 400, { error: '配对串已过期' });
+          return;
+        }
+        confirmed = true;
+        const hub = String(body.hub || '').trim();
+        const token = String(body.token || '').trim();
+        if (hub && token) {
+          const cfg = loadCfg();
+          upsertHub(cfg, { hub, deviceId: String(body.deviceId || ''), pairCode: token });
+          saveCfg(cfg);
+        }
+        send(res, 200, { ok: true, fingerprint: PAIR_INFO.fingerprint, shortCode: PAIR_INFO.shortCode });
+        res.once('finish', () => closeAndResolve({ hub, token }));
+        return;
+      }
+      send(res, 404, { error: 'Not found' });
+    });
+    server.once('error', reject);
+    server.listen(PAIR_PORT, PAIR_INFO.host, () => {
+      printPairInfo();
+      timer = setTimeout(() => closeAndResolve(null), PAIR_TIMEOUT_MS);
+      if (timer.unref) timer.unref();
+    });
+  });
+}
+
 // 断线期间的结果只放内存，重连后补发；进程重启就丢（不落盘）
 
 function detectBin(bin) {
@@ -625,10 +724,11 @@ async function startLink(hub) {
   let noCreds = false;
   let authFailed = false;
 
-  if (PAIR_CODE && !entry.deviceToken) {
+  const effectivePairCode = PAIR_CODE || String(entry.pairCode || '');
+  if (effectivePairCode && !entry.deviceToken) {
     ws.sendJson({
       type: 'pair',
-      code: PAIR_CODE,
+      code: effectivePairCode,
       hostname: os.hostname(),
       os: process.platform,
       arch: process.arch,
@@ -666,7 +766,7 @@ async function startLink(hub) {
     if (msg.type === 'paired' || msg.type === 'welcome') {
       if (msg.type === 'paired') {
         const next = loadCfg();
-        upsertHub(next, { hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken });
+        upsertHub(next, { hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken, pairCode: '' });
         saveCfg(next);
         console.log('[sinan-agent] Paired as', msg.deviceId);
       } else {
@@ -1528,7 +1628,21 @@ async function startLink(hub) {
 
 const BOOT_CFG = loadCfg();
 const TARGET_HUBS = HUB_URLS.length ? HUB_URLS : (BOOT_CFG.hubs || []).map((h) => h.hub);
-if (STDIO) {
+if (PAIR_INFO) {
+  const pairResult = await startPairEndpoint().catch((err) => {
+    console.error('[sinan-agent] pairing endpoint failed:', err && err.message ? err.message : err);
+    process.exit(1);
+  });
+  if (!pairResult) process.exit(0);
+  console.log('[sinan-agent] Pairing confirmed; connecting to hub');
+  const hubs = pairResult.hub ? [pairResult.hub] : (loadCfg().hubs || []).map((h) => h.hub);
+  for (const hub of hubs.filter(Boolean)) {
+    void startLink(hub).catch((err) => {
+      console.error('[sinan-agent] Fatal for', hub, ':', err.message);
+      scheduleRetry(hub, 5000);
+    });
+  }
+} else if (STDIO) {
   const hub = TARGET_HUBS[0] || 'stdio://local';
   void startLink(hub).catch((err) => {
     console.error('[sinan-agent] Fatal (stdio):', err.message);
