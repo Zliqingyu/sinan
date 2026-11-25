@@ -36,6 +36,7 @@ import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts
 import { installAgentOverSsh } from './server/agentInstall.ts';
 import { loadOrCreateIdentity } from './server/agentIdentity.ts';
 import { readPairingPassword, setPairingPassword } from './server/pairingPassword.ts';
+import { getUnlockStatus, unlockDevice } from './server/deviceUnlock.ts';
 import {
   buildControlledPairingString,
   buildHubInvite,
@@ -1097,6 +1098,43 @@ app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
   });
   broadcast({ type: 'device:updated', payload: updated });
   res.json(updated);
+});
+
+// 按需解锁：前端在用户真正操作设备前查状态，未解锁才弹口令框。
+app.get('/api/devices/:id/unlock-status', requireAuth, (req, res) => {
+  if (!getDevicePublic(req.params.id)) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  res.json(getUnlockStatus(req.params.id));
+});
+
+app.post('/api/devices/:id/unlock', requireAuth, async (req, res) => {
+  if (!getDevicePublic(req.params.id)) {
+    res.status(404).json({ error: 'Device not found' });
+    return;
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password) {
+    res.status(400).json({ error: 'Missing pairing password' });
+    return;
+  }
+  try {
+    const result = await unlockDevice(req.params.id, password, Boolean(req.body?.remember));
+    if (!result.ok) {
+      const status = result.attemptsLeft === 0
+        ? 429
+        : result.attemptsLeft === undefined
+          ? 502
+          : 403;
+      res.status(status).json(result);
+      return;
+    }
+    res.json(result);
+  } catch {
+    // SSH 错误对象可能带命令上下文；不回显，避免泄露远端信息。
+    res.status(502).json({ error: 'Cannot reach device to verify its pairing password' });
+  }
 });
 
 app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
