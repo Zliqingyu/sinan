@@ -128,6 +128,66 @@ export function getBoundMachineId(db: DatabaseSync, deviceId: string): string {
   return raw && machineExists(db, raw) ? raw : '';
 }
 
+interface AuthoritativeBinding {
+  machineId: string;
+  candidates: string[];
+}
+
+/**
+ * 统一授权：已配对（持有 device token）的同名设备→机器绑定优先于新接入的 SSH/agent 强标识。
+ * 三种接法因此共用一条机器记录；多个配对机器或绑定冲突只返回候选，交给 needs_review。
+ */
+function authoritativeMachine(db: DatabaseSync, deviceId: string): AuthoritativeBinding {
+  const stored = getBoundMachineId(db, deviceId);
+  const row = db.prepare('SELECT data FROM devices WHERE id = ?').get(deviceId) as
+    | { data: string }
+    | undefined;
+  if (!row) return { machineId: stored, candidates: [] };
+  let data: Device | null = null;
+  try {
+    data = JSON.parse(row.data) as Device;
+  } catch {
+    // ignore
+  }
+  const host = normalizeHostName(String(data?.remoteHostname || data?.name || ''));
+  if (!host) return { machineId: stored, candidates: [] };
+
+  const pairedMachines = new Set<string>();
+  const rows = db
+    .prepare('SELECT id, data, agent_token_hash FROM devices WHERE id != ?')
+    .all(deviceId) as Array<{ id: string; data: string; agent_token_hash: string }>;
+  for (const other of rows) {
+    if (!String(other.agent_token_hash || '').trim()) continue;
+    let paired: Device | null = null;
+    try {
+      paired = JSON.parse(other.data) as Device;
+    } catch {
+      continue;
+    }
+    const pairedHost = normalizeHostName(String(paired?.remoteHostname || paired?.name || ''));
+    if (!pairedHost || pairedHost !== host) continue;
+    const machineId = getBoundMachineId(db, other.id);
+    if (machineId) pairedMachines.add(machineId);
+  }
+  const pairedIds = Array.from(pairedMachines);
+  if (pairedIds.length > 1) {
+    return { machineId: stored, candidates: Array.from(new Set([...pairedIds, ...(stored ? [stored] : [])])) };
+  }
+  if (!pairedIds.length) return { machineId: stored, candidates: [] };
+  const pairedMachine = pairedIds[0];
+  if (stored && stored !== pairedMachine) {
+    return { machineId: stored, candidates: [stored, pairedMachine] };
+  }
+  return { machineId: pairedMachine, candidates: [] };
+}
+
+/** 配对绑定存在而设备尚未写入时补写；已有绑定不动。 */
+function applyBinding(db: DatabaseSync, deviceId: string, machineId: string): void {
+  if (machineId && !getBoundMachineId(db, deviceId)) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(machineId, deviceId);
+  }
+}
+
 /** 指纹值允许 hex（agent 身份）与 SSH256:<base64>（host key），但拒绝空白与超长脏数据。 */
 function normalizeStrongValue(value: unknown): string {
   const trimmed = String(value || '').trim();
@@ -631,6 +691,16 @@ export function resolveDevice(
     }
   }
 
+  // 已配对设备的绑定优先；SSH/agent 标识随后只做校验，不据此新建机器。
+  const binding = authoritativeMachine(db, rawId);
+  if (binding.candidates.length) {
+    return { status: 'needs_review', candidates: binding.candidates, identifiers: [] };
+  }
+  if (binding.machineId && binding.machineId !== stored) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(binding.machineId, rawId);
+    stored = binding.machineId;
+  }
+
   const refs = [...collectDeviceIdentifiers(data), ...(extraIdentifiers || [])];
   const r = resolveInternal(db, refs);
 
@@ -677,7 +747,12 @@ function bindStrongRef(db: DatabaseSync, deviceId: string, ref: IdentifierRef): 
   const { type, hash } = normalizeIdentifier(ref);
   const normalizedRef = { ...ref, type, value: String(ref.value).trim() };
   const owner = activeOwner(db, type, hash);
-  const stored = getBoundMachineId(db, deviceId);
+  const binding = authoritativeMachine(db, deviceId);
+  if (binding.candidates.length) {
+    return { status: 'needs_review', candidates: binding.candidates, identifiers: [normalizedRef] };
+  }
+  const stored = binding.machineId;
+  applyBinding(db, deviceId, stored);
 
   if (stored) {
     if (owner && owner !== stored) {
@@ -781,10 +856,15 @@ export function ensureStrongIdentifier(
     // ignore
   }
   const rawStored = String(row.machine_id || '').trim();
-  const stored = rawStored && machineExists(db, rawStored) ? rawStored : '';
-  if (rawStored && !stored) {
+  const binding = authoritativeMachine(db, deviceId);
+  if (binding.candidates.length) {
+    return { status: 'needs_review', candidates: binding.candidates, identifiers: [ref] };
+  }
+  const stored = binding.machineId;
+  if (rawStored && !getBoundMachineId(db, deviceId) && !stored) {
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
   }
+  applyBinding(db, deviceId, stored);
 
   const owner = db
     .prepare(
@@ -866,6 +946,14 @@ function ensureNodeIdentity(db: DatabaseSync, deviceId: string, value: string): 
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', deviceId);
     stored = '';
   }
+  const binding = authoritativeMachine(db, deviceId);
+  if (binding.candidates.length) {
+    return { status: 'needs_review', candidates: binding.candidates, identifiers: [ref] };
+  }
+  if (binding.machineId && binding.machineId !== stored) {
+    db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(binding.machineId, deviceId);
+    stored = binding.machineId;
+  }
 
   // 这个 node id 已经登记过：按已有归属处理，weak 线索不能改变它
   const owner = db
@@ -940,7 +1028,12 @@ export function ensureAgentIdentity(
   const nodeHash = hashIdentifier(nodeId);
   const pubOwner = activeOwner(db, pubRef.type, pubHash);
   const nodeOwner = activeOwner(db, 'agent_node_id', nodeHash);
-  const stored = getBoundMachineId(db, deviceId);
+  const binding = authoritativeMachine(db, deviceId);
+  if (binding.candidates.length) {
+    return { status: 'needs_review', candidates: binding.candidates, identifiers: [pubRef] };
+  }
+  const stored = binding.machineId;
+  applyBinding(db, deviceId, stored);
   if (pubOwner && nodeOwner && pubOwner !== nodeOwner) {
     recordConflict(db, pubRef.type, pubHash, [pubOwner, nodeOwner]);
     return {
