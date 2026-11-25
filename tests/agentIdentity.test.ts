@@ -54,7 +54,12 @@ test('verifyChallenge rejects a signature for a tampered challenge', () => {
   assert.equal(verifyChallenge(identity.publicKey, 'challenge-xyz', signature), false);
 });
 
-function captureHandshake(scriptPath: string, home: string, mode: 'pair' | 'hello'): Promise<Record<string, unknown>> {
+function captureHandshake(
+  scriptPath: string,
+  home: string,
+  mode: 'pair' | 'hello',
+  configDir?: string,
+): Promise<Record<string, unknown>> {
   if (mode === 'hello') {
     const dir = path.join(home, '.sinan-agent');
     fs.mkdirSync(dir, { recursive: true });
@@ -70,7 +75,12 @@ function captureHandshake(scriptPath: string, home: string, mode: 'pair' | 'hell
     : [scriptPath, '--stdio'];
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, {
-      env: { ...process.env, HOME: home, SINAN_HUB: '' },
+      env: {
+        ...process.env,
+        HOME: home,
+        SINAN_HUB: '',
+        ...(configDir ? { SINAN_AGENT_CONFIG_DIR: configDir } : {}),
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';
@@ -100,6 +110,18 @@ function captureHandshake(scriptPath: string, home: string, mode: 'pair' | 'hell
     });
   });
 }
+
+test('generated agent honors SINAN_AGENT_CONFIG_DIR', async () => {
+  const scriptPath = path.join(tempDir(), 'agent.mjs');
+  fs.writeFileSync(scriptPath, AGENT_MJS_SCRIPT);
+  const home = tempDir();
+  const configDir = path.join(tempDir(), 'custom-agent');
+
+  await captureHandshake(scriptPath, home, 'pair', configDir);
+
+  assert.equal(fs.existsSync(path.join(configDir, 'identity.json')), true);
+  assert.equal(fs.existsSync(path.join(home, '.sinan-agent', 'identity.json')), false);
+});
 
 test('pair and hello handshakes carry a stable identity key and a valid challenge signature', async () => {
   const scriptPath = path.join(tempDir(), 'agent.mjs');

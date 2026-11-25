@@ -28,7 +28,7 @@ if (STDIO) {
   console.log = toErr;
   console.info = toErr;
 }
-const CFG_DIR = path.join(os.homedir(), '.sinan-agent');
+const CFG_DIR = process.env.SINAN_AGENT_CONFIG_DIR || path.join(os.homedir(), '.sinan-agent');
 const CFG_FILE = path.join(CFG_DIR, 'config.json');
 
 // 被控端稳定身份：Ed25519 私钥留在 identity.json（600），握手只上报公钥、指纹与签名
