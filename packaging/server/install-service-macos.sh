@@ -32,8 +32,12 @@ fi
 
 VERSION="$(cat "$APP_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
 
-# LaunchAgent 不会读 .env，和 Linux/Windows 安装脚本保持一致：只取这两个键，空值忽略。
-if [ -f "$APP_DIR/.env" ]; then
+# LaunchAgent 不会读 env 文件，由安装脚本解析；优先 server.env，只取这两个键，空值忽略。
+ENV_FILE="$APP_DIR/server.env"
+if [ ! -f "$ENV_FILE" ]; then
+  ENV_FILE="$APP_DIR/.env"
+fi
+if [ -f "$ENV_FILE" ]; then
   while IFS='=' read -r key value || [ -n "${key:-}" ]; do
     case "$key" in ''|\#*) continue ;; esac
     key="$(printf '%s' "$key" | tr -d '[:space:]')"
@@ -42,7 +46,7 @@ if [ -f "$APP_DIR/.env" ]; then
       PORT) [ -n "$value" ] && PORT="$value" ;;
       SINAN_DATA_DIR) [ -n "$value" ] && DATA_DIR="$value" ;;
     esac
-  done < "$APP_DIR/.env"
+  done < "$ENV_FILE"
 fi
 
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" "$DATA_DIR"

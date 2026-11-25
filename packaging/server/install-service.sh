@@ -31,8 +31,14 @@ fi
 
 VERSION="$(cat "$APP_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
 
+# 生产包用 server.env 存放令牌和状态目录；优先用它，没有时退回 .env。
+ENV_FILE="$APP_DIR/server.env"
+if [ ! -f "$ENV_FILE" ]; then
+  ENV_FILE="$APP_DIR/.env"
+fi
+
 # 旧模板留下的空值会把安装默认值冲掉；只取非空值，和 macOS/Windows 脚本一致。
-if [ -f "$APP_DIR/.env" ]; then
+if [ -f "$ENV_FILE" ]; then
   while IFS='=' read -r key value || [ -n "${key:-}" ]; do
     case "$key" in ''|\#*) continue ;; esac
     key="$(printf '%s' "$key" | tr -d '[:space:]')"
@@ -41,7 +47,7 @@ if [ -f "$APP_DIR/.env" ]; then
       PORT) [ -n "$value" ] && PORT="$value" ;;
       SINAN_DATA_DIR) [ -n "$value" ] && DATA_DIR="$value" ;;
     esac
-  done < "$APP_DIR/.env"
+  done < "$ENV_FILE"
 fi
 
 mkdir -p "$UNIT_DIR" "$DATA_DIR"
@@ -54,6 +60,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$APP_DIR
+# 先加载 env 文件，再用下面解析后的非空值覆盖，避免旧模板的空值冲掉默认目录。
+EnvironmentFile=-$ENV_FILE
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
 Environment=SINAN_VERSION=$VERSION

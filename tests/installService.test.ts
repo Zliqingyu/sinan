@@ -7,11 +7,11 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-function stagedScript(name: string, envFile: string): string {
+function stagedScript(name: string, envFile: string, envName = '.env'): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `sinan-install-${name}-`));
   fs.copyFileSync(path.join(root, 'packaging', 'server', name), path.join(dir, name));
   fs.writeFileSync(path.join(dir, 'VERSION'), '0.7.0-beta.8');
-  fs.writeFileSync(path.join(dir, '.env'), envFile);
+  fs.writeFileSync(path.join(dir, envName), envFile);
   return dir;
 }
 
@@ -36,10 +36,34 @@ test('linux unit uses non-empty .env values and ignores empty ones', () => {
   assert.match(legacyUnit, new RegExp(`Environment="SINAN_DATA_DIR=${os.homedir()}/sinan-data"`));
 });
 
+test('linux unit loads server.env and keeps its values authoritative', () => {
+  const dir = stagedScript(
+    'install-service.sh',
+    'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\nSINAN_API_TOKEN=secret\n',
+    'server.env',
+  );
+  const unit = dryRun(dir, 'install-service.sh');
+  assert.match(unit, /EnvironmentFile=-\S+\/server\.env/);
+  assert.match(unit, /Environment=PORT=8420/);
+  assert.match(unit, /Environment="SINAN_DATA_DIR=\/tmp\/custom-data"/);
+  assert.ok(unit.indexOf('EnvironmentFile=') < unit.indexOf('Environment=PORT='));
+});
+
 test('env example leaves data dir and port commented to avoid empty overrides', () => {
   const example = fs.readFileSync(path.join(root, 'packaging', 'server', 'env.example'), 'utf8');
   assert.doesNotMatch(example, /^SINAN_DATA_DIR=\s*$/m);
   assert.doesNotMatch(example, /^PORT=\s*$/m);
+});
+
+test('macOS LaunchAgent prefers server.env when present', () => {
+  const dir = stagedScript(
+    'install-service-macos.sh',
+    'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-sinan\n',
+    'server.env',
+  );
+  const plist = dryRun(dir, 'install-service-macos.sh');
+  assert.match(plist, /<key>PORT<\/key><string>8420<\/string>/);
+  assert.match(plist, /<key>SINAN_DATA_DIR<\/key><string>\/tmp\/custom-sinan<\/string>/);
 });
 
 test('macOS LaunchAgent reads PORT and data dir from .env', () => {
