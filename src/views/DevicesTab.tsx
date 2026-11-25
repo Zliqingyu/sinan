@@ -231,11 +231,20 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       deviceCount: number;
     }>
   >([]);
-  // v2 配对：A 端确认 Tailscale 上 B 的一次性端点，或录入 B 的配对串
+  // 口令配对：B 主动外连提交申请，A 在这里核对名称/指纹并输入口令批准。
   const [pairPanelOpen, setPairPanelOpen] = useState(false);
-  const [pairEndpoint, setPairEndpoint] = useState('');
-  const [pairPeer, setPairPeer] = useState<{ name: string; host: string; fingerprint: string; shortCode: string } | null>(null);
-  const [pairTypedCode, setPairTypedCode] = useState('');
+  const [pendingPairs, setPendingPairs] = useState<
+    Array<{
+      id: string;
+      name: string;
+      hostname: string;
+      identityFingerprint: string;
+      fingerprint: string;
+      requestedAt: string;
+      attempts: number;
+    }>
+  >([]);
+  const [pairPasswords, setPairPasswords] = useState<Record<string, string>>({});
   const [pairNotice, setPairNotice] = useState('');
   const [pairBusy, setPairBusy] = useState(false);
   const [manualPairOpen, setManualPairOpen] = useState(false);
@@ -258,40 +267,42 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       .catch(() => setInbox(null));
   }, [route.view]);
 
-  const loadTailnetPeer = async () => {
-    setPairBusy(true);
-    setPairNotice('');
-    setPairPeer(null);
-    setPairTypedCode('');
+  const loadPendingPairs = async (quiet = false) => {
     try {
-      const peer = await apiFetch<{ name: string; host: string; fingerprint: string; shortCode: string }>(
-        '/api/pairing/v2/peer',
-        { method: 'POST', body: JSON.stringify({ endpoint: pairEndpoint.trim() }) },
-      );
-      setPairPeer(peer);
+      const res = await apiFetch<{ pending: typeof pendingPairs }>('/api/pairing/v2/pending');
+      setPendingPairs(res.pending || []);
     } catch (err) {
-      setPairNotice(err instanceof Error ? err.message : (en ? 'Peer unreachable' : '无法读取被控端'));
-    } finally {
-      setPairBusy(false);
+      if (!quiet) setPairNotice(err instanceof Error ? err.message : (en ? 'Could not load pairing requests' : '读取配对申请失败'));
     }
   };
 
-  const confirmTailnetPair = async () => {
-    if (!pairPeer || pairTypedCode !== pairPeer.shortCode) return;
+  useEffect(() => {
+    if (!pairPanelOpen) return;
+    void loadPendingPairs(true);
+    const timer = window.setInterval(() => void loadPendingPairs(true), 2500);
+    return () => window.clearInterval(timer);
+  }, [pairPanelOpen]);
+
+  const approvePair = async (id: string) => {
+    const password = pairPasswords[id] || '';
+    if (!password) {
+      setPairNotice(en ? 'Enter the password set on the controlled device.' : '请输入被控端设置的配对口令。');
+      return;
+    }
     setPairBusy(true);
     setPairNotice('');
     try {
-      await apiFetch('/api/pairing/v2/confirm', {
+      const res = await apiFetch<{ deviceId: string }>('/api/pairing/v2/approve', {
         method: 'POST',
-        body: JSON.stringify({
-          endpoint: pairEndpoint.trim(),
-          shortCode: pairTypedCode,
-          fingerprint: pairPeer.fingerprint,
-        }),
+        body: JSON.stringify({ id, password }),
       });
-      setPairNotice(en ? 'Confirmed. The temporary port is closed.' : '已确认，临时端口已关闭。');
+      setPairNotice(en ? `Approved ${res.deviceId}.` : `已批准 ${res.deviceId}。`);
+      setPairPasswords((prev) => ({ ...prev, [id]: '' }));
+      void loadPendingPairs(true);
+      onToast(en ? 'Device paired' : '设备已配对');
     } catch (err) {
-      setPairNotice(err instanceof Error ? err.message : (en ? 'Confirmation failed' : '确认失败'));
+      setPairNotice(err instanceof Error ? err.message : (en ? 'Approval failed' : '批准失败'));
+      void loadPendingPairs(true);
     } finally {
       setPairBusy(false);
     }
@@ -2595,8 +2606,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             <button
               type="button"
               onClick={() => setPairPanelOpen(true)}
-              aria-label={en ? 'Confirm pairing' : '确认配对'}
-              title={en ? 'Confirm pairing' : '确认配对'}
+              aria-label={en ? 'Pending pairing requests' : '待批准配对申请'}
+              title={en ? 'Pending pairing requests' : '待批准配对申请'}
               className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
               style={{ color: 'var(--fg-2)' }}
             >
@@ -2676,71 +2687,52 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
       <BottomSheet
         open={pairPanelOpen}
-        title={en ? 'Confirm Tailscale pairing' : '确认 Tailscale 配对'}
+        title={en ? 'Pending pairing requests' : '待批准的配对申请'}
         lang={lang}
         onClose={() => setPairPanelOpen(false)}
       >
         <div className="space-y-3">
           <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
             {en
-              ? 'Read the one-time endpoint published by the controlled device, then compare its fingerprint and six-digit code out of band before confirming.'
-              : '读取被控端临时端点发布的身份信息，带外核对指纹与 6 位短码后再确认。'}
+              ? 'The controlled device connects out to this hub. Verify its name and fingerprint, then enter the password set there. Five wrong attempts invalidate the request and pause pairing for five minutes.'
+              : '被控端主动外连到本机 hub。核对名称与指纹后输入其设置的口令；连续 5 次错误会作废申请并冷却 5 分钟。'}
           </p>
-          <input
-            aria-label={en ? 'Tailnet endpoint' : 'Tailnet 端点'}
-            value={pairEndpoint}
-            onChange={(e) => setPairEndpoint(e.target.value)}
-            placeholder="http://100.x.y.z:8420"
-            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[12.5px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <button
-            type="button"
-            disabled={pairBusy || !pairEndpoint.trim()}
-            onClick={() => void loadTailnetPeer()}
-            className="min-h-[40px] px-4 rounded-xl border text-[13px] cursor-pointer disabled:opacity-50"
-            style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
-          >
-            {en ? 'Read device information' : '读取被控端信息'}
-          </button>
-          {pairPeer && (
-            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
-              <div className="text-[13px]" style={{ color: 'var(--fg)' }}>
-                {pairPeer.name}
-              </div>
+          {pendingPairs.map((item) => (
+            <div key={item.id} className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
+              <div className="text-[13px]" style={{ color: 'var(--fg)' }}>{item.name}</div>
               <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Fingerprint' : '指纹'}: {pairPeer.fingerprint}
+                {en ? 'Fingerprint' : '指纹'}: {item.identityFingerprint || item.fingerprint}
               </div>
-              <div className="text-[12px] font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {en ? 'Short code' : '短码'}: {pairPeer.shortCode}
+              <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                {en ? 'Requested' : '申请时间'}: {item.requestedAt}
+                {item.attempts ? ` · ${item.attempts}/5 ${en ? 'failed attempts' : '次错误'}` : ''}
               </div>
               <input
-                aria-label={en ? 'Code shown on controlled device' : '被控端显示的短码'}
-                value={pairTypedCode}
-                onChange={(e) => setPairTypedCode(e.target.value)}
-                maxLength={6}
-                inputMode="numeric"
-                placeholder={en ? 'Enter the code shown on B' : '输入 B 端显示的短码'}
-                className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13px]"
+                type="password"
+                aria-label={en ? `Pairing password for ${item.name}` : `${item.name} 的配对口令`}
+                value={pairPasswords[item.id] || ''}
+                onChange={(e) => setPairPasswords((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                placeholder={en ? 'Password set on the controlled device' : '被控端设置的口令'}
+                className="w-full min-h-[44px] px-3 rounded-xl border text-[13px]"
                 style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
               />
-              {pairTypedCode !== pairPeer.shortCode && (
-                <div className="text-[12px]" style={{ color: 'var(--warn)' }}>
-                  {en ? 'Codes do not match — confirmation disabled.' : '短码不一致，确认已禁用。'}
-                </div>
-              )}
               <button
                 type="button"
-                disabled={pairBusy || pairTypedCode !== pairPeer.shortCode}
-                onClick={() => void confirmTailnetPair()}
+                disabled={pairBusy || !(pairPasswords[item.id] || '')}
+                onClick={() => void approvePair(item.id)}
                 className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
                 style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
-                {en ? 'Confirm and bind' : '确认并绑定'}
+                {en ? 'Verify password and approve' : '验证口令并批准'}
               </button>
             </div>
+          ))}
+          {!pendingPairs.length && (
+            <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
+              {en ? 'No pending requests. Start the agent on the controlled device after setting its pairing password.' : '暂无待批准申请。在被控端设置口令后启动 agent 即可提交申请。'}
+            </div>
           )}
-          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>{pairNotice}</div>}
+          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairNotice}</div>}
         </div>
       </BottomSheet>
 

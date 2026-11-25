@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  approvePendingPairRequest,
   attachAgentSocket,
   attachAgentTerminalSocket,
   buildAgentMjsScript,
@@ -17,6 +18,8 @@ import {
   disconnectAgent,
   dispatchSinanToAgent,
   isAgentConnected,
+  listPendingPairRequests,
+  PairRequestError,
   requestAgentFs,
   requestAgentExec,
   requestAgentSessions,
@@ -27,11 +30,12 @@ import {
   verifySessionToken,
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
-import { discoverNetwork, isTailscaleIPv4, tailscaleStatus } from './server/discovery.ts';
+import { discoverNetwork, tailscaleStatus } from './server/discovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice, syncTailscaleDevices } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
 import { loadOrCreateIdentity } from './server/agentIdentity.ts';
+import { readPairingPassword, setPairingPassword } from './server/pairingPassword.ts';
 import {
   buildControlledPairingString,
   buildHubInvite,
@@ -737,93 +741,46 @@ app.put('/api/chat-tab', requireAuth, (req, res) => {
   res.json({ enabled });
 });
 
-// 浏览器不能直连被控端的 http tailnet 端点（混合内容/CORS）；A hub 只代理 tailnet 地址。
-function tailnetPairEndpoint(raw: unknown): string | null {
-  try {
-    const url = new URL(String(raw || '').trim());
-    if (url.protocol !== 'http:' || !isTailscaleIPv4(url.hostname)) return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
+// B 侧本地设置页：只设置/清除口令，返回值只有状态，salt/hash 不下发到浏览器。
+app.get('/api/pairing/password', requireAuth, (_req, res) => {
+  res.json({ configured: Boolean(readPairingPassword(AGENT_CONFIG_DIR)) });
+});
 
-async function callTailnetPairEndpoint(
-  endpoint: string,
-  path: string,
-  body?: Record<string, unknown>,
-): Promise<{ status: number; data: Record<string, unknown> }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+app.post('/api/pairing/password', requireAuth, (req, res) => {
+  const password = String(req.body?.password ?? '');
   try {
-    const res = await fetch(`${endpoint}${path}`, {
-      method: body ? 'POST' : 'GET',
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return { status: res.status, data };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-app.post('/api/pairing/v2/peer', requireAuth, async (req, res) => {
-  const endpoint = tailnetPairEndpoint(req.body?.endpoint);
-  if (!endpoint) {
-    res.status(400).json({ error: 'Tailscale 配对端点必须是 100.64.0.0/10 内的 http 地址' });
-    return;
-  }
-  try {
-    const peer = await callTailnetPairEndpoint(endpoint, '/api/pairing/v2/info');
-    if (peer.status !== 200) {
-      res.status(peer.status).json({ error: peer.data.error || '被控端配对端点不可用' });
-      return;
-    }
-    res.json(peer.data);
+    setPairingPassword(AGENT_CONFIG_DIR, password);
+    res.json({ configured: Boolean(readPairingPassword(AGENT_CONFIG_DIR)) });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Peer unreachable' });
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not set pairing password' });
   }
 });
 
-app.post('/api/pairing/v2/confirm', requireAuth, async (req, res) => {
-  const endpoint = tailnetPairEndpoint(req.body?.endpoint);
-  if (!endpoint) {
-    res.status(400).json({ error: 'Tailscale 配对端点必须是 100.64.0.0/10 内的 http 地址' });
-    return;
-  }
-  const shortCode = String(req.body?.shortCode || '').trim();
-  if (!/^\d{6}$/.test(shortCode)) {
-    res.status(400).json({ error: '短码必须是 6 位数字' });
-    return;
-  }
-  const fingerprint = String(req.body?.fingerprint || '').trim();
-  if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
-    res.status(400).json({ error: '缺少要核对的公钥指纹' });
-    return;
-  }
-  // 一次性配对码：B 保存后用它发起 pair 握手，消费一次即失效。
-  const code = issuePairingCode(getAdvertisedOrigin(req), {
-    ttlMinutes: 10,
-    reusable: false,
-    replace: false,
-  });
-  const hub = normalizeAgentHub(getAdvertisedOrigin(req));
-  if (!hub) {
-    res.status(400).json({ error: 'Hub address is invalid' });
+// A 侧口令配对：pending 列表只暴露展示字段；审批使用 B 上报的 salt/hash 做恒定时间比对。
+app.get('/api/pairing/v2/pending', requireAuth, (_req, res) => {
+  res.json({ pending: listPendingPairRequests() });
+});
+
+app.post('/api/pairing/v2/approve', requireAuth, (req, res) => {
+  const id = String(req.body?.id || '').trim();
+  const password = String(req.body?.password || '');
+  if (!id || !password) {
+    res.status(400).json({ error: 'Missing pairing request id or password' });
     return;
   }
   try {
-    const result = await callTailnetPairEndpoint(endpoint, '/api/pairing/v2/confirm', {
-      shortCode,
-      fingerprint,
-      hub,
-      token: code.code,
-    });
-    res.status(result.status).json(result.data);
+    const result = approvePendingPairRequest(id, password);
+    res.json({ ok: true, ...result });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Peer unreachable' });
+    if (err instanceof PairRequestError) {
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.attemptsLeft > 0 ? { attemptsLeft: err.attemptsLeft } : {}),
+      });
+      return;
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not approve pairing' });
   }
 });
 

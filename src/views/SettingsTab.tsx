@@ -358,6 +358,11 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [inviteFingerprint, setInviteFingerprint] = useState('');
   const [inviteVerified, setInviteVerified] = useState<{ hub: string; fingerprint: string } | null>(null);
   const [pairSaving, setPairSaving] = useState(false);
+  // 被控端配对口令：只显示是否已设置，不显示盐或哈希。
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordDraft, setPasswordDraft] = useState('');
+  const [passwordConfigured, setPasswordConfigured] = useState(false);
+  const [passwordErr, setPasswordErr] = useState('');
 
 
 
@@ -427,6 +432,36 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       .then(setTsInfo)
       .catch(() => setTsInfo({ installed: false, connected: false, cli: false, peers: 0 }));
   }, []);
+
+  useEffect(() => {
+    if (getHubBase()) return;
+    void apiFetch<{ configured: boolean }>('/api/pairing/password')
+      .then((s) => setPasswordConfigured(Boolean(s.configured)))
+      .catch(() => setPasswordConfigured(false));
+  }, []);
+
+  const savePairingPassword = async (clear: boolean) => {
+    setPairSaving(true);
+    setPasswordErr('');
+    try {
+      const saved = await apiFetch<{ configured: boolean }>('/api/pairing/password', {
+        method: 'POST',
+        body: JSON.stringify({ password: clear ? '' : passwordDraft }),
+      });
+      setPasswordConfigured(Boolean(saved.configured));
+      setPasswordDraft('');
+      setPasswordOpen(false);
+      onToast(
+        clear
+          ? en ? 'Pairing password cleared' : '配对口令已清除'
+          : en ? 'Pairing password saved' : '配对口令已保存',
+      );
+    } catch (err) {
+      setPasswordErr(err instanceof Error ? err.message : (en ? 'Could not save pairing password' : '保存配对口令失败'));
+    } finally {
+      setPairSaving(false);
+    }
+  };
 
   const createControlledPairing = async () => {
     setPairSaving(true);
@@ -1118,6 +1153,22 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
               </button>
               <button
                 type="button"
+                onClick={() => { setPasswordErr(''); setPasswordOpen(true); }}
+                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+              >
+                <Lock className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Set pairing password' : '设置配对口令'}
+                </span>
+                <span className="text-[11.5px]" style={{ color: passwordConfigured ? 'var(--accent)' : 'var(--fg-3)' }}>
+                  {passwordConfigured
+                    ? en ? 'Configured' : '已设置'
+                    : en ? 'Not set' : '未设置'}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+              </button>
+              <button
+                type="button"
                 onClick={() => { setPairCreateOpen(true); setPairErr(''); }}
                 className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
               >
@@ -1288,6 +1339,54 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
         </div>
       </div>
+
+      <BottomSheet
+        open={passwordOpen}
+        title={en ? 'Pairing password' : '配对口令'}
+        lang={lang}
+        onClose={() => setPasswordOpen(false)}
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
+            {en
+              ? 'Set the password the controlling hub must enter once to pair this machine. Only a salt and a hash are stored; the password is never shown again.'
+              : '设置控制端首次配对本机时必须输入的口令。只保存盐和哈希，口令不会再显示。'}
+          </p>
+          <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>
+            {en ? 'Status' : '状态'}: {passwordConfigured ? (en ? 'Configured' : '已设置') : (en ? 'Not set' : '未设置')}
+          </div>
+          <input
+            type="password"
+            aria-label={en ? 'Pairing password' : '配对口令'}
+            value={passwordDraft}
+            onChange={(e) => setPasswordDraft(e.target.value)}
+            placeholder={en ? '4-32 characters' : '4-32 个字符'}
+            className="w-full min-h-[44px] px-3 rounded-xl border text-[13px]"
+            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+          />
+          <button
+            type="button"
+            disabled={pairSaving || passwordDraft.length < 4 || passwordDraft.length > 32}
+            onClick={() => void savePairingPassword(false)}
+            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            {en ? 'Save pairing password' : '保存配对口令'}
+          </button>
+          {passwordConfigured && (
+            <button
+              type="button"
+              disabled={pairSaving}
+              onClick={() => void savePairingPassword(true)}
+              className="min-h-[40px] w-full rounded-xl border text-[13px] cursor-pointer disabled:opacity-50"
+              style={{ borderColor: 'var(--divider)', color: 'var(--warn)' }}
+            >
+              {en ? 'Clear pairing password' : '清除配对口令'}
+            </button>
+          )}
+          {passwordErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{passwordErr}</div>}
+        </div>
+      </BottomSheet>
 
       <BottomSheet
         open={pairCreateOpen}
