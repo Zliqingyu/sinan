@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { MarkdownLite } from '../components/MarkdownLite';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
+import { DeviceUnlockDialog } from '../components/DeviceUnlockDialog';
 import { AppHeader } from '../components/UiPrimitives';
 import { QUICK_PROMPTS } from '../data/mockData';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
@@ -39,6 +40,7 @@ import type {
   WorkspaceMode,
 } from '../types/sinan';
 import { LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
+import { fetchUnlockStatus } from '../utils/deviceUnlock';
 import { useIsMobileClient } from '../utils/platform';
 
 interface SinanTabProps {
@@ -141,6 +143,38 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 按需解锁：chat 新建会话选目标/启动时才校验；仅浏览会话不触发。
+  const [unlockTarget, setUnlockTarget] = useState<Device | null>(null);
+  const unlockActionRef = useRef<(() => void) | null>(null);
+  const withUnlock = (device: Device, action: () => void) => {
+    if (device.id === LOCAL_HOST_ID || device.status === 'offline') {
+      action();
+      return;
+    }
+    void fetchUnlockStatus(device.id)
+      .then((status) => {
+        if (status.unlocked) {
+          action();
+          return;
+        }
+        unlockActionRef.current = action;
+        setUnlockTarget(device);
+      })
+      .catch((err: unknown) => {
+        onToast(err instanceof Error ? err.message : (en ? 'Unlock status check failed' : '解锁状态检查失败'), 'err');
+      });
+  };
+  const closeUnlock = () => {
+    unlockActionRef.current = null;
+    setUnlockTarget(null);
+  };
+  const runUnlockedAction = () => {
+    const action = unlockActionRef.current;
+    unlockActionRef.current = null;
+    setUnlockTarget(null);
+    action?.();
+  };
 
   useEffect(() => {
     if (!modeMenuOpen) return;
@@ -1755,12 +1789,17 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         lang={lang}
         onCancel={() => setNewSesOpen(false)}
         onConfirm={() => {
-          setNewSesOpen(false);
-          if (newDevId === LOCAL_HOST_ID && onCreateLocalChatSession) {
-            onCreateLocalChatSession(newAgId, newTask.trim());
-            return;
-          }
-          onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
+          const target = devices.find((d) => d.id === newDevId);
+          const start = () => {
+            setNewSesOpen(false);
+            if (newDevId === LOCAL_HOST_ID && onCreateLocalChatSession) {
+              onCreateLocalChatSession(newAgId, newTask.trim());
+              return;
+            }
+            onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
+          };
+          if (target) withUnlock(target, start);
+          else start();
         }}
       >
         <div className="space-y-3">
@@ -1772,18 +1811,22 @@ export const SinanTab: React.FC<SinanTabProps> = ({
               value={newDevId}
               onChange={(e) => {
                 const nextId = e.target.value;
-                setNewDevId(nextId);
                 const d = devices.find((x) => x.id === nextId);
-                setNewCwd(
-                  d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
-                );
-                const nextAllowed = getEnabledAgentsForDevice(prefs, nextId);
-                const nextValid = nextId === LOCAL_HOST_ID && localAgents.length
-                  ? localAgents.filter((la) => nextAllowed.includes(la.id)).map((la) => la.id)
-                  : nextAllowed;
-                if (nextValid.length && !nextValid.includes(newAgId)) {
-                  setNewAgId(nextValid[0]);
-                }
+                const apply = () => {
+                  setNewDevId(nextId);
+                  setNewCwd(
+                    d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
+                  );
+                  const nextAllowed = getEnabledAgentsForDevice(prefs, nextId);
+                  const nextValid = nextId === LOCAL_HOST_ID && localAgents.length
+                    ? localAgents.filter((la) => nextAllowed.includes(la.id)).map((la) => la.id)
+                    : nextAllowed;
+                  if (nextValid.length && !nextValid.includes(newAgId)) {
+                    setNewAgId(nextValid[0]);
+                  }
+                };
+                if (d) withUnlock(d, apply);
+                else apply();
               }}
               className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
@@ -1866,6 +1909,14 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           </div>
         </div>
       </ConfirmDialog>
+      {unlockTarget ? (
+        <DeviceUnlockDialog
+          device={unlockTarget}
+          open
+          onClose={closeUnlock}
+          onUnlocked={runUnlockedAction}
+        />
+      ) : null}
     </div>
   );
 };

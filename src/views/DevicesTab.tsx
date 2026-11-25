@@ -46,6 +46,8 @@ import type {
   SnippetItem,
 } from '../types/sinan';
 import { apiFetch, getAuthToken } from '../utils/apiClient';
+import { fetchUnlockStatus } from '../utils/deviceUnlock';
+import { DeviceUnlockDialog } from '../components/DeviceUnlockDialog';
 import { MachinePanel } from './device/MachinePanel';
 import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
 import { AddDeviceView } from './device/AddDeviceView';
@@ -256,6 +258,41 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const lpTimer = useRef<number | null>(null);
   const lpFired = useRef(false);
 
+  // 按需解锁：只在真正控制设备时查询/弹窗；浏览列表与详情不触发。
+  const [unlockTarget, setUnlockTarget] = useState<Device | null>(null);
+  const unlockActionRef = useRef<(() => void) | null>(null);
+  const withUnlock = (device: Device, action: () => void) => {
+    if (device.id === LOCAL_HOST_ID || device.status === 'offline') {
+      action();
+      return;
+    }
+    void fetchUnlockStatus(device.id)
+      .then((status) => {
+        if (status.unlocked) {
+          action();
+          return;
+        }
+        unlockActionRef.current = action;
+        setUnlockTarget(device);
+      })
+      .catch((err: unknown) => {
+        onToast(err instanceof Error ? err.message : (en ? 'Unlock status check failed' : '解锁状态检查失败'), 'err');
+      });
+  };
+  const closeUnlock = () => {
+    unlockActionRef.current = null;
+    setUnlockTarget(null);
+  };
+  const runUnlockedAction = () => {
+    const action = unlockActionRef.current;
+    unlockActionRef.current = null;
+    setUnlockTarget(null);
+    action?.();
+  };
+  const unlockDialog = unlockTarget ? (
+    <DeviceUnlockDialog device={unlockTarget} open onClose={closeUnlock} onUnlocked={runUnlockedAction} />
+  ) : null;
+
   useEffect(() => {
     if (route.view !== 'list') return;
     void apiFetch<{
@@ -462,14 +499,15 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   };
 
   useEffect(() => {
+    const dev = currentDevice;
     if (
       route.view === 'detail' &&
       route.section === 'files' &&
-      currentDevice &&
-      currentDevice.id !== LOCAL_HOST_ID &&
-      (currentDevice.agentConnected || currentDevice.isReal || currentDevice.manual)
+      dev &&
+      dev.id !== LOCAL_HOST_ID &&
+      (dev.agentConnected || dev.isReal || dev.manual)
     ) {
-      void loadRemoteDir(currentDevice.id, remotePathMap[currentDevice.id] || '.');
+      withUnlock(dev, () => void loadRemoteDir(dev.id, remotePathMap[dev.id] || '.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.view, route.view === 'detail' ? route.section : '', currentDevice?.id]);
@@ -492,17 +530,22 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     };
   }, [agentSessModal, agentSessAgentId]);
 
-  const joinAgentOverSsh = async () => {
-    if (!currentDevice) return;
-    setJoiningAgent(true);
-    try {
-      await apiFetch(`/api/devices/${encodeURIComponent(currentDevice.id)}/join-agent`, { method: 'POST' });
-      onToast(en ? 'Connected. It will show up in a few seconds.' : '已接入，几秒后就会出现在列表里');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'join failed', 'err');
-    } finally {
-      setJoiningAgent(false);
-    }
+  const joinAgentOverSsh = () => {
+    const dev = currentDevice;
+    if (!dev) return;
+    withUnlock(dev, () => {
+      void (async () => {
+        setJoiningAgent(true);
+        try {
+          await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/join-agent`, { method: 'POST' });
+          onToast(en ? 'Connected. It will show up in a few seconds.' : '已接入，几秒后就会出现在列表里');
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'join failed', 'err');
+        } finally {
+          setJoiningAgent(false);
+        }
+      })();
+    });
   };
 
   const scanAgentsOnDevice = async () => {
@@ -548,20 +591,22 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       onToast(en ? 'Manual host has no sinan-agent; use Terminal' : '手动主机未安装 sinan-agent，请使用终端', 'warn');
       return;
     }
-    const nameMap: Record<string, string> = {
-      'Claude Code': 'claude',
-      pi: 'pi',
-      Codex: 'codex',
-      'Gemini CLI': 'gemini',
-    };
-    const defaultWorkdir =
-      dev.workdirs[0] || (dev.os === 'Windows' ? `C:\\Users\\${dev.user}` : `/home/${dev.user || 'root'}`);
-    const defaultAgentId = agentName ? nameMap[agentName] || 'claude' : nameMap[dev.agents[0]?.name || ''] || 'claude';
-    setAgentSessCwd(defaultWorkdir);
-    setAgentSessAgentId(defaultAgentId);
-    setAgentSessResumeId('');
-    setClaudeSessList([]);
-    setAgentSessModal({ devId: dev.id });
+    withUnlock(dev, () => {
+      const nameMap: Record<string, string> = {
+        'Claude Code': 'claude',
+        pi: 'pi',
+        Codex: 'codex',
+        'Gemini CLI': 'gemini',
+      };
+      const defaultWorkdir =
+        dev.workdirs[0] || (dev.os === 'Windows' ? `C:\\Users\\${dev.user}` : `/home/${dev.user || 'root'}`);
+      const defaultAgentId = agentName ? nameMap[agentName] || 'claude' : nameMap[dev.agents[0]?.name || ''] || 'claude';
+      setAgentSessCwd(defaultWorkdir);
+      setAgentSessAgentId(defaultAgentId);
+      setAgentSessResumeId('');
+      setClaudeSessList([]);
+      setAgentSessModal({ devId: dev.id });
+    });
   };
 
   useEffect(() => {
@@ -669,11 +714,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               <button
                 key={d.id}
                 type="button"
-                onClick={() => {
-                  setTermTabs((prev) => (prev.includes(d.id) ? prev : [...prev, d.id]));
-                  setActiveTermId(d.id);
-                  setTermPickerOpen(false);
-                }}
+                onClick={() =>
+                  withUnlock(d, () => {
+                    setTermTabs((prev) => (prev.includes(d.id) ? prev : [...prev, d.id]));
+                    setActiveTermId(d.id);
+                    setTermPickerOpen(false);
+                  })
+                }
                 className="w-full min-h-[46px] px-1 flex items-center gap-2 text-left cursor-pointer"
                 style={{ color: 'var(--fg)' }}
               >
@@ -686,6 +733,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             ))}
           </div>
         </BottomSheet>
+        {unlockDialog}
       </div>
     );
   }
@@ -713,21 +761,25 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     };
     const activeNode = getNode();
     const curRemotePath = remotePathMap[dev.id] || '.';
-    const runFileOp = async (op: 'rename' | 'remove' | 'chmod', path: string, extra?: Record<string, unknown>) => {
-      setFileOpBusy(true);
-      try {
-        await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/op`, {
-          method: 'POST',
-          body: JSON.stringify({ op, path, ...extra }),
-        });
-        await loadRemoteDir(dev.id, curRemotePath);
-        onAddAudit(dev.name, en ? `File ${op}: ${path}` : `文件操作 ${op}：${path}`, 'ok');
-        onToast(en ? 'Done' : '已完成');
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : en ? 'Operation failed' : '操作失败', 'err');
-      } finally {
-        setFileOpBusy(false);
-      }
+    const runFileOp = (op: 'rename' | 'remove' | 'chmod', path: string, extra?: Record<string, unknown>) => {
+      withUnlock(dev, () => {
+        void (async () => {
+          setFileOpBusy(true);
+          try {
+            await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/op`, {
+              method: 'POST',
+              body: JSON.stringify({ op, path, ...extra }),
+            });
+            await loadRemoteDir(dev.id, curRemotePath);
+            onAddAudit(dev.name, en ? `File ${op}: ${path}` : `文件操作 ${op}：${path}`, 'ok');
+            onToast(en ? 'Done' : '已完成');
+          } catch (err) {
+            onToast(err instanceof Error ? err.message : en ? 'Operation failed' : '操作失败', 'err');
+          } finally {
+            setFileOpBusy(false);
+          }
+        })();
+      });
     };
     const remoteMode = remoteModeMap[dev.id];
     const doctorSteps = buildDoctorSteps(dev, lang, liveProbe);
@@ -815,7 +867,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => onNavigate({ tab: 'devices', view: 'term', id: dev.id })}
+                    onClick={() => withUnlock(dev, () => onNavigate({ tab: 'devices', view: 'term', id: dev.id }))}
                     className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
                     style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
                   >
@@ -1260,7 +1312,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onCreateSession(dev.id, cs.agent, '', cs.cwd || dev.workdirs?.[0], cs.id);
+                                withUnlock(dev, () =>
+                                  onCreateSession(dev.id, cs.agent, '', cs.cwd || dev.workdirs?.[0], cs.id),
+                                );
                               }}
                               className="text-[11px] cursor-pointer"
                               style={{ color: 'var(--accent)' }}
@@ -1399,7 +1453,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => void loadRemoteDir(dev.id, parentRemotePath(curRemotePath))}
+                        onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, parentRemotePath(curRemotePath)))}
                         className="px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
                         style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
                       >
@@ -1407,7 +1461,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void loadRemoteDir(dev.id, curRemotePath)}
+                        onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
                         aria-label={en ? 'Refresh' : '刷新'}
                         className="w-8 h-8 inline-flex items-center justify-center rounded-lg border cursor-pointer"
                         style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
@@ -1429,7 +1483,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <div className="flex justify-center gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => void loadRemoteDir(dev.id, curRemotePath)}
+                          onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
                           className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium cursor-pointer"
                           style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
                         >
@@ -1450,7 +1504,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <div className="flex gap-2 my-2">
                         <button
                           type="button"
-                          onClick={() => uploadInputRef.current?.click()}
+                          onClick={() => withUnlock(dev, () => uploadInputRef.current?.click())}
                           className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                           style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
                         >
@@ -1500,7 +1554,9 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                             key={`rd-${dir.name}-${i}`}
                             role="button"
                             tabIndex={0}
-                            onClick={() => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name))}
+                            onClick={() =>
+                              withUnlock(dev, () => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name)))
+                            }
                             className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
                           >
                             <Folder className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
@@ -1660,22 +1716,24 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   <div className="flex gap-2 my-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        const nextName = `upload-${activeNode.files.length + 1}.log`;
-                        onUpdateDevice(dev.id, (prev) => {
-                          const clone = structuredClone(prev);
-                          let n = clone.files!;
-                          for (const idx of fileIndices) n = n.dirs[idx];
-                          n.files.push({
-                            name: nextName,
-                            size: `${Math.ceil(Math.random() * 800 + 20)} KB`,
-                            mtime: en ? 'Just now' : '刚刚',
+                      onClick={() =>
+                        withUnlock(dev, () => {
+                          const nextName = `upload-${activeNode.files.length + 1}.log`;
+                          onUpdateDevice(dev.id, (prev) => {
+                            const clone = structuredClone(prev);
+                            let n = clone.files!;
+                            for (const idx of fileIndices) n = n.dirs[idx];
+                            n.files.push({
+                              name: nextName,
+                              size: `${Math.ceil(Math.random() * 800 + 20)} KB`,
+                              mtime: en ? 'Just now' : '刚刚',
+                            });
+                            return clone;
                           });
-                          return clone;
-                        });
-                        onAddAudit(dev.name, en ? `Stream upload ${nextName}` : `白名单流式上传 ${nextName}`, 'ok');
-                        onToast(en ? `Uploaded ${nextName}` : `已上传 ${nextName}`);
-                      }}
+                          onAddAudit(dev.name, en ? `Stream upload ${nextName}` : `白名单流式上传 ${nextName}`, 'ok');
+                          onToast(en ? `Uploaded ${nextName}` : `已上传 ${nextName}`);
+                        })
+                      }
                       className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
                     >
@@ -2039,18 +2097,22 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               {useRemoteFs && (
                 <button
                   type="button"
-                  onClick={async () => {
+                  onClick={() => {
                     const fname = activeNode.files[fileMenuIdx].name;
                     const targetPath = joinRemotePath(curRemotePath, fname);
                     setFileMenuIdx(null);
-                    try {
-                      const data = await apiFetch<{ content: string; truncated: boolean }>(
-                        `/api/devices/${encodeURIComponent(dev.id)}/files/read?path=${encodeURIComponent(targetPath)}`,
-                      );
-                      setFilePreview({ name: fname, content: data.content, truncated: data.truncated });
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : en ? 'Read failed' : '读取失败', 'err');
-                    }
+                    withUnlock(dev, () => {
+                      void (async () => {
+                        try {
+                          const data = await apiFetch<{ content: string; truncated: boolean }>(
+                            `/api/devices/${encodeURIComponent(dev.id)}/files/read?path=${encodeURIComponent(targetPath)}`,
+                          );
+                          setFilePreview({ name: fname, content: data.content, truncated: data.truncated });
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : en ? 'Read failed' : '读取失败', 'err');
+                        }
+                      })();
+                    });
                   }}
                   className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium flex items-center justify-between cursor-pointer"
                   style={{ color: 'var(--fg)' }}
@@ -2063,68 +2125,72 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               )}
               <button
                 type="button"
-                onClick={async () => {
+                onClick={() => {
                   const fname = activeNode.files[fileMenuIdx].name;
                   setFileMenuIdx(null);
-                  if (!useRemoteFs) {
-                    onAddAudit(dev.name, en ? `Download ${fname}` : `白名单文件下载 ${fname}`, 'ok');
-                    onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
-                    return;
-                  }
-                  const targetPath = joinRemotePath(curRemotePath, fname);
-                  const token = getAuthToken();
-                  if (isNativeApp()) {
-                    // 原生 App：WebView 不会处理 Blob 下载，换成一次性链接交给系统下载管理器
-                    try {
-                      const { url } = await apiFetch<{ url: string }>(
-                        `/api/devices/${encodeURIComponent(dev.id)}/files/download-token`,
-                        { method: 'POST', body: JSON.stringify({ path: targetPath }) },
+                  withUnlock(dev, () => {
+                    void (async () => {
+                      if (!useRemoteFs) {
+                        onAddAudit(dev.name, en ? `Download ${fname}` : `白名单文件下载 ${fname}`, 'ok');
+                        onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
+                        return;
+                      }
+                      const targetPath = joinRemotePath(curRemotePath, fname);
+                      const token = getAuthToken();
+                      if (isNativeApp()) {
+                        // 原生 App：WebView 不会处理 Blob 下载，换成一次性链接交给系统下载管理器
+                        try {
+                          const { url } = await apiFetch<{ url: string }>(
+                            `/api/devices/${encodeURIComponent(dev.id)}/files/download-token`,
+                            { method: 'POST', body: JSON.stringify({ path: targetPath }) },
+                          );
+                          setFileProgress(null);
+                          window.location.href = url;
+                          onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
+                          onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : en ? 'Download failed' : '下载失败', 'err');
+                        }
+                        return;
+                      }
+                      const xhr = new XMLHttpRequest();
+                      xhr.open(
+                        'GET',
+                        `/api/devices/${encodeURIComponent(dev.id)}/files/download?path=${encodeURIComponent(targetPath)}`,
                       );
-                      setFileProgress(null);
-                      window.location.href = url;
-                      onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
-                      onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : en ? 'Download failed' : '下载失败', 'err');
-                    }
-                    return;
-                  }
-                  const xhr = new XMLHttpRequest();
-                  xhr.open(
-                    'GET',
-                    `/api/devices/${encodeURIComponent(dev.id)}/files/download?path=${encodeURIComponent(targetPath)}`,
-                  );
-                  if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-                  xhr.responseType = 'blob';
-                  setFileProgress({ kind: 'down', name: fname, pct: 0 });
-                  xhr.onprogress = (ev) => {
-                    setFileProgress({
-                      kind: 'down',
-                      name: fname,
-                      pct: ev.lengthComputable ? Math.round((ev.loaded / ev.total) * 100) : -1,
-                    });
-                  };
-                  xhr.onload = () => {
-                    setFileProgress(null);
-                    if (xhr.status < 200 || xhr.status >= 300) {
-                      onToast(en ? 'Download failed' : '下载失败', 'err');
-                      return;
-                    }
-                    const url = URL.createObjectURL(xhr.response as Blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = fname;
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    URL.revokeObjectURL(url);
-                    onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
-                  };
-                  xhr.onerror = () => {
-                    setFileProgress(null);
-                    onToast(en ? 'Download failed' : '下载失败', 'err');
-                  };
-                  xhr.send();
+                      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                      xhr.responseType = 'blob';
+                      setFileProgress({ kind: 'down', name: fname, pct: 0 });
+                      xhr.onprogress = (ev) => {
+                        setFileProgress({
+                          kind: 'down',
+                          name: fname,
+                          pct: ev.lengthComputable ? Math.round((ev.loaded / ev.total) * 100) : -1,
+                        });
+                      };
+                      xhr.onload = () => {
+                        setFileProgress(null);
+                        if (xhr.status < 200 || xhr.status >= 300) {
+                          onToast(en ? 'Download failed' : '下载失败', 'err');
+                          return;
+                        }
+                        const url = URL.createObjectURL(xhr.response as Blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = fname;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                        onAddAudit(dev.name, en ? `Download ${fname}` : `远程下载 ${fname}`, 'ok');
+                      };
+                      xhr.onerror = () => {
+                        setFileProgress(null);
+                        onToast(en ? 'Download failed' : '下载失败', 'err');
+                      };
+                      xhr.send();
+                    })();
+                  });
                 }}
                 className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium flex items-center justify-between cursor-pointer"
                 style={{ color: 'var(--fg)' }}
@@ -2208,16 +2274,19 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           onConfirm={() => {
             if (fileDelIdx === null || !activeNode?.files[fileDelIdx]) return;
             const targetName = activeNode.files[fileDelIdx].name;
-            onUpdateDevice(dev.id, (prev) => {
-              const clone = structuredClone(prev);
-              let n = clone.files!;
-              for (const idx of fileIndices) n = n.dirs[idx];
-              n.files.splice(fileDelIdx, 1);
-              return clone;
+            const idx = fileDelIdx;
+            withUnlock(dev, () => {
+              onUpdateDevice(dev.id, (prev) => {
+                const clone = structuredClone(prev);
+                let n = clone.files!;
+                for (const i of fileIndices) n = n.dirs[i];
+                n.files.splice(idx, 1);
+                return clone;
+              });
+              onAddAudit(dev.name, en ? `Deleted ${targetName}` : `删除文件 ${targetName}`, 'warn');
+              onToast(en ? 'Deleted' : '已删除');
+              setFileDelIdx(null);
             });
-            onAddAudit(dev.name, en ? `Deleted ${targetName}` : `删除文件 ${targetName}`, 'warn');
-            onToast(en ? 'Deleted' : '已删除');
-            setFileDelIdx(null);
           }}
         />
 
@@ -2237,33 +2306,35 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               setMkdirErr(en ? 'Folder already exists' : '该目录已存在');
               return;
             }
-            if (useRemoteFs) {
-              void (async () => {
-                try {
-                  await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/mkdir`, {
-                    method: 'POST',
-                    body: JSON.stringify({ path: joinRemotePath(curRemotePath, name) }),
-                  });
-                  onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
-                  onToast(en ? 'Created' : '已创建');
-                  setMkdirOpen(false);
-                  void loadRemoteDir(dev.id, curRemotePath);
-                } catch (err) {
-                  setMkdirErr(err instanceof Error ? err.message : en ? 'Create failed' : '创建失败');
-                }
-              })();
-              return;
-            }
-            onUpdateDevice(dev.id, (prev) => {
-              const clone = structuredClone(prev);
-              let n = clone.files!;
-              for (const idx of fileIndices) n = n.dirs[idx];
-              n.dirs.push({ name, dirs: [], files: [] });
-              return clone;
+            withUnlock(dev, () => {
+              if (useRemoteFs) {
+                void (async () => {
+                  try {
+                    await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/mkdir`, {
+                      method: 'POST',
+                      body: JSON.stringify({ path: joinRemotePath(curRemotePath, name) }),
+                    });
+                    onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
+                    onToast(en ? 'Created' : '已创建');
+                    setMkdirOpen(false);
+                    void loadRemoteDir(dev.id, curRemotePath);
+                  } catch (err) {
+                    setMkdirErr(err instanceof Error ? err.message : en ? 'Create failed' : '创建失败');
+                  }
+                })();
+                return;
+              }
+              onUpdateDevice(dev.id, (prev) => {
+                const clone = structuredClone(prev);
+                let n = clone.files!;
+                for (const idx of fileIndices) n = n.dirs[idx];
+                n.dirs.push({ name, dirs: [], files: [] });
+                return clone;
+              });
+              onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
+              onToast(en ? 'Created' : '已创建');
+              setMkdirOpen(false);
             });
-            onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
-            onToast(en ? 'Created' : '已创建');
-            setMkdirOpen(false);
           }}
         >
           <div>
@@ -2550,6 +2621,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             )}
           </div>
         </BottomSheet>
+        {unlockDialog}
       </div>
     );
   }
@@ -2942,7 +3014,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     aria-label={en ? `Open terminal for ${d.name}` : `打开 ${d.name} 终端`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onNavigate({ tab: 'devices', view: 'term', id: d.id });
+                      withUnlock(d, () => onNavigate({ tab: 'devices', view: 'term', id: d.id }));
                     }}
                     className="w-9 h-9 -mr-1.5 inline-flex items-center justify-center rounded-lg cursor-pointer"
                     style={{ color: 'var(--fg-2)' }}
@@ -3068,6 +3140,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           setLongPressDev(null);
         }}
       />
+      {unlockDialog}
     </div>
   );
 };
