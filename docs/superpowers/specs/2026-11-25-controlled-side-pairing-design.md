@@ -12,6 +12,8 @@
 
 ## 目标
 
+- 设备由网络发现（Tailscale / SSH config / LAN）自动出现在设备列表，不需要先「添加设备」或先配对。
+- 只有用户**尝试远程控制某台设备**（打开终端、文件操作、chat 会话）时才弹出标准密码框；对话框支持「记住密码」和错误后重新输入。
 - B 上设置/生成一个配对口令（6 位 PIN 或用户自定义，建议 4–32 位），B 只保存 salt + scrypt 哈希，不保存明文。
 - A 添加设备时输入 B 的地址和口令；口令验证通过后 A 签发长期 device token，B 保存后永久在线。
 - 三种接法共用同一设备授权：① 只 SSH；② A 点「接入」走 SSH stdio agent；③ B 主动外连的常驻 agent（chat / 远程智能体走这里）。
@@ -49,13 +51,18 @@
 - 存储：`~/.sinan-agent/pairing.json`（或 `SINAN_AGENT_CONFIG_DIR` 指定目录），含 `salt`（随机 16 字节 hex）与 `hash`（scrypt(password, salt) 的 hex），文件权限 600。
 - 口令变更只影响后续配对；已签发的 device token 仍然有效，直到显式撤销设备。
 
-### 2. 主动外连配对申请
+### 2. 按需控制解锁（不先配对）
 
-- B 的 agent 连接 A 的 hub WSS `/ws/agent`，发送 `pair_request`：`{ deviceName, hostname, os, arch, agentNodeId, identityFingerprint, salt, hash, nonce }`。
-- A 收到后生成 pending 配对记录（含随机 challenge id），设备页显示「待批准：B 的名称 / 指纹 / 申请时间」。
-- 用户在 A 的设备页输入 B 上设置的口令；A 用申请里的 salt 计算 scrypt 并比对哈希；5 次错误后删除该 pending 记录并冷却 5 分钟。
-- 验证通过：A 走现有 `issuePairingCode` / `createDeviceToken` 逻辑签发 device token，回复 `paired`；B 保存到 `config.json`，之后用 `hello` 重连。
+- 设备自动发现后处于「未解锁」状态，列表照常显示名称/状态。
+- 用户点终端、文件、chat 等控制入口时，前端调用 `GET /api/devices/:id/unlock-status`：
+  - 已解锁（本次会话已输入过、或选了「记住密码」）→ 直接进入控制；
+  - 未解锁 → 弹出标准密码对话框（设备名、密码输入、记住密码勾选、错误提示、重试）。
+- 用户输入口令后调用 `POST /api/devices/:id/unlock`：
+  - A 通过 SSH 读取 B 的 `pairing.json`（salt + hash）并恒定时间校验；或若 B 的 agent 已主动外连并提交 `pair_request`，用该申请的 salt/hash 校验。
+  - 校验通过：A 签发 device token（若尚未有），把该设备标记为已解锁；勾选「记住密码」时把加密后的口令存入 A 的 KV，后续不再弹窗。
+  - 校验失败：返回错误，对话框保持打开并允许重试；5 次错误后冷却 5 分钟。
 - B 不需要监听任何端口；A 的 hub 仍只监听原有 3000/8420 端口。
+- 保留已实现的主动外连 `pair_request` 作为无 SSH 可达时的补充通道，但不作为主入口。
 
 ### 3. 三种接法共用授权
 
