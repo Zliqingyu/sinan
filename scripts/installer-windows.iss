@@ -1,6 +1,6 @@
 ; Inno Setup script for the headless Sinan server on Windows.
-; Node.js 22+ is required and is NOT bundled (server edition invariant).
-; Build from the repo root after staging server.cjs + dist into staging/.
+; Node.js 22 is bundled into the installer and removed on uninstall.
+; Build from the repo root after staging server.cjs, dist and node.exe into staging/.
 
 #define AppName "Sinan Server"
 #ifndef AppVersion
@@ -38,14 +38,3 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-service-windows.ps1"" -Uninstall"; Flags: runhidden
-
-[Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ExitCode: Integer;
-begin
-  if not Exec('cmd.exe', '/c node -e "process.exit(+process.versions.node.split(''.'')[0]>=22?0:1)"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    Result := 'Sinan Server requires Node.js 22 or newer. Install it from https://nodejs.org/ and rerun this installer.'
-  else
-    Result := '';
-end;
