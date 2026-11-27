@@ -22,6 +22,26 @@ function Find-Tailscale {
   return $null
 }
 
+function Find-Node {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  foreach ($p in @(
+    "$env:ProgramFiles\nodejs\node.exe",
+    "${env:ProgramFiles(x86)}\nodejs\node.exe",
+    "$env:LOCALAPPDATA\Programs\Nodejs\node.exe",
+    "$env:USERPROFILE\AppData\Local\Programs\Nodejs\node.exe"
+  )) {
+    if (Test-Path $p) { return $p }
+  }
+  return $null
+}
+
+$ErrorLog = Join-Path $AppDir 'install-error.log'
+function Write-InstallError($message) {
+  try { Add-Content -Path $ErrorLog -Value "$(Get-Date -Format o) $message" } catch { }
+  Write-Error $message
+}
+
 if ($Uninstall) {
   $ts = Find-Tailscale
   if ($ts) {
@@ -32,15 +52,15 @@ if ($Uninstall) {
   exit 0
 }
 
-$Node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$Node = Find-Node
 if (-not $Node) {
-  Write-Error '找不到 node，需要 Node.js 22 或更新版本：https://nodejs.org/'
+  Write-InstallError '找不到 node，需要 Node.js 22 或更新版本：https://nodejs.org/'
   exit 1
 }
 
 $Major = & $Node -p "process.versions.node.split('.')[0]"
 if ([int]$Major -lt 22) {
-  Write-Error "需要 Node.js 22 或更新版本（当前 $(& $Node -v)）。"
+  Write-InstallError "需要 Node.js 22 或更新版本（当前 $(& $Node -v)）。"
   exit 1
 }
 

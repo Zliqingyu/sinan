@@ -33,7 +33,7 @@ Source: "..\staging\install-service-windows.ps1"; DestDir: "{app}"; Flags: ignor
 Source: "..\staging\start.cmd"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-service-windows.ps1"""; Flags: runhidden; StatusMsg: "Registering SinanHub scheduled task..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-service-windows.ps1"""; StatusMsg: "Registering SinanHub scheduled task and Tailscale Serve..."
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-service-windows.ps1"" -Uninstall"; Flags: runhidden
