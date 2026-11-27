@@ -1,121 +1,74 @@
 # 司南 Sinan
 
-**在手机上用你自己电脑上的 Claude Code / Codex / Gemini / pi。**
-
-聊天窗口在你手上，执行、文件、终端在那台电脑上。数据、密钥、会话都留在电脑本地，模型用你自己的 key。
-
 <p align="center">
-  <img src="docs/screenshots/mobile-connect.png" width="240" alt="手机首次连接" />
-  <img src="docs/screenshots/desktop-devices.png" width="520" alt="设备页" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/desktop-chat.png" width="520" alt="新对话" />
-  <img src="docs/screenshots/desktop-settings.png" width="520" alt="设置" />
+  <img src="public/icons/icon-512.png" width="128" alt="司南图标" />
 </p>
 
-## 和现成方案比
+**手机上的遥控台，电脑上的执行端。**
 
-| | 司南 | ChatGPT / DeepSeek App | 远程桌面（ToDesk、向日葵） | 只用 Claude Code |
+聊天窗口握在你手里，命令、文件、智能体都留在你自己的电脑上。密钥和会话数据本地保存，模型用你自己的 key（BYOK）。
+
+## 定位
+
+| | 司南 | ChatGPT / DeepSeek App | 远程桌面 | 只用 Claude Code |
 |---|---|---|---|---|
 | 跑在哪 | 你的电脑 | 厂商云端 | 你的电脑（传画面） | 你的电脑（终端） |
-| 手机上能用 | ✅ 聊天 + 执行 + 文件 | ✅ 但只能聊天 | ✅ 但要拖一个桌面 | ❌ 得开终端 |
-| 能碰你的文件/命令 | ✅ 授权后直接跑 | ❌ | ✅ 等于整台机器 | ✅ |
+| 手机上用 | ✅ 聊天 + 执行 + 文件 | ✅ 只能聊天 | ✅ 但要托一个桌面 | ❌ 得开终端 |
+| 碰你的文件/命令 | ✅ 授权后直接跑 | ❌ | ✅ 等于整台机器 | ✅ |
 | 多台电脑 | ✅ 同时操作 | ❌ | 一台一个窗口 | 一台一个终端 |
 | 模型 | 自己的 key，随便换 | 厂商定 | 无关 | 自己的 key |
-| 数据落在哪 | 电脑本地 SQLite | 厂商服务器 | 你的电脑 | 电脑本地 |
-| 长期记忆 / MCP | ✅ 内置 | 部分 | ❌ | 插件 |
+| 数据落在哪 | 本地 SQLite | 厂商服务器 | 你的电脑 | 本地 |
 
-一句话：**不是"云上再放一个聊天框"，是"手机上的遥控台 + 电脑上的执行端"。**
+一句话：**不是云上再放一个聊天框，是手机上的遥控台 + 电脑上的执行端。**
 
-## 装
+## 图标
 
-| 平台 | 怎么装 |
+当前图标是星图 / 曲线节点设计（母版 `desktop/icon-master.png`，4096×4096）。它已用于源码 `public/icons/` 和 GitHub Release 上的**服务端安装包**；桌面端 / 移动端安装包会在下一次全平台构建时同步。
+
+## 安装
+
+| 平台 | 入口 |
 |---|---|
-| Windows / macOS / Linux | 下载安装包（`.exe` / `.dmg` / `.AppImage`），自带 hub，装完直接用 |
-| Linux / macOS / Windows 服务器（无界面） | 下载 CI 的 `sinan-server` 包，或 `npm run build:server`；详见 [docs/SERVER.md](docs/SERVER.md) |
-| Android | 下载 APK，第一次打开填电脑地址（局域网 IP、Tailscale 名字、隧道地址都行，**不需要域名**） |
-| iOS | Safari → 添加到主屏幕（PWA） |
-| 任何浏览器 | 直接开电脑上的 hub 地址 |
+| Windows / macOS / Linux 桌面版 | GitHub Release 的 `.exe` / `.dmg` / `.AppImage`（由 `build-apps` 构建） |
+| **服务器版（无界面）** | GitHub Release `v0.7.0-beta.8` 的 `.exe` 安装向导 / `.pkg` / `.deb` |
+| Android | Release 里的 APK；首次打开填电脑地址（局域网 IP / Tailscale 名字 / 隧道地址都行） |
+| iOS | Safari 打开 → 添加到主屏幕（PWA） |
+| 任何浏览器 | 直接打开电脑上 hub 的地址 |
 
-安装包由 CI 打（`.github/workflows/build-apps.yml`，手动触发或打 `v*` tag），产物在 Actions 的 artifacts 里。
+服务端需要 **Node.js 22+**；安装包不内置 Node。服务器版的三个安装版：
 
-两种接法（SSH 接入 / 只走 SSH）的区别、装了什么、怎么卸载，都在 [docs/REMOTE.md](docs/REMOTE.md)。
+- `sinan-server-0.7.0-beta.8-windows-x64-setup.exe`（Inno Setup，自动注册 SinanHub 计划任务）
+- `sinan-server-0.7.0-beta.8-macos.pkg`
+- `sinan-server-0.7.0-beta.8-linux-amd64.deb`
 
-### 把一台电脑接进来
+## 三种接法（统一口令授权）
 
-同一个局域网或 Tailscale，并且 `ssh <主机>` 能登录，启动后会自动出现在设备列表。
+1. **SSH 直连**：A 能 SSH 到 B，B 直接出现在设备列表，终端 / 文件 / 命令都走 SSH。
+2. **点「接入」**：把 B 的 CLI 会话通过 stdio agent 接到 Chat；B 不开端口、不装服务。
+3. **常驻 agent**：B 主动外连 A，适合没有入站条件的机器；首次控制时输入 B 上设置的口令，记住后复用。
 
-没有出现：设置 → Vault → Hosts 手动加 SSH 主机。跨网络时先把两台机器放进同一个 Tailscale。
-
-桌面版、服务器版安装包都自带 agent：在另一台 Sinan 的 设置 → 连接到另一台 Sinan 填 hub 地址和配对码。配对一次后开机自动连回去。
-
-### 体检
-
-```bash
-node scripts/doctor.mjs --hub http://192.168.1.10:3000
-```
-
-逐项检查 hub、数据库、模型 key、在线电脑、记忆目录，未通过时退出码为 1，可以直接放进脚本或让 agent 自己跑。
-
-```
-司南 doctor · http://127.0.0.1:3000 · v0.7.0-beta.8
-
-✓ hub        hub 在跑（端口 3000）
-✓ database   SQLite 可读写
-✗ providers  没有可用的模型 API
-             → 设置 → API 与模型 里加一个 key
-✗ agents     还没有电脑连上来
-             → 确认 SSH 或 Tailscale 能到那台电脑
-✓ memory     记忆目录可写
-```
-
-## 让 Claude Code / Codex 操作司南
-
-hub 设一个 `SINAN_API_TOKEN`，把 MCP 接进 Claude Code / Codex，就能直接说"在办公机上跑 df -h""经它把 5432 转出来"。详见 [docs/AGENT.md](docs/AGENT.md)。
+三者共用同一套 `machine_id` 授权；设备是连接、机器是身份，弱标识不会自动合并。详见 [docs/REMOTE.md](docs/REMOTE.md)。
 
 ## 能干什么
 
-- **手机聊天 + 遥控**：聊天走手机，需要动电脑时切「允许执行」，命令和 agent 直接在那台机器上跑，结果流式回传。
-- **多台电脑一起操作**：`device_id` 填 `*` 就是所有在线电脑同时执行。
-- **机器档案**：每台电脑的 Machine 标签页看身份、连接、Facts、机器知识和最近事件；支持手动采集（Linux/macOS/Windows）、知识新建/编辑/审核/归档/删除、机器元数据编辑、索引重建和显式删除机器。机器知识是本地 Markdown + FTS5，不做 RAG。
-- **本机也是设备**：电脑端会把自己列进设备（本机 + 主机名），可以直接在本机发起智能体会话、读写文件、跑命令；手机端会被服务端拒绝操作 hub 所在电脑。
-- **聊天即 agent**：电脑上装了 Claude Code / pi / Codex 等，Chat 默认直接用本机 Agent，不需要 API key；也可以切回 API 模型。「远程智能体」和「会话」合并成一个工作台，顶部菜单切换。Claude Code / pi 会话结束或 hub 重启后仍可续接（自动记住 session id），CLI 会话列表也可以「在这里续接」。
-- **文件与终端**：列目录、读文件、上传下载（带进度条，走 SFTP 流式传输）、重命名、删除、改权限；终端支持多标签，带手机快捷键条。
-- **主机自动发现**：hub 启动时（以及每 10 分钟）扫描 `~/.ssh/config` 和 Tailscale 在线设备，用你现有的密钥试登录一次；能登录的就自动出现在设备列表里，不用填表。和已有 agent 的机器按 hostname 去重。设置 → Vault → Hosts 里还可以手动扫局域网（只扫内网网段、只列 22 端口开着的机器）。
-- **接入远程智能体**：A 能 SSH 到 B 时，B 会自动出现在设备列表，终端、文件、扫描智能体直接走 SSH。点「接入」只是把 B 的 CLI 会话接到 Chat，B 不需要知道 A 的地址、不开端口、不装服务；没有 Node 会自动装便携版到 `~/.sinan-agent/node`。详见 [docs/REMOTE.md](docs/REMOTE.md)。
-- **看看远程电脑装了什么**：SSH 主机自动读取它装了哪些智能体（CLI）（claude / codex / gemini / opencode / pi…），装了什么、版本、路径都列出来；缺的可以点「安装」，确认后通过 SSH 执行官方安装命令。注意：要把远端 CLI 当会话续接使用，仍需要那台机器上有 sinan-agent。
-- **SSH 密钥**：Vault → Keychain 可以直接生成 Ed25519 密钥，公钥一键复制；导入私钥时指纹由 `ssh-keygen` 真算，不再用占位符。
-- **Tailscale**：设置 → 通道显示是否安装/已连接，没装给官方下载入口。
-- **通知**：设置里开关桌面通知；电脑离线、远程 Agent 等你确认/会话结束、Chat 回复完成时会提醒。
-- **备份与恢复**：设置里导出/导入主机、密钥、Known Hosts、Snippets、转发规则、API 配置和 MCP 服务；可选是否带私钥和密码。
-- **本地端口**：设置 → 通道可以改桌面版 hub 端口（默认 8420），保存后自动重启 hub。
-- **更新检查**：设置里检查 GitHub 最新 release，有新版给下载入口（不做静默安装）。
-- **2FA**：主机配置里可以存 TOTP 密钥（加密保存），服务器要验证码时自动生成 6 位码。
-- **Agent Forwarding**：主机配置里勾选后，远端可直接用本机 ssh-agent 的密钥（Windows 走 Pageant）。
-- **端口转发**：本地监听（`127.0.0.1:8080 → 10.8.0.34:5000`）、远端转发（在那台电脑上开端口）或 SOCKS5，经任意已配对电脑出去。
-- **跳板机**：主机配置里选另一台主机做跳板，先连跳板再转发到目标。
-- **长期记忆**：记忆梦境页里直接查看和编辑今日记忆、长期记忆；写入今日记忆、做梦蒸馏都在同一页，不再弹窗。
-- **MCP**：图形界面管理本地 stdio 和远程 HTTP / SSE MCP，聊天里直接调工具；支持从 Claude Code / Cursor / Gemini CLI / Codex / Magpie 的配置一键扫描导入，也能粘贴 `mcpServers` JSON、MCP URL 或 Chatbox `chatbox://mcp/install` 链接；手机端只能使用远程 HTTP / SSE，env 和请求头加密存储。
-- **Skills**：设置 → 技能，扫描 `~/.claude/skills`、`~/.agents/skills`、`~/.codex/skills` 和 Magpie 技能库；支持 GitHub 仓库 / 单个 SKILL.md、Magpie `library.json`、Markdown / JSON 文本导入，导入前预览；同名文件不覆盖（自动加后缀）。手机端只能把 Skill 导入成对话技能，不写电脑目录。
-- **上下文**：按模型真实窗口计算（1M 也照用），pi 式自动压缩，压缩三次后可一键开新会话并带上总结。
-- **断线续传**：回答生成和连接解耦。手机切后台、网络闪断、锁屏后回到前台会自动用 `runId` 重连，补上漏掉的内容继续显示；只有点「停止」才会真正中止上游（`GET /api/chat/stream/:runId` + `POST /api/chat/runs/:runId/stop`）。
-- **BYOK**：填 Base URL + API Key，点「获取模型」选一个就能用；要用本地 Ollama 这类内网端点，启动时加 `SINAN_ALLOW_PRIVATE_PROVIDERS=1`。
+- **手机聊天 + 遥控**：需要动电脑时切「允许执行」，命令和 agent 直接在那台机器上跑。
+- **多台电脑**：`device_id` 填 `*` 就是所有在线电脑同时执行。
+- **机器档案**：Machine 标签页看身份、连接、Facts、机器知识、Events；知识是 Markdown + FTS5，不做 RAG。
+- **文件与终端**：列目录、读写、上传下载、改权限；终端多标签，带手机快捷键条。
+- **长期记忆 / 梦境**：今日记忆、长期房间、dream 蒸馏在同一页。
+- **MCP / Skills**：图形化管理 stdio 与 HTTP/SSE MCP，扫描 Claude Code / Codex / Gemini CLI 等配置；Skills 可从仓库 / Markdown / JSON 导入。
+- **端口转发 / 跳板机**：本地、远端、SOCKS5，经已配对电脑出去。
+- **BYOK**：填 Base URL + API Key 即可；内网端点（Ollama 等）加 `SINAN_ALLOW_PRIVATE_PROVIDERS=1`。
+- **断线续传**：网络闪断后用 `runId` 自动续上输出。
 
-架构：
+## 安全边界
 
-```
-┌────────────┐        HTTPS / WebSocket        ┌──────────────────────────┐
-│ 手机 App    │ ──────────────────────────────▶ │ 电脑上的 hub (server.ts)  │
-│ 桌面 App    │ ◀────────────────────────────── │ SQLite + agent 通道       │
-└────────────┘                                 └────────────┬─────────────┘
-                                                            │ 出站 WSS
-                                                  ┌─────────▼──────────┐
-                                                  │ 电脑上的 agent      │
-                                                  │ claude / codex / pi │
-                                                  └────────────────────┘
-```
+- 本机设备由服务端拒绝手机直接控制 hub 所在电脑。
+- `extExec` / `roOutside` 控制 Agent 的远程执行与工作目录外写入。
+- 可设 `SINAN_API_TOKEN` 强制鉴权；不要关掉 Host 白名单把 3000 直接暴露公网。
+- 数据目录含数据库、密钥、vault key / signing key，备份时按敏感文件处理。
 
-## 本地跑
+## 本地跑 / 打包
 
 需要 Node.js 22+。
 
@@ -124,19 +77,11 @@ npx bun install --frozen-lockfile
 npm run dev        # http://localhost:3000
 ```
 
-第一次打开直接进入控制台，然后去「设置 → API 与模型」填自己的 key。
-
-打包：
-
 ```bash
 npm run build                  # 前端
-node scripts/build-desktop.mjs # hub 打成单文件 desktop/build/server.cjs
-cd desktop && npm install && npx electron-builder   # 桌面安装包
-
-npm run build:server           # 无界面服务器包 release/*.tar.gz / *.zip
-
-npm run build && npx cap sync android               # 安卓工程
-cd android && ./gradlew assembleDebug              # 需要 JDK 21 + Android SDK
+node scripts/build-desktop.mjs # 桌面 hub 单文件
+npm run build:server           # 服务器包 / 安装器素材
+npx cap sync android && cd android && ./gradlew assembleDebug
 ```
 
-在 Linux 服务器上用模拟器测 APK 的完整步骤见 [docs/android-testing.md](docs/android-testing.md)；实测数据见 [docs/benchmark.md](docs/benchmark.md)（`node scripts/bench.mjs` 可复现）。
+详细运维说明见 [docs/SERVER.md](docs/SERVER.md)、[docs/AGENT.md](docs/AGENT.md)、[docs/MACHINES.md](docs/MACHINES.md)。
