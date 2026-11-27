@@ -102,6 +102,85 @@ jobs:
             release/*.zip
             release/SHA256SUMS
 
+  server-windows-installer:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage files for installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+          Copy-Item server.cjs staging/
+          Copy-Item .env.example staging/
+          Copy-Item "release\sinan-server-*\install-service-windows.ps1" staging/
+          Copy-Item "release\sinan-server-*\start.cmd" staging/
+          Copy-Item -Recurse release/sinan-server-*/dist staging/
+      - name: Build Windows installer with Inno Setup
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./package.json').version"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$ver scripts\installer-windows.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinan-server-windows-installer
+          path: artifacts/*.exe
+
+  server-macos-installer:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage files and build .pkg
+        run: |
+          mkdir -p staging
+          cp server.cjs .env.example staging/
+          cp release/sinan-server-*/start.sh release/sinan-server-*/install-service-macos.sh staging/
+          cp -R release/sinan-server-*/dist staging/
+          bash scripts/package-server-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinan-server-macos-installer
+          path: ./*.pkg
+
+  server-linux-installer:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage files and build .deb
+        run: |
+          mkdir -p staging
+          cp server.cjs .env.example staging/
+          cp release/sinan-server-*/start.sh release/sinan-server-*/install-service.sh staging/
+          cp -R release/sinan-server-*/dist staging/
+          bash scripts/package-server-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinan-server-linux-installer
+          path: ./*.deb
+
   desktop:
     needs: test
     strategy:
@@ -138,7 +217,7 @@ jobs:
             desktop/release/*.AppImage
 
   release:
-    needs: [test, android, android-smoke, desktop, server]
+    needs: [test, android, android-smoke, desktop, server, server-windows-installer, server-macos-installer, server-linux-installer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

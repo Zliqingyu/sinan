@@ -128,6 +128,7 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 - Android debug APK 改用固定签名。以后的新 APK 可以直接覆盖安装并保留 WebView 数据和 hub 地址。**从 beta.2 或更早的临时签名版本升级需要先卸载一次**，之后不再需要。
 - Windows / macOS / Linux 桌面版重复安装会覆盖程序文件，用户数据目录保留；服务器版覆盖 `server.cjs` 与 `dist/` 即可，`data/` 和 `.env` 不动。
 - 旧数据会自动迁移；迁移失败会保留原库并标记失败，不会半迁移。
+- 服务器版不再只提供 zip/tar.gz：Windows 提供 `.exe` 安装向导（Inno Setup，自动注册 SinanHub 计划任务），macOS 提供 `.pkg`，Linux 提供 `.deb`。三者都仍需 Node.js 22+，不内置 Node；数据目录与 `.env` 在升级时保留。
 
 ## 验证情况
 
