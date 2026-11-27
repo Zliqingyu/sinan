@@ -60,19 +60,19 @@ const wanted = [
     'Linux 桌面包',
   ],
   [
-    /sinan-server-linux-installer[\\/].*\.deb$/,
-    `sinan-server-${version}-linux-amd64.deb`,
-    'Linux 服务器安装包',
+    /sinan-server[\\/]sinan-server-.*-linux\.tar\.gz$/,
+    `sinan-server-${version}-linux.tar.gz`,
+    'Linux 服务器包',
   ],
   [
-    /sinan-server-macos-installer[\\/].*\.pkg$/,
-    `sinan-server-${version}-macos.pkg`,
-    'macOS 服务器安装包',
+    /sinan-server[\\/]sinan-server-.*-macos\.tar\.gz$/,
+    `sinan-server-${version}-macos.tar.gz`,
+    'macOS 服务器包',
   ],
   [
-    /sinan-server-windows-installer[\\/].*\.exe$/,
-    `sinan-server-${version}-windows-x64-setup.exe`,
-    'Windows 服务器安装包',
+    /sinan-server[\\/]sinan-server-.*-windows\.zip$/,
+    `sinan-server-${version}-windows.zip`,
+    'Windows 服务器包',
   ],
 ];
 

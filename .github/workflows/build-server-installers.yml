@@ -1,0 +1,96 @@
+name: build-server-installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# Builds installable server packages and uploads them directly to the GitHub
+# release, avoiding Actions artifact storage entirely.
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage installer files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+          Copy-Item "release\sinan-server-*\server.cjs" staging/
+          Copy-Item "release\sinan-server-*\.env.example" staging/
+          Copy-Item "release\sinan-server-*\install-service-windows.ps1" staging/
+          Copy-Item "release\sinan-server-*\start.cmd" staging/
+          Copy-Item -Recurse "release\sinan-server-*\dist" staging/
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./package.json').version"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$ver scripts\installer-windows.iss
+          "INSTALLER=artifacts/sinan-server-$ver-windows-x64-setup.exe" >> $env:GITHUB_ENV
+      - name: Upload installer to release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$(node -p "require('./package.json').version")"
+          gh release upload $tag $env:INSTALLER --clobber
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage files and build .pkg
+        run: |
+          mkdir -p staging
+          cp release/sinan-server-*/server.cjs release/sinan-server-*/.env.example staging/
+          cp release/sinan-server-*/start.sh release/sinan-server-*/install-service-macos.sh staging/
+          cp -R release/sinan-server-*/dist staging/
+          bash scripts/package-server-macos.sh
+      - name: Upload installer to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          gh release upload "v$VER" "sinan-server-$VER-macos.pkg" --clobber
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node scripts/build-server.mjs
+      - name: Stage files and build .deb
+        run: |
+          mkdir -p staging
+          cp release/sinan-server-*/server.cjs release/sinan-server-*/.env.example staging/
+          cp release/sinan-server-*/start.sh release/sinan-server-*/install-service.sh staging/
+          cp -R release/sinan-server-*/dist staging/
+          bash scripts/package-server-linux.sh
+      - name: Upload installer to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          gh release upload "v$VER" "sinan-server-$VER-linux-amd64.deb" --clobber

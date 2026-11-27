@@ -23,9 +23,9 @@ function stagedRepo(): string {
     ['sinan-desktop-windows-latest', 'app.exe'],
     ['sinan-desktop-macos-latest', 'app.dmg'],
     ['sinan-desktop-ubuntu-latest', 'app.AppImage'],
-    ['sinan-server-linux-installer', 'sinan-server-0.7.0-beta.8-linux-amd64.deb'],
-    ['sinan-server-macos-installer', 'sinan-server-0.7.0-beta.8-macos.pkg'],
-    ['sinan-server-windows-installer', 'sinan-server-0.7.0-beta.8-windows-x64-setup.exe'],
+    ['sinan-server', 'sinan-server-0.7.0-beta.8-linux.tar.gz'],
+    ['sinan-server', 'sinan-server-0.7.0-beta.8-macos.tar.gz'],
+    ['sinan-server', 'sinan-server-0.7.0-beta.8-windows.zip'],
   ]) {
     const target = path.join(artifacts, sub, name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
