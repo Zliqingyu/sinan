@@ -30,16 +30,16 @@
 | 平台 | 入口 |
 |---|---|
 | Windows / macOS / Linux 桌面版 | GitHub Release 的 `.exe` / `.dmg` / `.AppImage`（由 `build-apps` 构建） |
-| **服务器版（无界面）** | GitHub Release `v0.7.0-beta.8` 的 `.exe` 安装向导 / `.pkg` / `.deb` |
+| **服务器版（无界面）** | GitHub Release `v0.7.0-beta.9` 的 `.exe` 安装向导 / `.pkg` / `.deb` |
 | Android | Release 里的 APK；首次打开填电脑地址（局域网 IP / Tailscale 名字 / 隧道地址都行） |
 | iOS | Safari 打开 → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接打开电脑上 hub 的地址 |
 
 服务端需要 **Node.js 22+**；安装包不内置 Node。服务器版的三个安装版：
 
-- `sinan-server-0.7.0-beta.8-windows-x64-setup.exe`（Inno Setup，自动注册 SinanHub 计划任务）
-- `sinan-server-0.7.0-beta.8-macos.pkg`
-- `sinan-server-0.7.0-beta.8-linux-amd64.deb`
+- `sinan-server-0.7.0-beta.9-windows-x64-setup.exe`（Inno Setup，自动注册 SinanHub 计划任务）
+- `sinan-server-0.7.0-beta.9-macos.pkg`
+- `sinan-server-0.7.0-beta.9-linux-amd64.deb`
 
 ## 三种接法（统一口令授权）
 
