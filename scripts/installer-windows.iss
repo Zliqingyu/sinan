@@ -14,7 +14,7 @@ AppVersion={#AppVersion}
 AppPublisher="Sinan"
 DefaultDirName={autopf}\Sinan
 DefaultGroupName={#AppName}
-OutputDir=artifacts
+OutputDir=..\artifacts
 OutputBaseFilename=sinan-server-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
@@ -26,11 +26,11 @@ ArchitecturesInstallIn64BitMode=x64
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "staging\server.cjs"; DestDir: "{app}"; Flags: ignoreversion
-Source: "staging\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "staging\.env.example"; DestDir: "{app}"; Flags: ignoreversion
-Source: "staging\install-service-windows.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "staging\start.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\staging\server.cjs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\staging\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\staging\.env.example"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\staging\install-service-windows.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\staging\start.cmd"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-service-windows.ps1"""; Flags: runhidden; StatusMsg: "Registering SinanHub scheduled task..."
