@@ -1,4 +1,5 @@
-# 在 Windows 上装成登录时自动启动的计划任务（不需要管理员）。
+# 在 Windows 上装成登录时自动启动的计划任务，并通过 Tailscale Serve 暴露 hub。
+# Tailscale Serve 使用 tailnet 内部 HTTPS，不需要开放本机端口或公网端口。
 # 用法： powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1 [-Uninstall]
 param(
   [switch]$Uninstall
@@ -9,10 +10,25 @@ $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Server = Join-Path $AppDir 'server.cjs'
 $TaskName = 'SinanHub'
 
+function Find-Tailscale {
+  $cmd = Get-Command tailscale -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  foreach ($p in @(
+    "$env:ProgramFiles\Tailscale\tailscale.exe",
+    "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe"
+  )) {
+    if (Test-Path $p) { return $p }
+  }
+  return $null
+}
+
 if ($Uninstall) {
+  $ts = Find-Tailscale
+  if ($ts) {
+    try { & $ts serve reset | Out-Null } catch { }
+  }
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-  Get-NetFirewallRule -DisplayName 'Sinan Hub*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-  Write-Host '已移除 SinanHub 计划任务和防火墙规则；数据目录保持不变。'
+  Write-Host '已移除 SinanHub 计划任务和 Tailscale Serve 映射；数据目录保持不变。'
   exit 0
 }
 
@@ -28,18 +44,11 @@ if ([int]$Major -lt 22) {
   exit 1
 }
 
-# 端口、数据目录等写在包目录的 .env 里（参考 .env.example）。
 $HubPort = 3000
 $EnvFile = Join-Path $AppDir '.env'
 if (Test-Path $EnvFile) {
   $PortLine = Get-Content $EnvFile | Where-Object { $_ -match '^\s*PORT\s*=' } | Select-Object -First 1
   if ($PortLine) { $HubPort = [int](($PortLine -split '=', 2)[1].Trim()) }
-}
-# 放行 hub 端口，Tailscale / 局域网才能访问；需要管理员权限，失败只提示不中断。
-try {
-  New-NetFirewallRule -DisplayName "Sinan Hub ($HubPort)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $HubPort -Profile Any -ErrorAction Stop | Out-Null
-} catch {
-  Write-Warning "没能自动放行防火墙端口 $HubPort。请用管理员 PowerShell 执行： New-NetFirewallRule -DisplayName 'Sinan Hub' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $HubPort"
 }
 
 $Action = New-ScheduledTaskAction -Execute $Node -Argument "`"$Server`"" -WorkingDirectory $AppDir
@@ -55,6 +64,20 @@ $Settings = New-ScheduledTaskSettingsSet `
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
   -Description 'Sinan hub' -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
+
+# Tailscale Serve：同一 tailnet 内可直接访问，无需开放端口。
+$ts = Find-Tailscale
+if ($ts) {
+  try {
+    & $ts serve --bg $HubPort | Out-Null
+    Write-Host "已启用 Tailscale Serve：本机 $HubPort -> https://<本机名>.<tailnet>.ts.net"
+  } catch {
+    Write-Warning "Tailscale Serve 启用失败：$($_.Exception.Message)"
+    Write-Host '可在 Tailscale 客户端里手动执行：tailscale serve --bg 3000'
+  }
+} else {
+  Write-Host '未找到 Tailscale 客户端，跳过 Tailscale Serve。请安装 Tailscale 并加入同一 tailnet。'
+}
 
 Write-Host '已启动 SinanHub 计划任务。'
 Write-Host '停止： Stop-ScheduledTask -TaskName SinanHub'
