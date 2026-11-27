@@ -9,6 +9,9 @@
 
 本包**不含 Node.js 运行时**。先安装 Node.js 22 或更新版本：<https://nodejs.org/>
 
+Windows 安装向导会在装好服务后自动启用 **Tailscale Serve**：只要这台机器和访问端在同一个 tailnet，就能通过
+`https://<本机名>.<tailnet>.ts.net` 直接访问 hub，**不需要开放任何端口**。卸载时会一并清除 Serve 映射。
+
 ## 目录内容
 
 | 文件 | 作用 |
