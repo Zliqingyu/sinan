@@ -23,15 +23,25 @@ function Find-Tailscale {
 }
 
 function Find-Node {
+  # 1) 安装包自带的 Node（首选：安装/卸载同生命周期）
+  $bundled = Join-Path $AppDir 'node.exe'
+  if (Test-Path $bundled) { return $bundled }
+
+  # 2) PATH 与常见 npm/nvm/volta/fnm 管理路径
   $cmd = Get-Command node -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   foreach ($p in @(
     "$env:ProgramFiles\nodejs\node.exe",
     "${env:ProgramFiles(x86)}\nodejs\node.exe",
     "$env:LOCALAPPDATA\Programs\Nodejs\node.exe",
-    "$env:USERPROFILE\AppData\Local\Programs\Nodejs\node.exe"
+    "$env:USERPROFILE\AppData\Local\Programs\Nodejs\node.exe",
+    "$env:NVM_SYMLINK\node.exe",
+    "$env:NVM_HOME\current\node.exe",
+    "$env:VOLTA_HOME\bin\node.exe",
+    "$env:FNM_HOME\current\node.exe",
+    "$env:APPDATA\npm\node.exe"
   )) {
-    if (Test-Path $p) { return $p }
+    if ($p -and (Test-Path $p)) { return $p }
   }
   return $null
 }

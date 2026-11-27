@@ -31,6 +31,14 @@ jobs:
           Copy-Item "release\sinan-server-*\install-service-windows.ps1" staging/
           Copy-Item "release\sinan-server-*\start.cmd" staging/
           Copy-Item -Recurse "release\sinan-server-*\dist" staging/
+      - name: Bundle Node.js runtime
+        shell: pwsh
+        run: |
+          $nodeVer = node -p "process.versions.node"
+          $url = "https://nodejs.org/dist/v$nodeVer/node-v$nodeVer-win-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile node.zip
+          Expand-Archive -Path node.zip -DestinationPath node-dist -Force
+          Copy-Item "node-dist\node-v$nodeVer-win-x64\node.exe" staging\node.exe
       - name: Build Windows installer
         shell: pwsh
         run: |

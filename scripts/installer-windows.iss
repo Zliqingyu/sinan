@@ -26,6 +26,7 @@ ArchitecturesInstallIn64BitMode=x64
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
+Source: "..\staging\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\staging\server.cjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\staging\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\staging\.env.example"; DestDir: "{app}"; Flags: ignoreversion
