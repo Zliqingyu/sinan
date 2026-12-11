@@ -1309,7 +1309,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             {updateInfo?.latest && isNewerVersion(updateInfo.latest, updateInfo.current) ? (
               <button
                 type="button"
-                onClick={() => openExternal(updateInfo.url || 'https://github.com/Zliqingyu/sinan/releases')}
+                onClick={() => openExternal(updateInfo.url || 'https://github.com/Zliqingyu/sinan-pub/releases')}
                 className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
                 style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
               >

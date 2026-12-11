@@ -52,7 +52,7 @@ One hub can manage multiple computers. A device is a connection; a machine is an
 
 ## Install
 
-Download the appropriate package from [GitHub Releases](https://github.com/Zliqingyu/sinan/releases).
+Download the appropriate package from [GitHub Releases](https://github.com/Zliqingyu/sinan-pub/releases).
 
 | Platform | Entry point |
 |---|---|

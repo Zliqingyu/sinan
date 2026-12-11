@@ -630,7 +630,7 @@ app.get('/api/system/update-check', requireAuth, async (_req, res) => {
     res.json(updateCache.data);
     return;
   }
-  const repo = process.env.SINAN_UPDATE_REPO || 'Zliqingyu/sinan';
+  const repo = process.env.SINAN_UPDATE_REPO || 'Zliqingyu/sinan-pub';
   const fallback = { current: SINAN_VERSION, latest: null, url: `https://github.com/${repo}/releases`, error: '' };
   try {
     const ac = new AbortController();
