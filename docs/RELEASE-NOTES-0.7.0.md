@@ -141,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File .\install-service-windows.ps1
 
 ## 已知限制
 
-- Android 使用固定的公开 debug 签名，便于覆盖升级；正式分发前需要替换为私有 release keystore
+- Android 使用本地/CI 管理的 debug 签名；签名密钥不进入公开仓库。正式分发前需要使用私有 release keystore；更换签名会让旧 APK 需要卸载重装
 - Windows / macOS 安装包未签名；正式分发前需要代码签名证书
 - macOS 通用包、Windows / Linux 只在 CI 构建，没有在真实对应系统上长期运行
 - 没有真实手机做 LAN / Tailscale 长稳测试，Android 只做了模拟器启动 smoke

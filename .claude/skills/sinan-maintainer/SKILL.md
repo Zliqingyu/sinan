@@ -52,7 +52,7 @@ CI: `.github/workflows/test.yml` runs lint/test/build on push and PR to `main`.
 ## Release rules
 
 - Desktop and server are two artifacts from the same `server.cjs` + `dist`.
-- Android: stable public debug keystore at `android/keystore/local-debug.p12`; bump `versionCode` every build. Never replace the debug keystore without warning users of a one-time uninstall.
+- Android: use the local/default debug keystore or a CI-managed keystore from secrets; never commit a signing key. Bump `versionCode` every build. If the debug signing key changes, warn users about a one-time uninstall.
 - macOS desktop builds a universal DMG; Windows is x64 NSIS; Linux is x86_64 AppImage.
 - Server archives: Linux/macOS `.tar.gz`, Windows `.zip`, with start/service scripts.
 - Every release needs `SHA256SUMS`, `RELEASE.json`, and `verify/` evidence.
