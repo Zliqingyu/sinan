@@ -56,11 +56,13 @@ Download the appropriate package from [GitHub Releases](https://github.com/Zliqi
 
 | Platform | Entry point |
 |---|---|
-| Headless server | Linux / macOS `.tar.gz` or Windows `.zip` from Releases |
+| Headless server | Linux / macOS `.deb` / `.pkg` installers, Windows `.exe` installer, or archives |
 | Windows / macOS / Linux desktop | Build from source for now; download links will be added when CI packages are published |
 | Android | Build a debug APK from source for now; a prebuilt package will be added when available |
 | iOS | Open the hub URL in Safari → Add to Home Screen (PWA) |
 | Any browser | Open the hub URL directly |
+
+Installers are unsigned; Windows/macOS may warn about an unknown developer. Verify `SHA256SUMS` after downloading.
 
 The server requires **Node.js 22+**. Installers do not bundle a Node runtime.
 

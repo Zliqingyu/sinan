@@ -3,6 +3,10 @@
   "private": true,
   "version": "0.7.0-beta.9",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zliqingyu/sinan-pub.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"

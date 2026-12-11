@@ -56,11 +56,13 @@
 
 | 平台 | 入口 |
 |---|---|
-| 服务器版（无界面） | Release 里的 Linux / macOS `.tar.gz` 或 Windows `.zip` |
+| 服务器版（无界面） | Release 里的 `.deb` / `.pkg` / Windows `.exe` 安装包，或压缩包 |
 | Windows / macOS / Linux 桌面版 | 当前从源码构建；CI 打包产物发布后再补下载入口 |
 | Android | 当前从源码构建 debug APK；预构建包发布后再补下载入口 |
 | iOS | Safari 打开 hub 地址 → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接打开 hub 地址 |
+
+安装包未签名，Windows/macOS 可能提示未知开发者；下载后请先核对 `SHA256SUMS`。
 
 服务端需要 **Node.js 22+**。安装包不内置 Node 运行时。
 
