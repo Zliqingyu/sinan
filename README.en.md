@@ -56,9 +56,9 @@ Download the appropriate package from [GitHub Releases](https://github.com/Zliqi
 
 | Platform | Entry point |
 |---|---|
-| Windows / macOS / Linux desktop | `.exe` / `.dmg` / `.AppImage` from Releases |
-| Headless server | `.exe` installer / `.pkg` / `.deb` from Releases |
-| Android | APK from Releases |
+| Headless server | Linux / macOS `.tar.gz` or Windows `.zip` from Releases |
+| Windows / macOS / Linux desktop | Build from source for now; download links will be added when CI packages are published |
+| Android | Build a debug APK from source for now; a prebuilt package will be added when available |
 | iOS | Open the hub URL in Safari → Add to Home Screen (PWA) |
 | Any browser | Open the hub URL directly |
 
