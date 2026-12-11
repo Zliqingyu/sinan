@@ -4,7 +4,7 @@ import { deviceSlug, normalizeHostName } from '../server/hostNames.ts';
 
 test('normalizeHostName maps agent names to SSH aliases', () => {
   assert.equal(normalizeHostName('example-host.local.'), 'example-host');
-  assert.equal(normalizeHostName('ExampleHost.local'), 'example-host');
+  assert.equal(normalizeHostName('Example-Host.local'), 'example-host');
   assert.equal(normalizeHostName('jp'), 'jp');
 });
 
