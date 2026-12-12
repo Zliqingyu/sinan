@@ -118,6 +118,41 @@ test('opt-in auto login rejects a spoofed Host header', async () => {
   });
 });
 
+test('per-device access codes authenticate and can be revoked', async () => {
+  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
+      token: string;
+    };
+    const createdRes = await fetch(`${base}/api/access-codes`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${auto.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '我的手机' }),
+    });
+    assert.equal(createdRes.status, 201);
+    const created = (await createdRes.json()) as {
+      code: { id: string; name: string; code: string };
+    };
+    assert.equal(created.code.name, '我的手机');
+    assert.match(created.code.code, /^sn_/);
+
+    const machines = await fetch(`${base}/api/machines`, {
+      headers: { Authorization: `Bearer ${created.code.code}` },
+    });
+    assert.equal(machines.status, 200);
+
+    const revoked = await fetch(`${base}/api/access-codes/${created.code.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${auto.token}` },
+    });
+    assert.equal(revoked.status, 200);
+
+    const after = await fetch(`${base}/api/machines`, {
+      headers: { Authorization: `Bearer ${created.code.code}` },
+    });
+    assert.equal(after.status, 401);
+  });
+});
+
 test('the local hub machine cannot be purged', async () => {
   await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
     const auto = await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json() as {

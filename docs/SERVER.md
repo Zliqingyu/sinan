@@ -91,6 +91,8 @@ WantedBy=default.target
 | `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 
+登录页接受 `SINAN_API_TOKEN` 或「设备接入码」。接入码在设置 → 手机连接地址 → 设备接入码里生成，每台手机/电脑一个，可单独轮换或吊销；不想让所有设备共用一个全局 token 时用它。
+
 服务器包可以解压到任意目录。在该目录运行 `./install-service.sh`，脚本会按自身位置生成 systemd unit，并把该目录下的 `server.env`（没有时退回 `.env`）作为环境文件；令牌只需写在 env 文件里，不要写进 unit。
 
 数据目录和被控端 agent 的状态目录都可以和程序目录分开：`SINAN_DATA_DIR` 指定 hub 的 SQLite/密钥目录，`SINAN_AGENT_CONFIG_DIR` 指定 agent 的 `config.json` / `identity.json` 目录（默认 `~/.sinan-agent`）。搬家时只需要改这两个变量并重新运行安装脚本，不用改程序路径的硬编码。

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { trustedHost } from './server/hostGuard.ts';
 import { isTrustedAutoAuthRequest } from './server/autoAuth.ts';
+import { AccessCodeStore } from './server/accessCodes.ts';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -79,6 +80,7 @@ import {
   deleteSinanSession,
   upsertStandaloneSession,
   getDbHandle,
+  getDataDir,
 } from './server/db.ts';
 import { backfillUnboundDevices, getLocalMachineId, keepSeparate, machineExists, resolveDevice } from './server/machine/identity.ts';
 import { collectSshFingerprint } from './server/machine/fingerprints.ts';
@@ -486,10 +488,22 @@ function autoAuthAllowed(): boolean {
   return !apiTokenConfigured() && (process.env.SINAN_ALLOW_AUTO_AUTH || '').trim() === '1';
 }
 
+const accessCodes = new AccessCodeStore(getDataDir());
+
+/** API token、后台会话和每设备接入码都算已登录。 */
+function verifyClientToken(token: string, ip = ''): boolean {
+  if (!token) return false;
+  if (matchesApiToken(token) || verifySessionToken(token)) return true;
+  const hit = accessCodes.verify(token);
+  if (!hit) return false;
+  accessCodes.touch(hit.id, ip);
+  return true;
+}
+
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (matchesApiToken(token) || verifySessionToken(token)) {
+  if (verifyClientToken(token, req.ip || req.socket.remoteAddress || '')) {
     next();
     return;
   }
@@ -537,6 +551,38 @@ app.get('/api/agent/install.ps1', (req, res) => {
 });
 
 /* ---------------- Protected Console API ---------------- */
+
+// 每个客户端设备一个接入码：手机、平板、另一台电脑各建一个，可单独吊销。
+app.get('/api/access-codes', requireAuth, (_req, res) => {
+  res.json({ codes: accessCodes.list() });
+});
+
+app.post('/api/access-codes', requireAuth, (req, res) => {
+  try {
+    const entry = accessCodes.create(req.body?.name);
+    res.status(201).json({ code: entry });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '创建失败' });
+  }
+});
+
+app.post('/api/access-codes/:id/rotate', requireAuth, (req, res) => {
+  const entry = accessCodes.rotate(String(req.params.id || ''));
+  if (!entry) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  res.json({ code: entry });
+});
+
+app.delete('/api/access-codes/:id', requireAuth, (req, res) => {
+  if (!accessCodes.remove(String(req.params.id || ''))) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 // 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
 let listeningPort = Number(process.env.PORT) || 3000;
 app.post('/api/system/port', requireAuth, (req, res) => {
@@ -2817,7 +2863,7 @@ async function startServer() {
           if (authed) return;
           try {
             const msg = JSON.parse(raw.toString('utf8')) as { type?: string; token?: string };
-            if (msg.type === 'auth' && msg.token && verifySessionToken(msg.token)) {
+            if (msg.type === 'auth' && msg.token && verifyClientToken(msg.token, String(req.socket.remoteAddress || ''))) {
               authed = true;
               clearTimeout(authTimer);
               clientSockets.add(ws);
@@ -2851,7 +2897,7 @@ async function startServer() {
               cols?: number;
               rows?: number;
             };
-            if (msg.type !== 'auth' || !msg.token || !verifySessionToken(msg.token) || !msg.deviceId) {
+            if (msg.type !== 'auth' || !msg.token || !verifyClientToken(msg.token, String(req.socket.remoteAddress || '')) || !msg.deviceId) {
               ws.send(JSON.stringify({ type: 'ssh:error', message: 'Unauthorized' }));
               ws.close(4003, 'Unauthorized');
               return;

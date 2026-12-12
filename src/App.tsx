@@ -1034,17 +1034,22 @@ export default function App() {
             >
               <div className="text-[13px]" style={{ color: 'var(--fg-2)' }}>
                 {en
-                  ? 'Enter the hub API token (SINAN_API_TOKEN).'
-                  : '请输入 hub 的 API token（SINAN_API_TOKEN）。'}
+                  ? "Enter the hub API token or this device's access code."
+                  : '请输入 hub 的 API token，或这台设备的接入码。'}
               </div>
               <input
                 type="password"
                 value={tokenInput}
                 onChange={(event) => setTokenInput(event.target.value)}
-                placeholder={en ? 'API token' : 'API token'}
+                placeholder={en ? 'API token / access code' : 'API token / 接入码'}
                 className="w-full rounded-lg border px-3 py-2 text-[13px]"
                 style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
               />
+              <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Create one on the hub: Settings → Phone address → Device access codes.'
+                  : '在 hub 的「设置 → 手机连接地址 → 设备接入码」里生成。'}
+              </div>
               <button
                 type="submit"
                 className="rounded-lg px-4 py-2 text-[13px]"

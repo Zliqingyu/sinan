@@ -258,6 +258,195 @@ const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = (
   );
 };
 
+type AccessCodeItem = {
+  id: string;
+  name: string;
+  code: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  lastUsedIp: string | null;
+  rotatedAt?: string | null;
+};
+
+/** 每台客户端设备一个接入码；用于局域网/公网登录，Tailscale 内仍可自动登录。 */
+const AccessCodesRow: React.FC<{
+  en: boolean;
+  onToast: (m: string, k?: 'ok' | 'err' | 'warn') => void;
+}> = ({ en, onToast }) => {
+  const [codes, setCodes] = useState<AccessCodeItem[]>([]);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await apiFetch<{ codes: AccessCodeItem[] }>('/api/access-codes');
+      setCodes(res.codes || []);
+    } catch {
+      // 未登录或旧 hub 没有这个接口时保持空列表
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ code: AccessCodeItem }>('/api/access-codes', {
+        method: 'POST',
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      setName('');
+      await load();
+      onToast(en ? `Access code created for ${res.code.name}` : `已生成「${res.code.name}」的接入码`, 'ok');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'failed', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rotate = async (item: AccessCodeItem) => {
+    if (!window.confirm(en ? `Generate a new code for ${item.name}? The old code stops working.` : `为「${item.name}」生成新接入码？旧码会立即失效。`)) return;
+    try {
+      await apiFetch(`/api/access-codes/${item.id}/rotate`, { method: 'POST' });
+      await load();
+      onToast(en ? 'New access code generated' : '已生成新接入码', 'ok');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'failed', 'err');
+    }
+  };
+
+  const remove = async (item: AccessCodeItem) => {
+    if (!window.confirm(en ? `Revoke ${item.name}? That device will be logged out.` : `吊销「${item.name}」？那台设备会立即掉线。`)) return;
+    try {
+      await apiFetch(`/api/access-codes/${item.id}`, { method: 'DELETE' });
+      await load();
+      onToast(en ? 'Access code revoked' : '接入码已吊销', 'ok');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'failed', 'err');
+    }
+  };
+
+  const copy = (item: AccessCodeItem) => {
+    if (!navigator.clipboard) {
+      onToast(en ? 'Clipboard unavailable' : '剪贴板不可用', 'err');
+      return;
+    }
+    void navigator.clipboard.writeText(item.code).then(
+      () => onToast(en ? 'Access code copied' : '接入码已复制', 'ok'),
+      () => onToast(en ? 'Copy failed' : '复制失败', 'err'),
+    );
+  };
+
+  return (
+    <div className="px-4 py-2.5 border-t" style={{ borderColor: 'var(--divider)' }}>
+      <div className="flex items-center gap-3 mb-1.5">
+        <KeyRound className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+        <div className="flex-1 min-w-0">
+          <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+            {en ? 'Device access codes' : '设备接入码'}
+          </div>
+          <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+            {en
+              ? 'One code per phone or computer; enters on the login screen. Revoke any time.'
+              : '每台手机/电脑一个码，在登录页输入；可单独轮换或吊销。'}
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        {codes.map((item) => (
+          <div
+            key={item.id}
+            className="rounded-lg border px-2.5 py-2"
+            style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex-1 min-w-0 truncate text-[12px] font-semibold" style={{ color: 'var(--fg)' }}>
+                {item.name}
+              </span>
+              <span className="text-[10px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+                {item.lastUsedAt
+                  ? `${en ? 'Used ' : '最近 '}${new Date(item.lastUsedAt).toLocaleString()}`
+                  : en
+                    ? 'Never used'
+                    : '未使用'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 mt-1">
+              <code
+                className="flex-1 min-w-0 truncate font-mono-tabular text-[10.5px]"
+                style={{ color: 'var(--fg-2)' }}
+                title={item.code}
+              >
+                {item.code}
+              </code>
+              <button
+                type="button"
+                title={en ? 'Copy' : '复制'}
+                onClick={() => copy(item)}
+                className="w-7 h-7 grid place-items-center rounded-md cursor-pointer"
+                style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title={en ? 'Rotate' : '轮换'}
+                onClick={() => void rotate(item)}
+                className="w-7 h-7 grid place-items-center rounded-md cursor-pointer"
+                style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title={en ? 'Revoke' : '吊销'}
+                onClick={() => void remove(item)}
+                className="w-7 h-7 grid place-items-center rounded-md cursor-pointer"
+                style={{ background: 'var(--raised)', color: 'var(--danger, #e5484d)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+        {!codes.length && (
+          <div className="text-[11px] py-1" style={{ color: 'var(--fg-3)' }}>
+            {en ? 'No access codes yet.' : '还没有接入码。'}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 mt-2">
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void create();
+          }}
+          placeholder={en ? 'Device name, e.g. My phone' : '设备名称，例如 我的手机'}
+          maxLength={60}
+          className="flex-1 min-w-0 min-h-[32px] px-2 rounded-lg border text-[11.5px] outline-none"
+          style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void create()}
+          className="min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+          style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
+        >
+          {busy ? '…' : en ? 'Create' : '生成'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   appVersion = '0.0.0',
   lang,
@@ -1050,6 +1239,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             )}
           </div>
           {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
+          {!getHubBase() && <AccessCodesRow en={en} onToast={onToast} />}
           <HubPortRow en={en} onToast={onToast} />
           <button
             type="button"
