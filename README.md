@@ -57,8 +57,8 @@
 | 平台 | 入口 |
 |---|---|
 | 服务器版（无界面） | Release 里的 `.deb` / `.pkg` / Windows `.exe` 安装包，或压缩包 |
-| Windows / macOS / Linux 桌面版 | 当前从源码构建；CI 打包产物发布后再补下载入口 |
-| Android | 当前从源码构建 debug APK；预构建包发布后再补下载入口 |
+| Windows / macOS / Linux 桌面版 | Release 里的 `.exe` / `.dmg` / `.AppImage` |
+| Android | Release 里的 APK |
 | iOS | Safari 打开 hub 地址 → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接打开 hub 地址 |
 
