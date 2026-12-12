@@ -117,6 +117,8 @@ npm run build:server           # server package / installer assets
 npx cap sync android && cd android && ./gradlew assembleDebug
 ```
 
+Android builds need `~/.android/debug.keystore`; CI generates one automatically. If missing locally, create it with `keytool -genkeypair`; never commit it.
+
 Tests:
 
 ```bash

@@ -117,6 +117,8 @@ npm run build:server           # 服务器包 / 安装器素材
 npx cap sync android && cd android && ./gradlew assembleDebug
 ```
 
+Android 本地构建需要 `~/.android/debug.keystore`；CI 会自动生成，本地缺失时用 `keytool -genkeypair` 生成即可，不要提交到仓库。
+
 测试：
 
 ```bash
