@@ -16,7 +16,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Depends: nodejs (>= 22)
-Maintainer: Sinan contributors <maintainer@example.com>
+Maintainer: Sinan contributors <zliqingyu@users.noreply.github.com>
 Description: Sinan headless hub server
  Node.js 22+ is required. Files install to /opt/sinan.
 EOF

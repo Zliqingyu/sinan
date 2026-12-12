@@ -40,7 +40,10 @@ function run(command, args, cwd) {
 }
 
 function makeTar(name) {
-  run('tar', ['-czf', path.join('release', name), '-C', 'release', stageName], repoRoot);
+  // GNU tar 在 Linux 上把归档属主固定为 root；Windows/macOS 的 bsdtar 不支持这些参数。
+  const ownerArgs =
+    process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : [];
+  run('tar', [...ownerArgs, '-czf', path.join('release', name), '-C', 'release', stageName], repoRoot);
   return path.join(releaseDir, name);
 }
 
