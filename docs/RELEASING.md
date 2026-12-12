@@ -71,9 +71,9 @@ mkdir -p /tmp/sinan-release && cd /tmp/sinan-release
 gh release download vX.Y.Z -R Zliqingyu/sinan-pub
 
 # 2. Recompute checksums over every asset and sign them
-GNUPGHOME=~/.sinan-signing/gnupg \
+GNUPGHOME=~/sinan-home/signing/gnupg \
 SINAN_GPG_KEY=<fingerprint> \
-SINAN_GPG_PASSPHRASE_FILE=~/.sinan-signing/gpg-passphrase.txt \
+SINAN_GPG_PASSPHRASE_FILE=~/sinan-home/signing/gpg-passphrase.txt \
 bash scripts/finalize-release.sh /tmp/sinan-release
 
 # 3. Upload the checksums and signature
