@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,6 +91,30 @@ test('opt-in auto login still works for local development', async () => {
       headers: { Authorization: `Bearer ${body.token}` },
     });
     assert.equal(machines.status, 200);
+  });
+});
+
+test('opt-in auto login rejects a spoofed Host header', async () => {
+  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+    const url = new URL(base);
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: url.hostname,
+          port: url.port,
+          path: '/api/auth/auto',
+          method: 'POST',
+          headers: { Host: 'evil.example.com' },
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode || 0));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(status, 404);
   });
 });
 

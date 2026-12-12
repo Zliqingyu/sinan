@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { trustedHost } from './server/hostGuard.ts';
+import { isTrustedAutoAuthRequest } from './server/autoAuth.ts';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -500,12 +501,16 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/auth/status', (_req, res) => {
-  res.json({ configured: apiTokenConfigured(), envManaged: false, autoAuth: autoAuthAllowed() });
+app.get('/api/auth/status', (req, res) => {
+  res.json({
+    configured: apiTokenConfigured(),
+    envManaged: false,
+    autoAuth: autoAuthAllowed() && isTrustedAutoAuthRequest(req),
+  });
 });
 
-app.post('/api/auth/auto', (_req, res) => {
-  if (!autoAuthAllowed()) {
+app.post('/api/auth/auto', (req, res) => {
+  if (!autoAuthAllowed() || !isTrustedAutoAuthRequest(req)) {
     res.status(404).json({ error: 'Not found' });
     return;
   }

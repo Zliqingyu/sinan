@@ -66,6 +66,8 @@ Windows/macOS 安装包目前未做平台代码签名，系统可能提示未知
 
 服务端需要 **Node.js 22+**。安装包不内置 Node 运行时。
 
+桌面版首次启动会在本机自动登录，不需要 API token；手机/其他电脑经 Tailscale 访问也会自动登录。走局域网或公网时才需要设置并输入 token。
+
 ## 签名与校验
 
 - Android APK 使用 Sinan release key 签名（RSA 4096 / SHA-256），不是 debug 签名。
@@ -111,7 +113,7 @@ sha256sum -c SHA256SUMS
 Sinan 能在目标机器上执行命令和读写文件。**不要把它当成可以随意暴露到公网的服务。**
 
 - 公网部署必须设置 `SINAN_API_TOKEN`，并使用 HTTPS / 反向代理
-- `SINAN_ALLOW_AUTO_AUTH=1` 只用于本地开发，禁止用于公网
+- 桌面版默认开启本机回环 / Tailscale 内自动登录，不会信任局域网或公网来源；不要把 hub 直接暴露到公网
 - 不要关闭 Host 白名单后把 3000 端口直接暴露
 - 数据目录包含数据库、密钥、vault key / signing key，备份时按敏感文件处理
 - 远程执行、工作目录外写入由 Agent 权限控制；用最小权限账户运行目标端

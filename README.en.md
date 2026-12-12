@@ -66,6 +66,8 @@ Windows and macOS installers are not platform-signed yet; the system may warn ab
 
 The server requires **Node.js 22+**. Installers do not bundle a Node runtime.
 
+The desktop app logs in automatically on first launch; no API token is needed. Phones and other computers also log in automatically over Tailscale. A token is only required for LAN or public access.
+
 ## Signing and verification
 
 - The Android APK is signed with the Sinan release key (RSA 4096 / SHA-256), not a debug key.
@@ -111,7 +113,7 @@ All three share the same `machine_id` authorization. A device is a connection; a
 Sinan can execute commands and read/write files on target machines. **Do not treat it as a service that can be exposed to the public internet without protection.**
 
 - A public deployment must set `SINAN_API_TOKEN` and use HTTPS / a reverse proxy
-- `SINAN_ALLOW_AUTO_AUTH=1` is for local development only; never use it on the public internet
+- The desktop app auto-logs in from loopback and Tailscale only; it never trusts LAN or public sources. Do not expose the hub directly to the public internet
 - Do not disable the Host allowlist and expose port 3000 directly
 - The data directory contains the database, keys, vault key and signing key; treat backups as sensitive
 - Remote execution and writes outside the working directory are controlled by agent permissions; run target machines with least privilege

@@ -19,7 +19,7 @@ with secrets removed.
 
 - Set `SINAN_API_TOKEN` before exposing the hub outside localhost
 - Terminate HTTPS at a reverse proxy; do not expose plain HTTP to the internet
-- Never enable `SINAN_ALLOW_AUTO_AUTH=1` on a public instance
+- Auto-login is restricted to loopback and Tailscale sources; do not rely on it for LAN or public exposure
 - Keep the Host allowlist enabled; do not disable it to make a proxy work
 - Run the hub and target agents with least privilege
 - Treat `SINAN_DATA_DIR` as sensitive: it contains SQLite, vault keys and signing keys

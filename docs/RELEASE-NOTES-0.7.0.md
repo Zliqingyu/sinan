@@ -1,7 +1,15 @@
-# 司南 0.7.0-beta.11 发布说明
+# 司南 0.7.0-beta.12 发布说明
 
 发布日期：2026-12-12
-版本：`0.7.0-beta.11`
+版本：`0.7.0-beta.12`
+
+## beta.12 变更
+
+- 桌面版本机首次启动不再要求输入 hub API token：本机回环自动登录
+- 手机/其他电脑通过 Tailscale 访问桌面 hub 也自动登录，不需要 token
+- 自动登录只信任本机回环和 Tailscale 来源；局域网、反向代理和公网仍然需要 `SINAN_API_TOKEN`
+- 修复安装/测试 dry-run 会在 home 目录创建 `sinan-data`、`Library` 等目录的问题
+- 版本号统一为 `0.7.0-beta.12`
 
 ## beta.11 变更
 
@@ -94,7 +102,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.11-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.12-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -102,17 +110,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.11-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.12-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.11-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.12-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.11-linux-x86_64.AppImage
-./sinan-0.7.0-beta.11-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.12-linux-x86_64.AppImage
+./sinan-0.7.0-beta.12-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -120,8 +128,8 @@ chmod +x sinan-0.7.0-beta.11-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.11-linux.tar.gz
-cd sinan-server-0.7.0-beta.11
+tar -xzf sinan-server-0.7.0-beta.12-linux.tar.gz
+cd sinan-server-0.7.0-beta.12
 ./start.sh
 ```
 

@@ -107,6 +107,8 @@ async function startHub(requestedPort = 0) {
     NODE_ENV: 'production',
     PORT: String(port),
     SINAN_DATA_DIR: path.join(app.getPath('userData'), 'data'),
+    // 桌面版本机直接可用：只对本机回环和 Tailscale 来源免密，局域网/公网仍需 token。
+    SINAN_ALLOW_AUTO_AUTH: '1',
     SINAN_VERSION: app.getVersion(),
     SINAN_DIST_DIR: distDir,
     SINAN_DESKTOP_AGENT_DIR: path.join(app.getPath('userData'), 'agent'),
