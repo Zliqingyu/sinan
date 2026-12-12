@@ -191,6 +191,8 @@ jobs:
               ARGS+=(-c.mac.notarize=true)
             fi
           else
+            # 空字符串也会被 electron-builder 当成证书路径，必须彻底 unset。
+            unset CSC_LINK CSC_KEY_PASSWORD
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             echo "::warning::No code-signing certificate configured for ${{ matrix.os }}; this installer will be unsigned."
           fi
