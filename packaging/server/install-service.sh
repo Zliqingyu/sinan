@@ -50,8 +50,6 @@ if [ -f "$ENV_FILE" ]; then
   done < "$ENV_FILE"
 fi
 
-mkdir -p "$UNIT_DIR" "$DATA_DIR"
-
 UNIT_CONTENT="[Unit]
 Description=Sinan hub
 After=network-online.target
@@ -78,6 +76,7 @@ if [ "${SINAN_INSTALL_DRY_RUN:-}" = "1" ]; then
   exit 0
 fi
 
+mkdir -p "$UNIT_DIR" "$DATA_DIR"
 printf '%s\n' "$UNIT_CONTENT" > "$UNIT"
 systemctl --user daemon-reload
 systemctl --user enable --now sinan-hub.service
