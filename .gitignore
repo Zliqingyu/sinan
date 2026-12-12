@@ -10,3 +10,8 @@ coverage/
 desktop/release/
 release/
 android/app/build/
+*.keystore
+*.jks
+*.p12
+*.pfx
+!docs/signing-key.asc

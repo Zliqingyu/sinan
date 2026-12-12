@@ -62,9 +62,29 @@
 | iOS | Safari 打开 hub 地址 → 添加到主屏幕（PWA） |
 | 任何浏览器 | 直接打开 hub 地址 |
 
-安装包未签名，Windows/macOS 可能提示未知开发者；下载后请先核对 `SHA256SUMS`。
+Windows/macOS 安装包目前未做平台代码签名，系统可能提示未知开发者；Android APK 已用 release key 签名。下载后请先核对 `SHA256SUMS`。
 
 服务端需要 **Node.js 22+**。安装包不内置 Node 运行时。
+
+## 签名与校验
+
+- Android APK 使用 Sinan release key 签名（RSA 4096 / SHA-256），不是 debug 签名。
+- 每个 Release 都带 `SHA256SUMS` 和分离签名 `SHA256SUMS.asc`，覆盖全部发布文件。
+- Windows `.exe` 与 macOS `.pkg` / `.dmg` 尚未做平台代码签名，目前由上面的校验和覆盖。
+
+GPG 指纹：
+
+```text
+09E6 D65A 1D1E AAA7 8889  225E 4E25 FF4E FDC5 B03D
+```
+
+公钥：[docs/signing-key.asc](docs/signing-key.asc)
+
+```bash
+gpg --import docs/signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
 
 ## 三种接法
 

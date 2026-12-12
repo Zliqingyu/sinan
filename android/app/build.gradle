@@ -7,8 +7,8 @@ android {
         applicationId "app.sinan.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 33
-        versionName "0.7.0-beta.9"
+        versionCode 34
+        versionName "0.7.0-beta.10"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +16,15 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // 使用本机/CI 生成的 Android debug keystore；不要把签名密钥提交到公开仓库。
+    // Release 签名信息只从环境变量读取（CI secret），密钥绝不进仓库。
+    // 本地构建时也可以导出同样的变量；缺失时 release 产物不签名。
+    def releaseKeystorePath = System.getenv("SINAN_ANDROID_KEYSTORE")
+    def releaseStorePassword = System.getenv("SINAN_ANDROID_KEYSTORE_PASSWORD")
+    def releaseKeyAlias = System.getenv("SINAN_ANDROID_KEY_ALIAS") ?: "sinan"
+    def releaseKeyPassword = System.getenv("SINAN_ANDROID_KEY_PASSWORD") ?: releaseStorePassword
+    def hasReleaseSigning = releaseKeystorePath != null && releaseStorePassword != null && file(releaseKeystorePath).exists()
+
+    // debug keystore 仅用于本机调试；CI 在缺少 release 密钥时自动生成。
     signingConfigs {
         debug {
             storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
@@ -24,12 +32,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storeType 'PKCS12'
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

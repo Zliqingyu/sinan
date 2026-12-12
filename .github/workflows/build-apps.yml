@@ -44,22 +44,57 @@ jobs:
           sdkmanager --version
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - name: Prepare debug keystore
+      - name: Prepare signing key
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -noprompt \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/sinan-release.keystore"
+            {
+              echo "SINAN_ANDROID_KEYSTORE=$RUNNER_TEMP/sinan-release.keystore"
+              echo "SINAN_ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "SINAN_ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS:-sinan}"
+              echo "SINAN_ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Android release keystore ready"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; building a debug-signed APK"
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkeypair -noprompt \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android -keypass android \
+                -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
           fi
       - run: npx cap sync android
-      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug --no-daemon
+      - name: Build APK
+        run: |
+          chmod +x android/gradlew
+          cd android
+          if [ "${{ steps.signing.outputs.mode }}" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/*.apk ../sinan-android.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/*.apk ../sinan-android.apk
+          fi
+      - name: Verify APK signature
+        if: steps.signing.outputs.mode == 'release'
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort | tail -1)
+          "$APKSIGNER" verify --print-certs sinan-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: sinan-android-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: sinan-android.apk
 
   android-smoke:
     needs: android
@@ -130,10 +165,36 @@ jobs:
       - run: node scripts/build-desktop.mjs
       - run: bun install
         working-directory: desktop
-      - run: npx electron-builder --publish never
+      - name: Build desktop app
+        shell: bash
         working-directory: desktop
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+          MACOS_CSC_LINK: ${{ secrets.MACOS_CSC_LINK }}
+          MACOS_CSC_KEY_PASSWORD: ${{ secrets.MACOS_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            export CSC_LINK="$WINDOWS_CSC_LINK"
+            export CSC_KEY_PASSWORD="$WINDOWS_CSC_KEY_PASSWORD"
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            export CSC_LINK="$MACOS_CSC_LINK"
+            export CSC_KEY_PASSWORD="$MACOS_CSC_KEY_PASSWORD"
+          fi
+          ARGS=(--publish never)
+          if [ -n "$CSC_LINK" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+            if [ "${{ matrix.os }}" = "macos-latest" ] && [ -n "$APPLE_ID" ]; then
+              ARGS+=(-c.mac.notarize=true)
+            fi
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            echo "::warning::No code-signing certificate configured for ${{ matrix.os }}; this installer will be unsigned."
+          fi
+          npx electron-builder "${ARGS[@]}"
       - name: Linux Electron shell smoke
         if: matrix.os == 'ubuntu-latest'
         run: |

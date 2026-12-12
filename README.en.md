@@ -62,9 +62,29 @@ Download the appropriate package from [GitHub Releases](https://github.com/Zliqi
 | iOS | Open the hub URL in Safari → Add to Home Screen (PWA) |
 | Any browser | Open the hub URL directly |
 
-Installers are unsigned; Windows/macOS may warn about an unknown developer. Verify `SHA256SUMS` after downloading.
+Windows and macOS installers are not platform-signed yet; the system may warn about an unknown developer. The Android APK is signed with the Sinan release key. Verify `SHA256SUMS` after downloading.
 
 The server requires **Node.js 22+**. Installers do not bundle a Node runtime.
+
+## Signing and verification
+
+- The Android APK is signed with the Sinan release key (RSA 4096 / SHA-256), not a debug key.
+- Every release includes `SHA256SUMS` and a detached `SHA256SUMS.asc` signature covering all assets.
+- Windows `.exe` and macOS `.pkg` / `.dmg` are not platform-code-signed yet; they are covered by the checksums above.
+
+GPG fingerprint:
+
+```text
+09E6 D65A 1D1E AAA7 8889  225E 4E25 FF4E FDC5 B03D
+```
+
+Public key: [docs/signing-key.asc](docs/signing-key.asc)
+
+```bash
+gpg --import docs/signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
 
 ## Three ways to connect
 

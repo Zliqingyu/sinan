@@ -25,6 +25,35 @@ with secrets removed.
 - Treat `SINAN_DATA_DIR` as sensitive: it contains SQLite, vault keys and signing keys
 - Keep backups encrypted and access-controlled
 
+## Release signing
+
+- The Android APK is signed with the Sinan release key (RSA 4096, SHA-256).
+  The private key is kept in the CI secret store and an offline backup; it is
+  never committed to the repository.
+- Every release asset is listed in `SHA256SUMS`, and `SHA256SUMS` is signed with
+  the Sinan release GPG key.
+
+GPG key fingerprint:
+
+```text
+09E6 D65A 1D1E AAA7 8889  225E 4E25 FF4E FDC5 B03D
+```
+
+Public key: [`docs/signing-key.asc`](docs/signing-key.asc)
+
+Verify a release:
+
+```bash
+gpg --import docs/signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+Windows `.exe` and macOS `.pkg` / `.dmg` packages are currently unsigned at the
+platform level; they are covered by the signed checksums above. If Windows and
+macOS code-signing certificates are configured as repository secrets, CI signs
+those packages automatically.
+
 ## Supported versions
 
 Security fixes target the latest published beta. Older beta builds may not receive fixes.

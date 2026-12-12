@@ -13,6 +13,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+      WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,6 +48,21 @@ jobs:
           $ver = node -p "require('./package.json').version"
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$ver scripts\installer-windows.iss
           "INSTALLER=artifacts/sinan-server-$ver-windows-x64-setup.exe" >> $env:GITHUB_ENV
+      - name: Sign installer
+        if: env.WINDOWS_CSC_LINK != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          if (Test-Path $env:WINDOWS_CSC_LINK) {
+            Copy-Item $env:WINDOWS_CSC_LINK $pfx
+          } else {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CSC_LINK))
+          }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CSC_KEY_PASSWORD `
+            /tr http://timestamp.digicert.com /td SHA256 $env:INSTALLER
+          & $signtool.FullName verify /pa /v $env:INSTALLER
       - name: Upload installer to release
         shell: pwsh
         env:
@@ -55,6 +73,12 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    env:
+      MACOS_INSTALLER_CSC_LINK: ${{ secrets.MACOS_INSTALLER_CSC_LINK }}
+      MACOS_INSTALLER_CSC_KEY_PASSWORD: ${{ secrets.MACOS_INSTALLER_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -71,6 +95,37 @@ jobs:
           cp release/sinan-server-*/start.sh release/sinan-server-*/install-service-macos.sh staging/
           cp -R release/sinan-server-*/dist staging/
           bash scripts/package-server-macos.sh
+      - name: Sign and notarize pkg
+        if: env.MACOS_INSTALLER_CSC_LINK != ''
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./package.json').version")
+          PKG="sinan-server-$VER-macos.pkg"
+          echo "$MACOS_INSTALLER_CSC_LINK" | base64 -d > "$RUNNER_TEMP/installer.p12"
+          security create-keychain -p actions sinan-sign.keychain
+          security set-keychain-settings -lut 21600 sinan-sign.keychain
+          security unlock-keychain -p actions sinan-sign.keychain
+          security import "$RUNNER_TEMP/installer.p12" -k sinan-sign.keychain \
+            -P "$MACOS_INSTALLER_CSC_KEY_PASSWORD" \
+            -T /usr/bin/productsign -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k actions sinan-sign.keychain >/dev/null
+          IDENTITY=$(security find-identity -v -p basic sinan-sign.keychain |
+            awk -F'"' '/Developer ID Installer/{print $2; exit}')
+          if [ -z "$IDENTITY" ]; then
+            echo "No Developer ID Installer identity found in the certificate"
+            exit 1
+          fi
+          productsign --sign "$IDENTITY" --keychain sinan-sign.keychain "$PKG" "$PKG.signed"
+          mv "$PKG.signed" "$PKG"
+          pkgutil --check-signature "$PKG"
+          if [ -n "$APPLE_ID" ]; then
+            xcrun notarytool submit "$PKG" --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
+            xcrun stapler staple "$PKG"
+          else
+            echo "::warning::APPLE_ID is not set; pkg is signed but not notarized"
+          fi
       - name: Upload installer to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
