@@ -1,4 +1,5 @@
 import net from 'node:net';
+import os from 'node:os';
 
 /** 只依赖 Node http 请求里用到的字段，方便单测。 */
 export type AutoAuthRequest = {
@@ -6,7 +7,14 @@ export type AutoAuthRequest = {
   headers: Record<string, string | string[] | undefined>;
 };
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+const HOSTNAME = os.hostname().toLowerCase();
+const LOOPBACK_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  HOSTNAME,
+  `${HOSTNAME}.local`,
+]);
 
 function header(req: AutoAuthRequest, name: string): string {
   const value = req.headers[name];
@@ -57,9 +65,27 @@ function originHostname(origin: string): string | null {
   }
 }
 
+function localAddresses(): Set<string> {
+  const addresses = new Set<string>();
+  for (const infos of Object.values(os.networkInterfaces())) {
+    for (const info of infos || []) {
+      if (info?.address) addresses.add(normalizeIp(info.address));
+    }
+  }
+  return addresses;
+}
+
+function isLocalAddress(ip: string): boolean {
+  return localAddresses().has(normalizeIp(ip));
+}
+
 function trustedHost(client: 'loopback' | 'tailscale', host: string): boolean {
   if (!host) return false;
-  if (client === 'loopback') return LOOPBACK_HOSTS.has(host);
+  if (client === 'loopback') {
+    // 本机用 127/localhost/主机名/本机网卡 IP 打开都算本机；
+    // 外部域名仍不放行，挡住 DNS rebinding。
+    return LOOPBACK_HOSTS.has(host) || localAddresses().has(host);
+  }
   return isTailscaleIp(host) || host.endsWith('.ts.net') || host.endsWith('.local');
 }
 
@@ -87,6 +113,10 @@ export function isTrustedAutoAuthRequest(req: AutoAuthRequest): boolean {
     } else {
       return false;
     }
+  } else if (isLocalAddress(direct)) {
+    // 本机浏览器通过自己的局域网 IP 打开时，来源就是这块网卡本身。
+    if (forwarded) return false;
+    client = 'loopback';
   } else if (isTailscaleIp(direct) && !forwarded) {
     client = 'tailscale';
   } else {

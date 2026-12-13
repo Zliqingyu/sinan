@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import { isTrustedAutoAuthRequest, type AutoAuthRequest } from '../server/autoAuth.ts';
 
 function req(remoteAddress: string, headers: Record<string, string>): AutoAuthRequest {
@@ -16,6 +17,29 @@ test('loopback with a loopback Host and Origin is trusted', () => {
   assert.equal(isTrustedAutoAuthRequest(req('::1', { host: '[::1]:8420' })), true);
   assert.equal(isTrustedAutoAuthRequest(req('::ffff:127.0.0.1', { host: 'localhost:8420' })), true);
   assert.equal(isTrustedAutoAuthRequest(req('127.0.0.1', { host: 'localhost:8420' })), true);
+});
+
+test('loopback opened via a local IP or hostname is still trusted', () => {
+  const localIp = Object.values(os.networkInterfaces())
+    .flat()
+    .find((info) => info && !info.internal && info.family === 'IPv4')?.address;
+  assert.ok(localIp);
+  assert.equal(
+    isTrustedAutoAuthRequest(
+      req('127.0.0.1', { host: `${localIp}:8420`, origin: `http://${localIp}:8420` }),
+    ),
+    true,
+  );
+  assert.equal(isTrustedAutoAuthRequest(req(localIp, { host: `${localIp}:8420` })), true);
+  assert.equal(
+    isTrustedAutoAuthRequest(
+      req('::1', {
+        host: `${os.hostname().toLowerCase()}.local:8420`,
+        origin: `http://${os.hostname().toLowerCase()}.local:8420`,
+      }),
+    ),
+    true,
+  );
 });
 
 test('loopback with a foreign Host or Origin is rejected', () => {

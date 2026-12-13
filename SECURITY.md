@@ -20,7 +20,7 @@ with secrets removed.
 - Set `SINAN_API_TOKEN` before exposing the hub outside localhost
 - Terminate HTTPS at a reverse proxy; do not expose plain HTTP to the internet
 - Without an API token, auto-login is restricted to loopback and Tailscale sources; do not rely on it for LAN or public exposure
-- The device code and verification code are admin-equivalent login credentials. Refresh the verification code if it may have leaked; existing sessions remain valid until they expire (12 hours)
+- The device code and verification code are admin-equivalent connection credentials. Refresh the verification code if it may have leaked; existing sessions remain valid until they expire (12 hours)
 - Keep the Host allowlist enabled; do not disable it to make a proxy work
 - Run the hub and target agents with least privilege
 - Treat `SINAN_DATA_DIR` as sensitive: it contains SQLite, vault keys and signing keys

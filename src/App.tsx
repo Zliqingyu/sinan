@@ -1159,7 +1159,7 @@ export default function App() {
                   className="rounded-lg px-4 py-2 text-[12px] cursor-pointer"
                   style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
                 >
-                  {en ? 'Use token' : '用 token 登录'}
+                  {en ? 'Use token' : '用 token 连接'}
                 </button>
               </form>
 

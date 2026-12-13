@@ -1,40 +1,46 @@
-# 司南 0.7.0-beta.17 发布说明
+# 司南 0.7.0-beta.18 发布说明
 
 发布日期：2026-12-12
-版本：`0.7.0-beta.17`
+版本：`0.7.0-beta.18`
+
+## beta.18 变更
+
+- 修复本机通过局域网 IP 或主机名打开 hub 时被误判为远程、弹出连接页的问题
+- 统一文案为「连接 / 免密进入」，明确这不是账号登录，也没有用户名密码
+- 版本号统一为 `0.7.0-beta.18`
 
 ## beta.17 变更
 
-- 修复登录限速把成功登录也计数的问题：现在只统计失败，登录成功立即清零，正常使用不会被自己的登录次数锁住
-- 登录页提示改为「设备页顶部或设置里的识别码/验证码」
+- 修复连接限速把成功连接也计数的问题：现在只统计失败，连接成功立即清零，正常使用不会被自己的连接次数锁住
+- 连接页提示改为「设备页顶部或设置里的识别码/验证码」
 - 版本号统一为 `0.7.0-beta.17`
 
 ## beta.16 变更
 
-- 未设置 `SINAN_API_TOKEN` 时，本机回环和 Tailscale 默认自动登录；服务器版本机首次打开也能直接进入
-- 设备页顶部新增本机识别码 / 验证码卡片，向日葵/ToDesk 式两码登录；设置页仍然保留
-- 设备码登录增加限速：同一 IP 连续错误 10 次后锁定 10 分钟
+- 未设置 `SINAN_API_TOKEN` 时，本机回环和 Tailscale 默认自动连接；服务器版本机首次打开也能直接进入
+- 设备页顶部新增本机识别码 / 验证码卡片，向日葵/ToDesk 式两码连接；设置页仍然保留
+- 设备码连接增加限速：同一 IP 连续错误 10 次后锁定 10 分钟
 - 版本号统一为 `0.7.0-beta.16`
 
 ## beta.15 变更
 
-- 改为向日葵/ToDesk 式登录：hub 显示本机识别码（固定）和验证码（可刷新），控制端输入两码直接登录
+- 改为向日葵/ToDesk 式连接：hub 显示本机识别码（固定）和验证码（可刷新），控制端输入两码直接连接
 - 不再需要设备申请、hub 批准，也不再由 hub 给客户端发码
-- 验证码刷新后旧码不能用于新登录；已登录会话最多 12 小时
+- 验证码刷新后旧码不能用于新连接；已连接会话最多 12 小时
 - 识别码和验证码保存在数据目录 `device-identity.json`（600）
 - 版本号统一为 `0.7.0-beta.15`
 
 ## beta.12 变更
 
-- 桌面版本机首次启动不再要求输入 hub API token：本机回环自动登录
-- 手机/其他电脑通过 Tailscale 访问桌面 hub 也自动登录，不需要 token
-- 自动登录只信任本机回环和 Tailscale 来源；局域网、反向代理和公网仍然需要 `SINAN_API_TOKEN`
+- 桌面版本机首次启动不再要求输入 hub API token：本机回环自动连接
+- 手机/其他电脑通过 Tailscale 访问桌面 hub 也自动连接，不需要 token
+- 自动连接只信任本机回环和 Tailscale 来源；局域网、反向代理和公网仍然需要 `SINAN_API_TOKEN`
 - 修复安装/测试 dry-run 会在 home 目录创建 `sinan-data`、`Library` 等目录的问题
 - 版本号统一为 `0.7.0-beta.12`
 
 ## beta.11 变更
 
-- Android 关闭 `allowBackup`，避免 hub 地址和登录 token 等应用数据进入系统/云备份
+- Android 关闭 `allowBackup`，避免 hub 地址和连接 token 等应用数据进入系统/云备份
 - Linux server tar 包内文件属主固定为 `root:root`
 - deb 包的 Maintainer 改为项目公开邮箱
 - 版本号统一为 `0.7.0-beta.11`
@@ -123,7 +129,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.17-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.18-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -131,17 +137,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.17-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.18-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.17-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.18-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.17-linux-x86_64.AppImage
-./sinan-0.7.0-beta.17-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.18-linux-x86_64.AppImage
+./sinan-0.7.0-beta.18-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -149,8 +155,8 @@ chmod +x sinan-0.7.0-beta.17-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.17-linux.tar.gz
-cd sinan-server-0.7.0-beta.17
+tar -xzf sinan-server-0.7.0-beta.18-linux.tar.gz
+cd sinan-server-0.7.0-beta.18
 ./start.sh
 ```
 
