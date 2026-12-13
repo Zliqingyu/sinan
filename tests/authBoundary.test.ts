@@ -72,12 +72,18 @@ async function withServer(
   }
 }
 
-test('auto admin login is unavailable without an explicit opt-in', async () => {
+test('loopback auto login works without an opt-in; APIs still need a token', async () => {
   await withServer({}, async (base) => {
     const auto = await fetch(`${base}/api/auth/auto`, { method: 'POST' });
-    assert.equal(auto.status, 404);
-    const machines = await fetch(`${base}/api/machines`);
-    assert.equal(machines.status, 401);
+    assert.equal(auto.status, 200);
+    const body = (await auto.json()) as { token?: string };
+    assert.ok(body.token);
+    const noToken = await fetch(`${base}/api/machines`);
+    assert.equal(noToken.status, 401);
+    const withToken = await fetch(`${base}/api/machines`, {
+      headers: { Authorization: `Bearer ${body.token}` },
+    });
+    assert.equal(withToken.status, 200);
   });
 });
 
@@ -184,6 +190,35 @@ test('device code + verification code log in like Sunlogin/ToDesk', async () => 
       }),
     });
     assert.equal(newLogin.status, 200);
+  });
+});
+
+test('device login is rate limited after repeated wrong codes', async () => {
+  await withServer({}, async (base) => {
+    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
+      token: string;
+    };
+    const identityRes = await fetch(`${base}/api/device-identity`, {
+      headers: { Authorization: `Bearer ${auto.token}` },
+    });
+    const { identity } = (await identityRes.json()) as {
+      identity: { verifyCode: string };
+    };
+
+    for (let i = 0; i < 10; i += 1) {
+      const res = await fetch(`${base}/api/auth/device-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
+      });
+      assert.equal(res.status, 401);
+    }
+    const limited = await fetch(`${base}/api/auth/device-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
+    });
+    assert.equal(limited.status, 429);
   });
 });
 

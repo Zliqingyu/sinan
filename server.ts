@@ -483,9 +483,9 @@ function apiTokenConfigured(): boolean {
   return Boolean((process.env.SINAN_API_TOKEN || '').trim());
 }
 
-/** 免密登录只用于明确开启的本地开发环境；配置长期令牌后一律关闭。 */
+/** 本机回环和 Tailscale 来源默认免密；配置长期令牌后关闭。 */
 function autoAuthAllowed(): boolean {
-  return !apiTokenConfigured() && (process.env.SINAN_ALLOW_AUTO_AUTH || '').trim() === '1';
+  return !apiTokenConfigured();
 }
 
 const deviceIdentity = new DeviceIdentityStore(getDataDir());

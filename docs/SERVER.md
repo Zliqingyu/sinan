@@ -87,7 +87,7 @@ WantedBy=default.target
 | `SINAN_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔；默认只允许 IP、localhost、`*.ts.net`、`*.local` |
 | `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（仅在明确知道风险时使用） |
 | `SINAN_API_TOKEN` | 给 MCP/脚本用的长期 Bearer token；设置后前端需在连接页输入该 token |
-| `SINAN_ALLOW_AUTO_AUTH=1` | 允许本机回环和 Tailscale 来源免密自动登录；局域网/公网仍需 token。桌面版默认开启，设置 `SINAN_API_TOKEN` 后无效 |
+| `SINAN_ALLOW_AUTO_AUTH=1` | 兼容保留；现在默认允许本机回环和 Tailscale 来源免密，设置 `SINAN_API_TOKEN` 后关闭 |
 | `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 

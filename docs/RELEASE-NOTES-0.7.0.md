@@ -1,7 +1,14 @@
-# 司南 0.7.0-beta.15 发布说明
+# 司南 0.7.0-beta.16 发布说明
 
 发布日期：2026-12-12
-版本：`0.7.0-beta.15`
+版本：`0.7.0-beta.16`
+
+## beta.16 变更
+
+- 未设置 `SINAN_API_TOKEN` 时，本机回环和 Tailscale 默认自动登录；服务器版本机首次打开也能直接进入
+- 设备页顶部新增本机识别码 / 验证码卡片，向日葵/ToDesk 式两码登录；设置页仍然保留
+- 设备码登录增加限速：同一 IP 连续错误 10 次后锁定 10 分钟
+- 版本号统一为 `0.7.0-beta.16`
 
 ## beta.15 变更
 
@@ -110,7 +117,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.15-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.16-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -118,17 +125,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.15-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.16-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.15-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.16-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.15-linux-x86_64.AppImage
-./sinan-0.7.0-beta.15-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.16-linux-x86_64.AppImage
+./sinan-0.7.0-beta.16-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -136,8 +143,8 @@ chmod +x sinan-0.7.0-beta.15-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.15-linux.tar.gz
-cd sinan-server-0.7.0-beta.15
+tar -xzf sinan-server-0.7.0-beta.16-linux.tar.gz
+cd sinan-server-0.7.0-beta.16
 ./start.sh
 ```
 

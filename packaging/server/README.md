@@ -56,7 +56,7 @@ start.cmd
 | `SINAN_TRUST_PROXY` | 反向代理不在 loopback 时设置 |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 不扫描 `~/.ssh/config` 和 Tailscale 设备 |
 | `SINAN_API_TOKEN` | 长期 Bearer token；设置后前端需输入该 token |
-| `SINAN_ALLOW_AUTO_AUTH=1` | 本机回环和 Tailscale 来源免密自动登录；局域网/公网仍需 token |
+| `SINAN_ALLOW_AUTO_AUTH=1` | 兼容保留；现在默认允许本机回环和 Tailscale 免密，局域网/公网仍需识别码或 token |
 
 完整列表见仓库 `docs/SERVER.md`。
 

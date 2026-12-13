@@ -48,6 +48,7 @@ import type {
 import { apiFetch, getAuthToken } from '../utils/apiClient';
 import { fetchUnlockStatus } from '../utils/deviceUnlock';
 import { DeviceUnlockDialog } from '../components/DeviceUnlockDialog';
+import { DeviceCodeCard } from '../components/DeviceCodeCard';
 import { MachinePanel } from './device/MachinePanel';
 import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
 import { AddDeviceView } from './device/AddDeviceView';
@@ -2707,6 +2708,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           </div>
         }
       />
+
+      <DeviceCodeCard en={en} onToast={onToast} />
 
       <BottomSheet
         open={machinesOpen}
