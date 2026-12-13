@@ -1165,8 +1165,8 @@ export default function App() {
 
               <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
                 {en
-                  ? 'Both codes are on the hub under Settings → Phone address.'
-                  : '识别码和验证码在 hub 的「设置 → 手机连接地址」里。'}
+                  ? 'Both codes are at the top of the hub Devices page or under Settings → Phone address.'
+                  : '识别码和验证码在 hub 的设备页顶部或「设置 → 手机连接地址」里。'}
               </div>
             </div>
           </div>

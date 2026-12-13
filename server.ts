@@ -528,28 +528,34 @@ app.post('/api/auth/auto', (req, res) => {
 });
 
 const loginAttempts = new Map<string, { count: number; reset: number }>();
-function loginRateLimited(ip: string): boolean {
+function loginBlocked(ip: string): boolean {
+  const current = loginAttempts.get(ip);
+  return Boolean(current && current.reset > Date.now() && current.count >= 10);
+}
+function recordLoginFailure(ip: string) {
   const now = Date.now();
   const current = loginAttempts.get(ip);
   if (!current || current.reset < now) {
     loginAttempts.set(ip, { count: 1, reset: now + 10 * 60_000 });
-    return false;
+  } else {
+    current.count += 1;
   }
-  current.count += 1;
-  return current.count > 10;
 }
 
 // 向日葵/ToDesk 式：控制端输入被控端显示的识别码 + 验证码，直接换会话。
+// 限速只统计失败，成功登录会清零，避免正常用户被自己的登录次数锁住。
 app.post('/api/auth/device-login', (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || '';
-  if (loginRateLimited(ip)) {
+  if (loginBlocked(ip)) {
     res.status(429).json({ error: '尝试过多，请 10 分钟后再试' });
     return;
   }
   if (!deviceIdentity.verify(String(req.body?.deviceCode || ''), String(req.body?.verifyCode || ''))) {
+    recordLoginFailure(ip);
     res.status(401).json({ error: '识别码或验证码不正确' });
     return;
   }
+  loginAttempts.delete(ip);
   res.json({ token: signSessionToken('admin') });
 });
 

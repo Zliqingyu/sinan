@@ -222,6 +222,44 @@ test('device login is rate limited after repeated wrong codes', async () => {
   });
 });
 
+test('a successful device login clears previous failures', async () => {
+  await withServer({}, async (base) => {
+    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
+      token: string;
+    };
+    const identityRes = await fetch(`${base}/api/device-identity`, {
+      headers: { Authorization: `Bearer ${auto.token}` },
+    });
+    const { identity } = (await identityRes.json()) as {
+      identity: { deviceCode: string; verifyCode: string };
+    };
+
+    for (let i = 0; i < 9; i += 1) {
+      const res = await fetch(`${base}/api/auth/device-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
+      });
+      assert.equal(res.status, 401);
+    }
+    const good = await fetch(`${base}/api/auth/device-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
+    });
+    assert.equal(good.status, 200);
+
+    for (let i = 0; i < 9; i += 1) {
+      const res = await fetch(`${base}/api/auth/device-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
+      });
+      assert.equal(res.status, 401);
+    }
+  });
+});
+
 test('the local hub machine cannot be purged', async () => {
   await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
     const auto = await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json() as {
