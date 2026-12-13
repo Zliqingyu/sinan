@@ -1,15 +1,14 @@
-# 司南 0.7.0-beta.13 发布说明
+# 司南 0.7.0-beta.14 发布说明
 
 发布日期：2026-12-12
-版本：`0.7.0-beta.13`
+版本：`0.7.0-beta.14`
 
-## beta.13 变更
+## beta.14 变更
 
-- 新增「设备接入码」：在设置 → 手机连接地址里，为每台手机/电脑单独生成一个码
-- 接入码可用于局域网、公网等远程登录；支持复制、轮换、吊销，吊销后该设备立即掉线
-- 登录页现在同时接受 API token 和接入码；Tailscale 内仍然自动登录，不需要建码
-- 接入码保存在 hub 数据目录（600），随数据目录一起备份
-- 版本号统一为 `0.7.0-beta.13`
+- 设备接入改为设备自己生成密钥并向 hub 申请，hub 只核对验证码并批准，不再由 hub 批量发码
+- 待批准设备显示名称、验证码、IP 和时间；批准后设备自动登录，无需手动复制密钥
+- 已批准设备可单独吊销，吊销立即生效；hub 只保存密钥的 SHA-256，不保存明文
+- 版本号统一为 `0.7.0-beta.14`
 
 ## beta.12 变更
 
@@ -110,7 +109,7 @@
 
 ### Android
 
-安装 `sinan-0.7.0-beta.13-android.apk`。首次打开填写 hub 地址：
+安装 `sinan-0.7.0-beta.14-android.apk`。首次打开填写 hub 地址：
 
 - 局域网：`http://<电脑 IP>:3000`
 - Tailscale：`http://<机器名>:3000`
@@ -118,17 +117,17 @@
 
 ### Windows 桌面
 
-运行 `sinan-0.7.0-beta.13-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+运行 `sinan-0.7.0-beta.14-windows-x64-setup.exe`。未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
 
 ### macOS 桌面
 
-打开 `sinan-0.7.0-beta.13-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
+打开 `sinan-0.7.0-beta.14-macos-universal.dmg`，把 Sinan 拖进 Applications。未签名，首次右键「打开」。
 
 ### Linux 桌面
 
 ```bash
-chmod +x sinan-0.7.0-beta.13-linux-x86_64.AppImage
-./sinan-0.7.0-beta.13-linux-x86_64.AppImage
+chmod +x sinan-0.7.0-beta.14-linux-x86_64.AppImage
+./sinan-0.7.0-beta.14-linux-x86_64.AppImage
 ```
 
 ### 服务器版（Linux / macOS / Windows）
@@ -136,8 +135,8 @@ chmod +x sinan-0.7.0-beta.13-linux-x86_64.AppImage
 需要 Node.js 22+，不包含 Node 运行时。
 
 ```bash
-tar -xzf sinan-server-0.7.0-beta.13-linux.tar.gz
-cd sinan-server-0.7.0-beta.13
+tar -xzf sinan-server-0.7.0-beta.14-linux.tar.gz
+cd sinan-server-0.7.0-beta.14
 ./start.sh
 ```
 

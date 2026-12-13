@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { trustedHost } from './server/hostGuard.ts';
 import { isTrustedAutoAuthRequest } from './server/autoAuth.ts';
-import { AccessCodeStore } from './server/accessCodes.ts';
+import { ClientAccessStore } from './server/clientAccess.ts';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -488,15 +488,15 @@ function autoAuthAllowed(): boolean {
   return !apiTokenConfigured() && (process.env.SINAN_ALLOW_AUTO_AUTH || '').trim() === '1';
 }
 
-const accessCodes = new AccessCodeStore(getDataDir());
+const clientAccess = new ClientAccessStore(getDataDir());
 
-/** API token、后台会话和每设备接入码都算已登录。 */
+/** API token、后台会话和已批准的设备密钥都算已登录。 */
 function verifyClientToken(token: string, ip = ''): boolean {
   if (!token) return false;
   if (matchesApiToken(token) || verifySessionToken(token)) return true;
-  const hit = accessCodes.verify(token);
+  const hit = clientAccess.verify(token);
   if (!hit) return false;
-  accessCodes.touch(hit.id, ip);
+  clientAccess.touch(hit.id, ip);
   return true;
 }
 
@@ -550,33 +550,72 @@ app.get('/api/agent/install.ps1', (req, res) => {
   res.send(buildInstallPs1(getRequestOrigin(req), safeCode));
 });
 
-/* ---------------- Protected Console API ---------------- */
+/* ---------------- Device client pairing (public) ---------------- */
+const pairAttempts = new Map<string, { count: number; reset: number }>();
+function pairRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const current = pairAttempts.get(ip);
+  if (!current || current.reset < now) {
+    pairAttempts.set(ip, { count: 1, reset: now + 10 * 60_000 });
+    return false;
+  }
+  current.count += 1;
+  return current.count > 20;
+}
 
-// 每个客户端设备一个接入码：手机、平板、另一台电脑各建一个，可单独吊销。
-app.get('/api/access-codes', requireAuth, (_req, res) => {
-  res.json({ codes: accessCodes.list() });
-});
-
-app.post('/api/access-codes', requireAuth, (req, res) => {
+// 设备自己生成密钥，只把 hash 和验证码发过来；hub 端永远不保存明文密钥。
+app.post('/api/client-pair/request', (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || '';
+  if (pairRateLimited(ip)) {
+    res.status(429).json({ error: '请求过多，请稍后再试' });
+    return;
+  }
   try {
-    const entry = accessCodes.create(req.body?.name);
-    res.status(201).json({ code: entry });
+    const request = clientAccess.createRequest({
+      deviceId: String(req.body?.deviceId || ''),
+      name: req.body?.name,
+      secret: String(req.body?.secret || ''),
+      code: String(req.body?.code || ''),
+      ip,
+    });
+    res.status(201).json({ request });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : '创建失败' });
+    res.status(400).json({ error: err instanceof Error ? err.message : '请求失败' });
   }
 });
 
-app.post('/api/access-codes/:id/rotate', requireAuth, (req, res) => {
-  const entry = accessCodes.rotate(String(req.params.id || ''));
-  if (!entry) {
+app.get('/api/client-pair/status/:id', (req, res) => {
+  res.json({ status: clientAccess.status(String(req.params.id || '')) });
+});
+
+/* ---------------- Protected Console API ---------------- */
+app.get('/api/client-pair/pending', requireAuth, (_req, res) => {
+  res.json({ requests: clientAccess.listPending() });
+});
+
+app.post('/api/client-pair/approve', requireAuth, (req, res) => {
+  const client = clientAccess.approve(String(req.body?.requestId || ''));
+  if (!client) {
     res.status(404).json({ error: 'Not found' });
     return;
   }
-  res.json({ code: entry });
+  res.json({ client });
 });
 
-app.delete('/api/access-codes/:id', requireAuth, (req, res) => {
-  if (!accessCodes.remove(String(req.params.id || ''))) {
+app.post('/api/client-pair/reject', requireAuth, (req, res) => {
+  if (!clientAccess.reject(String(req.body?.requestId || ''))) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/client-pair/clients', requireAuth, (_req, res) => {
+  res.json({ clients: clientAccess.listClients() });
+});
+
+app.delete('/api/client-pair/clients/:id', requireAuth, (req, res) => {
+  if (!clientAccess.revoke(String(req.params.id || ''))) {
     res.status(404).json({ error: 'Not found' });
     return;
   }

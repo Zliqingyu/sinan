@@ -118,36 +118,62 @@ test('opt-in auto login rejects a spoofed Host header', async () => {
   });
 });
 
-test('per-device access codes authenticate and can be revoked', async () => {
+test('device-generated keys are approved by the hub, then revocable', async () => {
   await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+    const secret = `sk_${'a'.repeat(43)}`;
+    const requestRes = await fetch(`${base}/api/client-pair/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'dev_test', name: '我的手机', secret, code: '123456' }),
+    });
+    assert.equal(requestRes.status, 201);
+    const request = (await requestRes.json()) as { request: { id: string; code: string } };
+    assert.equal(request.request.code, '123456');
+    assert.equal(
+      (await (await fetch(`${base}/api/client-pair/status/${request.request.id}`)).json() as { status: string })
+        .status,
+      'pending',
+    );
+
     const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
       token: string;
     };
-    const createdRes = await fetch(`${base}/api/access-codes`, {
+    const headers = { Authorization: `Bearer ${auto.token}`, 'Content-Type': 'application/json' };
+
+    const unauthenticated = await fetch(`${base}/api/client-pair/approve`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${auto.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '我的手机' }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: request.request.id }),
     });
-    assert.equal(createdRes.status, 201);
-    const created = (await createdRes.json()) as {
-      code: { id: string; name: string; code: string };
-    };
-    assert.equal(created.code.name, '我的手机');
-    assert.match(created.code.code, /^sn_/);
+    assert.equal(unauthenticated.status, 401);
+
+    const approve = await fetch(`${base}/api/client-pair/approve`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ requestId: request.request.id }),
+    });
+    assert.equal(approve.status, 200);
+    const approved = (await approve.json()) as { client: { id: string; name: string } };
+    assert.equal(approved.client.name, '我的手机');
+    assert.equal(
+      (await (await fetch(`${base}/api/client-pair/status/${request.request.id}`)).json() as { status: string })
+        .status,
+      'approved',
+    );
 
     const machines = await fetch(`${base}/api/machines`, {
-      headers: { Authorization: `Bearer ${created.code.code}` },
+      headers: { Authorization: `Bearer ${secret}` },
     });
     assert.equal(machines.status, 200);
 
-    const revoked = await fetch(`${base}/api/access-codes/${created.code.id}`, {
+    const revoked = await fetch(`${base}/api/client-pair/clients/${approved.client.id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${auto.token}` },
     });
     assert.equal(revoked.status, 200);
 
     const after = await fetch(`${base}/api/machines`, {
-      headers: { Authorization: `Bearer ${created.code.code}` },
+      headers: { Authorization: `Bearer ${secret}` },
     });
     assert.equal(after.status, 401);
   });
