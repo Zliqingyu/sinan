@@ -66,7 +66,7 @@ Windows and macOS installers are not platform-signed yet; the system may warn ab
 
 The server requires **Node.js 22+**. Installers do not bundle a Node runtime.
 
-The desktop app logs in automatically on first launch; no API token is needed. Phones and other computers also log in automatically over Tailscale. For LAN or public access, tap "Request access" on the device; the key is generated on the device, and the hub only approves it under Settings → Phone address → Device access. Devices can be revoked at any time.
+The desktop app logs in automatically on first launch; no API token is needed. Phones and other computers also log in automatically over Tailscale. For LAN or public access, read the device code and verification code on the hub under Settings → Phone address, then enter both on the device's login screen. The verification code can be refreshed at any time.
 
 ## Signing and verification
 

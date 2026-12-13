@@ -118,64 +118,72 @@ test('opt-in auto login rejects a spoofed Host header', async () => {
   });
 });
 
-test('device-generated keys are approved by the hub, then revocable', async () => {
+test('device code + verification code log in like Sunlogin/ToDesk', async () => {
   await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
-    const secret = `sk_${'a'.repeat(43)}`;
-    const requestRes = await fetch(`${base}/api/client-pair/request`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceId: 'dev_test', name: '我的手机', secret, code: '123456' }),
-    });
-    assert.equal(requestRes.status, 201);
-    const request = (await requestRes.json()) as { request: { id: string; code: string } };
-    assert.equal(request.request.code, '123456');
-    assert.equal(
-      (await (await fetch(`${base}/api/client-pair/status/${request.request.id}`)).json() as { status: string })
-        .status,
-      'pending',
-    );
-
     const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
       token: string;
     };
-    const headers = { Authorization: `Bearer ${auto.token}`, 'Content-Type': 'application/json' };
+    const authHeaders = { Authorization: `Bearer ${auto.token}` };
 
-    const unauthenticated = await fetch(`${base}/api/client-pair/approve`, {
+    const unauth = await fetch(`${base}/api/device-identity`);
+    assert.equal(unauth.status, 401);
+
+    const identityRes = await fetch(`${base}/api/device-identity`, { headers: authHeaders });
+    assert.equal(identityRes.status, 200);
+    const { identity } = (await identityRes.json()) as {
+      identity: { deviceCode: string; verifyCode: string; deviceCodeDisplay: string };
+    };
+    assert.match(identity.deviceCode, /^\d{9}$/);
+    assert.match(identity.verifyCode, /^[A-HJ-NP-Z2-9]{6}$/);
+    assert.match(identity.deviceCodeDisplay, /^\d{3} \d{3} \d{3}$/);
+
+    const login = await fetch(`${base}/api/auth/device-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId: request.request.id }),
+      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
     });
-    assert.equal(unauthenticated.status, 401);
-
-    const approve = await fetch(`${base}/api/client-pair/approve`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ requestId: request.request.id }),
-    });
-    assert.equal(approve.status, 200);
-    const approved = (await approve.json()) as { client: { id: string; name: string } };
-    assert.equal(approved.client.name, '我的手机');
-    assert.equal(
-      (await (await fetch(`${base}/api/client-pair/status/${request.request.id}`)).json() as { status: string })
-        .status,
-      'approved',
-    );
-
+    assert.equal(login.status, 200);
+    const { token } = (await login.json()) as { token: string };
+    assert.ok(token);
     const machines = await fetch(`${base}/api/machines`, {
-      headers: { Authorization: `Bearer ${secret}` },
+      headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(machines.status, 200);
 
-    const revoked = await fetch(`${base}/api/client-pair/clients/${approved.client.id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auto.token}` },
+    const wrong = await fetch(`${base}/api/auth/device-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: 'AAAAAA' }),
     });
-    assert.equal(revoked.status, 200);
+    assert.equal(wrong.status, 401);
 
-    const after = await fetch(`${base}/api/machines`, {
-      headers: { Authorization: `Bearer ${secret}` },
+    const refreshedRes = await fetch(`${base}/api/device-identity/refresh`, {
+      method: 'POST',
+      headers: authHeaders,
     });
-    assert.equal(after.status, 401);
+    assert.equal(refreshedRes.status, 200);
+    const refreshed = (await refreshedRes.json()) as {
+      identity: { deviceCode: string; verifyCode: string };
+    };
+    assert.equal(refreshed.identity.deviceCode, identity.deviceCode);
+    assert.notEqual(refreshed.identity.verifyCode, identity.verifyCode);
+
+    const oldLogin = await fetch(`${base}/api/auth/device-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
+    });
+    assert.equal(oldLogin.status, 401);
+
+    const newLogin = await fetch(`${base}/api/auth/device-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceCode: refreshed.identity.deviceCode,
+        verifyCode: refreshed.identity.verifyCode,
+      }),
+    });
+    assert.equal(newLogin.status, 200);
   });
 });
 

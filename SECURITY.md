@@ -20,7 +20,7 @@ with secrets removed.
 - Set `SINAN_API_TOKEN` before exposing the hub outside localhost
 - Terminate HTTPS at a reverse proxy; do not expose plain HTTP to the internet
 - Auto-login is restricted to loopback and Tailscale sources; do not rely on it for LAN or public exposure
-- Approved device keys are admin-equivalent bearer tokens. Keys are generated on the device; the hub stores only their SHA-256 hashes. Revoke any device that is lost or may have leaked
+- The device code and verification code are admin-equivalent login credentials. Refresh the verification code if it may have leaked; existing sessions remain valid until they expire (12 hours)
 - Keep the Host allowlist enabled; do not disable it to make a proxy work
 - Run the hub and target agents with least privilege
 - Treat `SINAN_DATA_DIR` as sensitive: it contains SQLite, vault keys and signing keys

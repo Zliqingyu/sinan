@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { trustedHost } from './server/hostGuard.ts';
 import { isTrustedAutoAuthRequest } from './server/autoAuth.ts';
-import { ClientAccessStore } from './server/clientAccess.ts';
+import { DeviceIdentityStore, displayDeviceIdentity } from './server/deviceIdentity.ts';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -241,7 +241,7 @@ app.set(
 );
 // 公开 JSON 端点不需要 32MB body；在解析前挡住超大请求
 app.use((req, res, next) => {
-  const publicJson = req.path === '/api/auth/auto';
+  const publicJson = req.path === '/api/auth/auto' || req.path === '/api/auth/device-login';
   const length = Number(req.headers['content-length'] || 0);
   if (publicJson && Number.isFinite(length) && length > 16 * 1024) {
     res.status(413).json({ error: 'Payload too large' });
@@ -488,22 +488,18 @@ function autoAuthAllowed(): boolean {
   return !apiTokenConfigured() && (process.env.SINAN_ALLOW_AUTO_AUTH || '').trim() === '1';
 }
 
-const clientAccess = new ClientAccessStore(getDataDir());
+const deviceIdentity = new DeviceIdentityStore(getDataDir());
 
-/** API token、后台会话和已批准的设备密钥都算已登录。 */
-function verifyClientToken(token: string, ip = ''): boolean {
+/** API token 或已签发的后台会话都算已登录。 */
+function verifyClientToken(token: string): boolean {
   if (!token) return false;
-  if (matchesApiToken(token) || verifySessionToken(token)) return true;
-  const hit = clientAccess.verify(token);
-  if (!hit) return false;
-  clientAccess.touch(hit.id, ip);
-  return true;
+  return matchesApiToken(token) || Boolean(verifySessionToken(token));
 }
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (verifyClientToken(token, req.ip || req.socket.remoteAddress || '')) {
+  if (verifyClientToken(token)) {
     next();
     return;
   }
@@ -531,6 +527,32 @@ app.post('/api/auth/auto', (req, res) => {
   res.json({ token: signSessionToken('admin'), testMode: true });
 });
 
+const loginAttempts = new Map<string, { count: number; reset: number }>();
+function loginRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const current = loginAttempts.get(ip);
+  if (!current || current.reset < now) {
+    loginAttempts.set(ip, { count: 1, reset: now + 10 * 60_000 });
+    return false;
+  }
+  current.count += 1;
+  return current.count > 10;
+}
+
+// 向日葵/ToDesk 式：控制端输入被控端显示的识别码 + 验证码，直接换会话。
+app.post('/api/auth/device-login', (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || '';
+  if (loginRateLimited(ip)) {
+    res.status(429).json({ error: '尝试过多，请 10 分钟后再试' });
+    return;
+  }
+  if (!deviceIdentity.verify(String(req.body?.deviceCode || ''), String(req.body?.verifyCode || ''))) {
+    res.status(401).json({ error: '识别码或验证码不正确' });
+    return;
+  }
+  res.json({ token: signSessionToken('admin') });
+});
+
 app.get('/api/agent/agent.mjs', (_req, res) => {
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.send(buildAgentMjsScript());
@@ -550,76 +572,13 @@ app.get('/api/agent/install.ps1', (req, res) => {
   res.send(buildInstallPs1(getRequestOrigin(req), safeCode));
 });
 
-/* ---------------- Device client pairing (public) ---------------- */
-const pairAttempts = new Map<string, { count: number; reset: number }>();
-function pairRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const current = pairAttempts.get(ip);
-  if (!current || current.reset < now) {
-    pairAttempts.set(ip, { count: 1, reset: now + 10 * 60_000 });
-    return false;
-  }
-  current.count += 1;
-  return current.count > 20;
-}
-
-// 设备自己生成密钥，只把 hash 和验证码发过来；hub 端永远不保存明文密钥。
-app.post('/api/client-pair/request', (req, res) => {
-  const ip = req.ip || req.socket.remoteAddress || '';
-  if (pairRateLimited(ip)) {
-    res.status(429).json({ error: '请求过多，请稍后再试' });
-    return;
-  }
-  try {
-    const request = clientAccess.createRequest({
-      deviceId: String(req.body?.deviceId || ''),
-      name: req.body?.name,
-      secret: String(req.body?.secret || ''),
-      code: String(req.body?.code || ''),
-      ip,
-    });
-    res.status(201).json({ request });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : '请求失败' });
-  }
-});
-
-app.get('/api/client-pair/status/:id', (req, res) => {
-  res.json({ status: clientAccess.status(String(req.params.id || '')) });
-});
-
 /* ---------------- Protected Console API ---------------- */
-app.get('/api/client-pair/pending', requireAuth, (_req, res) => {
-  res.json({ requests: clientAccess.listPending() });
+app.get('/api/device-identity', requireAuth, (_req, res) => {
+  res.json({ identity: displayDeviceIdentity(deviceIdentity.get()) });
 });
 
-app.post('/api/client-pair/approve', requireAuth, (req, res) => {
-  const client = clientAccess.approve(String(req.body?.requestId || ''));
-  if (!client) {
-    res.status(404).json({ error: 'Not found' });
-    return;
-  }
-  res.json({ client });
-});
-
-app.post('/api/client-pair/reject', requireAuth, (req, res) => {
-  if (!clientAccess.reject(String(req.body?.requestId || ''))) {
-    res.status(404).json({ error: 'Not found' });
-    return;
-  }
-  res.json({ ok: true });
-});
-
-app.get('/api/client-pair/clients', requireAuth, (_req, res) => {
-  res.json({ clients: clientAccess.listClients() });
-});
-
-app.delete('/api/client-pair/clients/:id', requireAuth, (req, res) => {
-  if (!clientAccess.revoke(String(req.params.id || ''))) {
-    res.status(404).json({ error: 'Not found' });
-    return;
-  }
-  res.json({ ok: true });
+app.post('/api/device-identity/refresh', requireAuth, (_req, res) => {
+  res.json({ identity: displayDeviceIdentity(deviceIdentity.refresh()) });
 });
 
 // 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
@@ -2902,7 +2861,7 @@ async function startServer() {
           if (authed) return;
           try {
             const msg = JSON.parse(raw.toString('utf8')) as { type?: string; token?: string };
-            if (msg.type === 'auth' && msg.token && verifyClientToken(msg.token, String(req.socket.remoteAddress || ''))) {
+            if (msg.type === 'auth' && msg.token && verifyClientToken(msg.token)) {
               authed = true;
               clearTimeout(authTimer);
               clientSockets.add(ws);
@@ -2936,7 +2895,7 @@ async function startServer() {
               cols?: number;
               rows?: number;
             };
-            if (msg.type !== 'auth' || !msg.token || !verifyClientToken(msg.token, String(req.socket.remoteAddress || '')) || !msg.deviceId) {
+            if (msg.type !== 'auth' || !msg.token || !verifyClientToken(msg.token) || !msg.deviceId) {
               ws.send(JSON.stringify({ type: 'ssh:error', message: 'Unauthorized' }));
               ws.close(4003, 'Unauthorized');
               return;

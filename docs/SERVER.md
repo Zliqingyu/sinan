@@ -91,7 +91,7 @@ WantedBy=default.target
 | `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 
-登录页可以填 `SINAN_API_TOKEN`（给 MCP/脚本用），也可以点「请求接入」：密钥由设备自己生成，hub 只保存 SHA-256；管理员在 设置 → 手机连接地址 → 设备接入 里核对验证码并批准，之后可随时吊销该设备。
+登录页可以填 `SINAN_API_TOKEN`（给 MCP/脚本用），也可以输入本机识别码 + 验证码（向日葵/ToDesk 式）。这两个码在 设置 → 手机连接地址 里显示；验证码可刷新，刷新后旧码不能用于新登录。
 
 服务器包可以解压到任意目录。在该目录运行 `./install-service.sh`，脚本会按自身位置生成 systemd unit，并把该目录下的 `server.env`（没有时退回 `.env`）作为环境文件；令牌只需写在 env 文件里，不要写进 unit。
 

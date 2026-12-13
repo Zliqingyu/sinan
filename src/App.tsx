@@ -46,16 +46,6 @@ import {
 } from './utils/apiClient';
 import { migrateLegacyToken } from './utils/tokenScope';
 import {
-  buildSecret,
-  buildSixDigitCode,
-  clearPendingPair,
-  getDeviceId,
-  guessDeviceName,
-  loadPendingPair,
-  savePendingPair,
-  type PendingPair,
-} from './utils/clientPairing';
-import {
   applyMemoryProposalApi,
   fetchMemoryOverview,
   rejectMemoryProposalApi,
@@ -111,10 +101,10 @@ export default function App() {
   const [hubReady, setHubReady] = useState<boolean>(() => !needsHubSetup());
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
   const [tokenInput, setTokenInput] = useState('');
-  const [pairRequest, setPairRequest] = useState<PendingPair | null>(null);
-  const [pairName, setPairName] = useState(() => guessDeviceName());
-  const [pairBusy, setPairBusy] = useState(false);
-  const [pairError, setPairError] = useState('');
+  const [deviceCodeInput, setDeviceCodeInput] = useState('');
+  const [verifyCodeInput, setVerifyCodeInput] = useState('');
+  const [deviceLoginBusy, setDeviceLoginBusy] = useState(false);
+  const [deviceLoginError, setDeviceLoginError] = useState('');
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
   const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('agents');
@@ -265,77 +255,50 @@ export default function App() {
     };
   }, []);
 
-  /* ---------------- Device pairing ---------------- */
-  useEffect(() => {
-    if (authPhase === 'locked') setPairRequest(loadPendingPair());
-  }, [authPhase]);
-
-  useEffect(() => {
-    if (!pairRequest) return;
-    let alive = true;
-    const poll = async () => {
-      try {
-        const res = await fetch(apiUrl(`/api/client-pair/status/${pairRequest.requestId}`));
-        if (!res.ok) return;
-        const data = (await res.json()) as { status?: string };
-        if (!alive) return;
-        if (data.status === 'approved') {
-          localStorage.setItem(tokenKey(), pairRequest.secret);
-          setAuthToken(pairRequest.secret);
-          clearPendingPair();
-          setPairRequest(null);
-          setPairError('');
-          setAuthPhase('ready');
-        } else if (data.status === 'unknown') {
-          clearPendingPair();
-          setPairRequest(null);
-          setPairError(en ? 'Request expired; try again.' : '申请已过期，请重新发起。');
-        }
-      } catch {
-        // hub 暂时不可达时继续轮询
-      }
-    };
-    void poll();
-    const timer = window.setInterval(poll, 2000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [pairRequest, en]);
-
-  const requestDeviceAccess = async () => {
-    if (pairBusy) return;
-    setPairBusy(true);
-    setPairError('');
+  /* ---------------- Device-code login (Sunlogin style) ---------------- */
+  const loginWithDeviceCode = async () => {
+    if (deviceLoginBusy) return;
+    const deviceCode = deviceCodeInput.replace(/\D/g, '');
+    const verifyCode = verifyCodeInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (deviceCode.length !== 9 || verifyCode.length !== 6) {
+      setDeviceLoginError(
+        en
+          ? 'Enter the 9-digit device code and 6-character verification code.'
+          : '请输入 9 位识别码和 6 位验证码。',
+      );
+      return;
+    }
+    setDeviceLoginBusy(true);
+    setDeviceLoginError('');
     try {
-      const secret = buildSecret();
-      const code = buildSixDigitCode();
-      const name = pairName.trim() || guessDeviceName();
-      const res = await fetch(apiUrl('/api/client-pair/request'), {
+      const res = await fetch(apiUrl('/api/auth/device-login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId: getDeviceId(), name, secret, code }),
+        body: JSON.stringify({ deviceCode, verifyCode }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        request?: { id?: string };
-        error?: string;
-      };
-      if (!res.ok || !data.request?.id) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        throw new Error(
+          data.error ||
+            (res.status === 429
+              ? en
+                ? 'Too many attempts; try again later.'
+                : '尝试过多，请稍后再试。'
+              : en
+                ? 'Wrong device code or verification code.'
+                : '识别码或验证码不正确。'),
+        );
       }
-      const pending: PendingPair = {
-        requestId: data.request.id,
-        secret,
-        code,
-        name,
-        createdAt: Date.now(),
-      };
-      savePendingPair(pending);
-      setPairRequest(pending);
+      localStorage.setItem(tokenKey(), data.token);
+      setAuthToken(data.token);
+      setDeviceCodeInput('');
+      setVerifyCodeInput('');
+      setDeviceLoginError('');
+      setAuthPhase('ready');
     } catch (err) {
-      setPairError(err instanceof Error ? err.message : 'failed');
+      setDeviceLoginError(err instanceof Error ? err.message : 'failed');
     } finally {
-      setPairBusy(false);
+      setDeviceLoginBusy(false);
     }
   };
 
@@ -1109,8 +1072,70 @@ export default function App() {
         {authPhase === 'locked' && (
           <div className="flex-1 grid place-items-center p-6">
             <div className="w-full max-w-sm flex flex-col gap-4">
+              <div className="text-center">
+                <div className="text-[15px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Connect to this device' : '连接这台设备'}
+                </div>
+                <div className="text-[11px] mt-0.5" style={{ color: 'var(--fg-3)' }}>
+                  {en
+                    ? 'Enter the device code and verification code shown on the hub.'
+                    : '输入 hub 上显示的本机识别码和验证码。'}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Device code' : '本机识别码'}
+                </div>
+                <input
+                  value={deviceCodeInput}
+                  onChange={(event) => setDeviceCodeInput(event.target.value.replace(/[^0-9 ]/g, '').slice(0, 11))}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="123 456 789"
+                  className="w-full rounded-lg border px-3 py-2 text-[17px] font-mono-tabular text-center tracking-[0.15em]"
+                  style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
+                />
+                <div className="text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Verification code' : '验证码'}
+                </div>
+                <input
+                  value={verifyCodeInput}
+                  onChange={(event) =>
+                    setVerifyCodeInput(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void loginWithDeviceCode();
+                  }}
+                  autoComplete="off"
+                  placeholder="ABC123"
+                  className="w-full rounded-lg border px-3 py-2 text-[17px] font-mono-tabular text-center tracking-[0.25em]"
+                  style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
+                />
+                <button
+                  type="button"
+                  disabled={deviceLoginBusy}
+                  onClick={() => void loginWithDeviceCode()}
+                  className="rounded-lg px-4 py-2 text-[13px] cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--accent)', color: 'var(--bg)' }}
+                >
+                  {deviceLoginBusy ? '…' : en ? 'Connect' : '连接'}
+                </button>
+                {deviceLoginError && (
+                  <div className="text-[11px]" style={{ color: 'var(--danger, #e5484d)' }}>
+                    {deviceLoginError}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
+                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
+                API token
+                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
+              </div>
+
               <form
-                className="flex flex-col gap-3"
+                className="flex flex-col gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const token = tokenInput.trim();
@@ -1121,99 +1146,28 @@ export default function App() {
                   setAuthPhase('ready');
                 }}
               >
-                <div className="text-[13px]" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'API token (for MCP / scripts)' : 'API token（给 MCP / 脚本用）'}
-                </div>
                 <input
                   type="password"
                   value={tokenInput}
                   onChange={(event) => setTokenInput(event.target.value)}
-                  placeholder="API token"
-                  className="w-full rounded-lg border px-3 py-2 text-[13px]"
+                  placeholder={en ? 'API token (for MCP / scripts)' : 'API token（给 MCP / 脚本用）'}
+                  className="w-full rounded-lg border px-3 py-2 text-[12px]"
                   style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
                 />
                 <button
                   type="submit"
-                  className="rounded-lg px-4 py-2 text-[13px] cursor-pointer"
-                  style={{ background: 'var(--accent)', color: 'var(--bg)' }}
+                  className="rounded-lg px-4 py-2 text-[12px] cursor-pointer"
+                  style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
                 >
-                  {en ? 'Connect' : '连接'}
+                  {en ? 'Use token' : '用 token 登录'}
                 </button>
               </form>
 
-              <div className="flex items-center gap-3 text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
-                {en ? 'or' : '或'}
-                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
+              <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
+                {en
+                  ? 'Both codes are on the hub under Settings → Phone address.'
+                  : '识别码和验证码在 hub 的「设置 → 手机连接地址」里。'}
               </div>
-
-              {pairRequest ? (
-                <div
-                  className="rounded-xl border p-4 text-center flex flex-col gap-2"
-                  style={{ borderColor: 'var(--accent)', background: 'var(--accent-weak)' }}
-                >
-                  <div className="text-[13px]" style={{ color: 'var(--fg)' }}>
-                    {en ? 'Approve this device on the hub' : '在 hub 上批准这台设备'}
-                  </div>
-                  <div
-                    className="font-mono-tabular text-[30px] font-bold tracking-[0.3em]"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {pairRequest.code}
-                  </div>
-                  <div className="text-[11px]" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'Settings → Phone address → Device access' : '设置 → 手机连接地址 → 设备接入'}
-                  </div>
-                  <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                    {en ? 'Waiting for approval…' : '等待 hub 批准…'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearPendingPair();
-                      setPairRequest(null);
-                      setPairError('');
-                    }}
-                    className="text-[11px] underline cursor-pointer"
-                    style={{ color: 'var(--fg-3)' }}
-                  >
-                    {en ? 'Cancel' : '取消'}
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <div className="text-[13px]" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'This device is not paired yet' : '这台设备还没有接入'}
-                  </div>
-                  <input
-                    value={pairName}
-                    onChange={(event) => setPairName(event.target.value)}
-                    placeholder={en ? 'Device name' : '设备名称'}
-                    maxLength={60}
-                    className="w-full rounded-lg border px-3 py-2 text-[13px]"
-                    style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
-                  />
-                  <button
-                    type="button"
-                    disabled={pairBusy}
-                    onClick={() => void requestDeviceAccess()}
-                    className="rounded-lg px-4 py-2 text-[13px] cursor-pointer disabled:opacity-40"
-                    style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
-                  >
-                    {pairBusy ? '…' : en ? 'Request access' : '请求接入'}
-                  </button>
-                  <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                    {en
-                      ? 'The device generates its own key; the hub only approves.'
-                      : '密钥由这台设备自己生成，hub 只负责批准。'}
-                  </div>
-                  {pairError && (
-                    <div className="text-[11px]" style={{ color: 'var(--danger, #e5484d)' }}>
-                      {pairError}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           </div>
         )}
