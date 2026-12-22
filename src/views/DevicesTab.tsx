@@ -817,7 +817,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               </dd>
               <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Latency' : '往返延迟'}</dt>
               <dd className="m-0 text-right font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {off ? '—' : `${dev.latency} ms`}
+                {off || dev.latency == null ? '—' : `${dev.latency} ms`}
               </dd>
               <dt style={{ color: 'var(--fg-2)' }}>{en ? 'Agent Ver' : 'Agent 版本'}</dt>
               <dd className="m-0 text-right font-mono-tabular" style={{ color: 'var(--fg)' }}>
@@ -3008,7 +3008,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     className="px-2 py-0.5 rounded-md font-mono-tabular text-[11px] font-semibold shrink-0"
                     style={{ background: chStyle.bg, color: chStyle.fg }}
                   >
-                    {off ? (en ? 'Offline' : '离线') : `${chLabel(lang, d.channel)} · ${d.latency}ms`}
+                    {off
+                      ? (en ? 'Offline' : '离线')
+                      : d.latency == null
+                        ? chLabel(lang, d.channel)
+                        : `${chLabel(lang, d.channel)} · ${d.latency}ms`}
                   </span>
                   <span className="flex-1" />
                   <SignalBars status={d.status} latency={d.latency} lang={lang} />
