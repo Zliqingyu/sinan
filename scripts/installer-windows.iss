@@ -4,7 +4,7 @@
 
 #define AppName "Sinan Server"
 #ifndef AppVersion
-  #define AppVersion "0.7.0-beta.8"
+  #define AppVersion "0.7.0-beta.19"
 #endif
 
 [Setup]
