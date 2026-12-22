@@ -1,6 +1,7 @@
 // 司南桌面版：Electron 只做壳，hub 仍是原来的 server（打包成 server.cjs），
 // 数据放在系统用户目录，界面走 http://127.0.0.1:<port> 同源加载。
-const { app, BrowserWindow, Menu, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell, nativeTheme } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
@@ -10,9 +11,13 @@ const isDev = !app.isPackaged;
 const resDir = isDev ? path.join(__dirname, 'build') : process.resourcesPath;
 const serverEntry = path.join(resDir, 'server.cjs');
 const distDir = path.join(resDir, 'dist');
+const trayIconPath = isDev ? path.join(__dirname, 'icon.png') : path.join(process.resourcesPath, 'icon.png');
 
 let hub = null;
 let win = null;
+let tray = null;
+let quitting = false;
+let startHidden = false;
 
 function canListen(port) {
   return new Promise((resolve) => {
@@ -163,6 +168,7 @@ async function createWindow(port) {
     minWidth: 900,
     minHeight: 600,
     title: '司南',
+    show: false,
     backgroundColor: '#0b0f14',
     autoHideMenuBar: true,
     webPreferences: {
@@ -175,26 +181,92 @@ async function createWindow(port) {
     if (/^https?:/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // 关窗口只收进托盘：hub 和内置 Agent 继续在后台常驻，远程侧不掉线。
+  win.on('close', (event) => {
+    if (!quitting && tray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   await win.loadURL(`http://127.0.0.1:${port}/`);
+  if (!startHidden) win.show();
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
+function createTray() {
+  try {
+    const image = nativeImage.createFromPath(trayIconPath);
+    if (image.isEmpty()) return;
+    tray = new Tray(process.platform === 'win32' ? image : image.resize({ width: 32, height: 32 }));
+    tray.setToolTip('司南 Sinan');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: '打开司南', click: () => showWindow() },
+        { type: 'separator' },
+        {
+          label: '退出司南',
+          click: () => {
+            quitting = true;
+            app.quit();
+          },
+        },
+      ]),
+    );
+    tray.on('click', () => showWindow());
+    tray.on('double-click', () => showWindow());
+  } catch {
+    tray = null;
+  }
+}
+
+/** 安装后登录自启（静默进托盘），不用每次手动打开。 */
+function setupAutoStart() {
+  if (!app.isPackaged) return;
+  try {
+    if (process.platform === 'win32') {
+      app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: ['--hidden'] });
+    } else if (process.platform === 'darwin') {
+      app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true });
+    } else {
+      const target = process.env.APPIMAGE || process.execPath;
+      const dir = path.join(app.getPath('home'), '.config', 'autostart');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'sinan.desktop'),
+        `[Desktop Entry]\nType=Application\nName=司南 Sinan\nExec="${target}" --hidden\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`,
+      );
+    }
+  } catch {
+    // 自启注册失败不影响本次运行
+  }
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+  startHidden =
+    process.argv.includes('--hidden') ||
+    Boolean(process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
+  app.on('second-instance', (_event, commandLine) => {
+    if (!Array.isArray(commandLine) || !commandLine.includes('--hidden')) showWindow();
   });
 
   app.whenReady().then(async () => {
+    if (process.platform === 'win32') app.setAppUserModelId('app.sinan.desktop');
     nativeTheme.themeSource = 'dark';
     Menu.setApplicationMenu(null);
     ensureWindowsFirewall();
+    setupAutoStart();
     try {
       const port = await startHub();
       await createWindow(port);
+      createTray();
     } catch (err) {
       const { dialog } = require('electron');
       dialog.showErrorBox('司南启动失败', String(err && err.stack ? err.stack : err));
@@ -202,8 +274,20 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.on('window-all-closed', () => app.quit());
+  // 有托盘时关掉窗口也不退出；没有托盘（如无桌面环境）才按旧行为退出。
+  app.on('window-all-closed', () => {
+    if (!tray) app.quit();
+  });
   app.on('before-quit', () => {
+    quitting = true;
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {
+        // ignore
+      }
+      tray = null;
+    }
     if (hub) {
       hub.kill();
       hub = null;

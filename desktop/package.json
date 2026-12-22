@@ -37,6 +37,10 @@
       {
         "from": "build/dist",
         "to": "dist"
+      },
+      {
+        "from": "icon.png",
+        "to": "icon.png"
       }
     ],
     "win": {
