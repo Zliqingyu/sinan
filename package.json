@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Zliqingyu/sinan-pub.git"
+    "url": "https://github.com/Zliqingyu/sinan.git"
   },
   "type": "module",
   "engines": {

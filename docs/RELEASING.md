@@ -68,7 +68,7 @@ server installers (`.deb`, `.pkg`, Windows `.exe`) are uploaded by
 ```bash
 # 1. Download all assets into a clean directory
 mkdir -p /tmp/sinan-release && cd /tmp/sinan-release
-gh release download vX.Y.Z -R Zliqingyu/sinan-pub
+gh release download vX.Y.Z -R Zliqingyu/sinan
 
 # 2. Recompute checksums over every asset and sign them
 GNUPGHOME=~/sinan-home/signing/gnupg \
@@ -78,7 +78,7 @@ bash scripts/finalize-release.sh /tmp/sinan-release
 
 # 3. Upload the checksums and signature
 gh release upload vX.Y.Z /tmp/sinan-release/SHA256SUMS \
-  /tmp/sinan-release/SHA256SUMS.asc -R Zliqingyu/sinan-pub --clobber
+  /tmp/sinan-release/SHA256SUMS.asc -R Zliqingyu/sinan --clobber
 ```
 
 Verify the result:

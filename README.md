@@ -52,7 +52,7 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Zliqingyu/sinan-pub/releases) 下载对应包。
+从 [GitHub Releases](https://github.com/Zliqingyu/sinan/releases) 下载对应包。
 
 | 平台 | 入口 |
 |---|---|
