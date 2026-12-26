@@ -413,6 +413,7 @@ export type DetailSection = 'over' | 'agents' | 'sessions' | 'files' | 'sec' | '
 export type RouteState =
   | { tab: 'devices'; view: 'list' }
   | { tab: 'devices'; view: 'add' }
+  | { tab: 'devices'; view: 'connect' }
   | { tab: 'devices'; view: 'detail'; id: string; section?: DetailSection }
   | { tab: 'devices'; view: 'term'; id: string }
   | { tab: 'sinan'; view: 'list' }

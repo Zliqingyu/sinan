@@ -33,6 +33,7 @@ import {
 } from './server/crypto.ts';
 import { discoverSshConfig } from './server/sshConfig.ts';
 import { discoverNetwork, tailscaleStatus } from './server/discovery.ts';
+import { discoverConnectableHubs } from './server/connectDiscovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice, syncTailscaleDevices } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
@@ -516,6 +517,9 @@ app.get('/api/auth/status', (req, res) => {
     configured: apiTokenConfigured(),
     envManaged: false,
     autoAuth: autoAuthAllowed() && isTrustedAutoAuthRequest(req),
+    name: os.hostname(),
+    port: Number(process.env.PORT) || 3000,
+    version: process.env.SINAN_VERSION || '',
   });
 });
 
@@ -640,6 +644,14 @@ app.get('/api/system/tailscale', requireAuth, async (_req, res) => {
     res.json(await tailscaleStatus());
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'tailscale check failed' });
+  }
+});
+
+app.get('/api/connect/candidates', requireAuth, async (_req, res) => {
+  try {
+    res.json(await discoverConnectableHubs({ selfPort: Number(process.env.PORT) || 3000 }));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'discovery failed' });
   }
 });
 

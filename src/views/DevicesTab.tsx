@@ -52,6 +52,7 @@ import { DeviceCodeCard } from '../components/DeviceCodeCard';
 import { MachinePanel } from './device/MachinePanel';
 import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
 import { AddDeviceView } from './device/AddDeviceView';
+import { ConnectHubView } from './device/ConnectHubView';
 
 interface DevicesTabProps {
   lang: Lang;
@@ -617,7 +618,12 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     }
   }, [route.view, route.view === 'term' ? route.id : '']);
 
-  /* ---------------- 1. Add Device View ---------------- */
+  /* ---------------- 1. Connect to another Sinan view ---------------- */
+  if (route.view === 'connect') {
+    return <ConnectHubView lang={lang} onBack={onBack} onToast={onToast} />;
+  }
+
+  /* ---------------- 1b. Add Device View ---------------- */
   if (route.view === 'add') {
     return (
       <AddDeviceView
@@ -625,6 +631,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         pairing={pairing}
         onBack={onBack}
         onOpenHosts={() => onNavigate({ tab: 'settings', view: 'vault', kind: 'hosts' })}
+        onConnectHub={() => onNavigate({ tab: 'devices', view: 'connect' })}
         onCopy={onCopy}
         onRefreshPairingCode={onRefreshPairingCode}
       />
@@ -2710,6 +2717,28 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       />
 
       <DeviceCodeCard en={en} onToast={onToast} />
+
+      <div className="px-4 md:px-6 pt-3">
+        <button
+          type="button"
+          onClick={() => onNavigate({ tab: 'devices', view: 'connect' })}
+          className="w-full max-w-5xl mx-auto min-h-[56px] px-4 rounded-2xl border flex items-center gap-3 text-left cursor-pointer"
+          style={{ background: 'var(--accent-weak)', borderColor: 'var(--accent)' }}
+        >
+          <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+          <span className="flex-1 min-w-0">
+            <span className="block text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+              {en ? 'Connect to another Sinan' : '连接到另一台 Sinan'}
+            </span>
+            <span className="block text-[11px]" style={{ color: 'var(--fg-2)' }}>
+              {en
+                ? 'Auto-discovers hubs on Tailscale / LAN — just enter the pairing code'
+                : '自动发现同一 Tailscale / 局域网里的 hub，只需填配对码'}
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+        </button>
+      </div>
 
       <BottomSheet
         open={machinesOpen}

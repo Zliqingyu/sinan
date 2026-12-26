@@ -388,3 +388,5 @@ export async function discoverNetwork(opts: { sweep?: boolean } = {}): Promise<N
 
   return { localUser, tailscale, zerotier, lan: { scanned: Boolean(opts.sweep), hosts } };
 }
+
+export { neighborIps as listNeighborIps };

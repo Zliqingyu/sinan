@@ -10,6 +10,7 @@ export interface AddDeviceViewProps {
   pairing: PairingInfo | null;
   onBack: () => void;
   onOpenHosts: () => void;
+  onConnectHub?: () => void;
   onCopy: (text: string, msg?: string) => void;
   onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => void;
 }
@@ -21,6 +22,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
   pairing,
   onBack,
   onOpenHosts,
+  onConnectHub,
   onCopy,
   onRefreshPairingCode,
 }) => {
@@ -91,6 +93,27 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
               )}
             </div>
           </div>
+
+          {onConnectHub && (
+            <button
+              type="button"
+              onClick={onConnectHub}
+              className="w-full min-h-[52px] px-4 rounded-2xl border flex items-center justify-between gap-2 text-left cursor-pointer"
+              style={{ ...cardStyle, borderColor: 'var(--accent)' }}
+            >
+              <span className="min-w-0">
+                <span className="block text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  {en ? 'Connect to another Sinan' : '连接到另一台 Sinan'}
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Auto-discover hub, only enter the pairing code' : '自动发现 hub，只填配对码'}
+                </span>
+              </span>
+              <span className="text-[12px] font-semibold shrink-0" style={{ color: 'var(--accent)' }}>
+                {en ? 'Connect' : '连接'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -50,7 +50,7 @@ import type {
 import { ProvidersManager } from './ProvidersManager';
 import { useIsMobileClient } from '../utils/platform';
 import { ChannelsView } from './settings/ChannelsView';
-import { DesktopAgentLinkView } from './settings/DesktopAgentLinkView';
+import { ConnectHubView } from './device/ConnectHubView';
 import { HubsView } from './settings/HubsView';
 import { McpServersView } from './McpServersView';
 import { SkillsView } from './SkillsView';
@@ -895,7 +895,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   }
 
   if (route.view === 'agent-link') {
-    return <DesktopAgentLinkView lang={lang} onBack={onBack} onToast={onToast} />;
+    return <ConnectHubView lang={lang} onBack={onBack} onToast={onToast} />;
   }
 
   if (route.view === 'providers') {
