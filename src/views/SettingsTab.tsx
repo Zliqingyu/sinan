@@ -1265,7 +1265,7 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
               >
                 <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
                 <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Connect to another Sinan' : '连接到另一台 Sinan'}
+                  {en ? 'Connect this machine to another Sinan' : '把本机接入另一台 Sinan（被控端）'}
                 </span>
                 <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
               </button>

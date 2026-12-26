@@ -112,6 +112,11 @@ export const DeviceCodeCard: React.FC<{
       >
         <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
       </button>
+      <span className="w-full text-[10px] leading-4" style={{ color: 'var(--fg-3)' }}>
+        {en
+          ? 'Login code for phone / browser to open this Sinan (not the pairing code for adding devices).'
+          : '手机 / 浏览器登录本机 Sinan 的登录码（不是给另一台 Sinan 配对用的配对码）'}
+      </span>
     </div>
   );
 };

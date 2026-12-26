@@ -2718,25 +2718,52 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
 
       <DeviceCodeCard en={en} onToast={onToast} />
 
+      {/* 本机 hub 的配对码：让另一台 Sinan 作为被控端接入本机 */}
+      {pairing?.code && (
+        <div className="mx-3 md:mx-4 mt-2 rounded-xl border px-3 py-2 flex items-center gap-2 flex-wrap" style={{ borderColor: 'var(--divider)', background: 'var(--raised)' }}>
+          <Link2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <span className="text-[10px]" style={{ color: 'var(--fg-3)' }}>
+            {en ? 'Pairing code (let another Sinan connect here)' : '配对码（让另一台 Sinan 连接本机）'}
+          </span>
+          <span className="font-mono-tabular text-[14px] font-bold tracking-wider" style={{ color: 'var(--fg)' }}>
+            {pairing.code}
+          </span>
+          <button
+            type="button"
+            onClick={() => onCopy(pairing.code, en ? 'Pairing code copied' : '配对码已复制')}
+            className="w-7 h-7 grid place-items-center rounded-md cursor-pointer"
+            style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
+            title={en ? 'Copy pairing code' : '复制配对码'}
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-full text-[10px] leading-4" style={{ color: 'var(--fg-3)' }}>
+            {en
+              ? 'On the other computer: Sinan → Connect to another Sinan → pick this machine, then enter this code.'
+              : '在另一台 Sinan 里点「连接到另一台 Sinan」→ 选中本机 → 填这个码（不是上方的识别码/验证码）'}
+          </span>
+        </div>
+      )}
+
       <div className="px-4 md:px-6 pt-3">
         <button
           type="button"
           onClick={() => onNavigate({ tab: 'devices', view: 'connect' })}
           className="w-full max-w-5xl mx-auto min-h-[56px] px-4 rounded-2xl border flex items-center gap-3 text-left cursor-pointer"
-          style={{ background: 'var(--accent-weak)', borderColor: 'var(--accent)' }}
+          style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
         >
-          <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+          <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
           <span className="flex-1 min-w-0">
             <span className="block text-[13.5px] font-semibold" style={{ color: 'var(--fg)' }}>
-              {en ? 'Connect to another Sinan' : '连接到另一台 Sinan'}
+              {en ? 'Connect this machine to another Sinan' : '把本机接入另一台 Sinan（本机作为被控端）'}
             </span>
             <span className="block text-[11px]" style={{ color: 'var(--fg-2)' }}>
               {en
-                ? 'Auto-discovers hubs on Tailscale / LAN — just enter the pairing code'
-                : '自动发现同一 Tailscale / 局域网里的 hub，只需填配对码'}
+                ? "Auto-discovers hubs on Tailscale / LAN — then enter that hub's pairing code"
+                : '自动发现同一 Tailscale / 局域网里的 hub，填对方的配对码'}
             </span>
           </span>
-          <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
         </button>
       </div>
 

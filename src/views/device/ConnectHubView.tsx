@@ -162,7 +162,9 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({ lang, onBack, on
                   )}
                 </div>
                 <div className="text-[12px] leading-5" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Let another Sinan control this computer in the background.' : '让另一台 Sinan 在后台控制这台电脑。'}
+                  {en
+                    ? 'Make this computer a controlled endpoint of another Sinan hub.'
+                    : '把本机作为被控端接入另一台 Sinan hub；填的是对方的配对码。'}
                 </div>
               </div>
 
@@ -260,7 +262,9 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({ lang, onBack, on
               <div className={card} style={cardStyle}>
                 <label className="block space-y-1">
                   <span className="text-[11.5px]" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'Pairing code (shown on the other Sinan)' : '配对码（对方 Sinan → 添加设备 里显示）'}
+                    {en
+                      ? 'Pairing code of the selected hub (not your login device/verification code)'
+                      : '所选 hub 的配对码（对方 Sinan 设备页顶部「配对码」，不是本机识别码/验证码）'}
                   </span>
                   <input
                     value={code}
