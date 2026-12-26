@@ -210,10 +210,6 @@ export const EVENT_CATEGORIES: EventCategory[] = [
   'maintenance',
 ];
 
-export function isKnownEventKind(kind: string): boolean {
-  return Object.prototype.hasOwnProperty.call(EVENT_TYPES, kind);
-}
-
 export function eventTypeSpec(kind: string): EventTypeSpec | null {
   return EVENT_TYPES[kind] || null;
 }

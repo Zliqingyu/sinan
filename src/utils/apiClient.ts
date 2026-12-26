@@ -1,5 +1,4 @@
 import { getClientPlatform } from './platform';
-import { scopedTokenKey } from './tokenScope';
 
 let memoryToken = '';
 
@@ -23,7 +22,7 @@ export function setHubBase(url: string) {
 /** token 按 hub 源隔离，切到别的 hub 不会把 A 的凭据带给 B。 */
 export function tokenKey(): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return scopedTokenKey(getHubBase(), origin);
+  return `sinan:token:${getHubBase() || origin}`;
 }
 
 /**
@@ -109,7 +108,7 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
   const res = await fetch(apiUrl(url), { ...init, headers });
-  if (res.status === 401 && url !== '/api/auth/login' && url !== '/api/auth/claim') {
+  if (res.status === 401 && url !== '/api/auth/login') {
     memoryToken = '';
     onUnauthHandler?.();
     throw new Error('Unauthorized');

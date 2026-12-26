@@ -306,7 +306,6 @@ const sendStandalonePrompt = useCallback(
       provider,
       modelId,
       systemPrompt: preset?.prompt || '',
-      presetName: preset?.name || (en ? 'Default' : '默认'),
       deepThinking: ses.deepThinking,
       webSearch: Boolean(ses.webSearch),
       companionMode: ses.companionMode !== false,

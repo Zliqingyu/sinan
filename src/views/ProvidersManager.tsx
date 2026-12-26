@@ -41,12 +41,9 @@ const PROTOCOL_OPTIONS: Array<{ value: ApiProtocol; label: string }> = [
   { value: 'gemini-native', label: 'Gemini Native' },
 ];
 
-const PROTOCOL_LABEL: Record<ApiProtocol, string> = {
-  'openai-chat': 'OpenAI Chat',
-  'openai-responses': 'OpenAI Responses',
-  'anthropic-messages': 'Anthropic Messages',
-  'gemini-native': 'Gemini Native',
-};
+const PROTOCOL_LABEL = Object.fromEntries(
+  PROTOCOL_OPTIONS.map((o) => [o.value, o.label]),
+) as Record<ApiProtocol, string>;
 
 const CATEGORY_ORDER: Array<ProviderCategory | 'all'> = [
   'all',
@@ -88,11 +85,8 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
 
   const [addOpen, setAddOpen] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState('custom');
-  const [draftName, setDraftName] = useState('');
-  const [draftProtocol, setDraftProtocol] = useState<ApiProtocol>('openai-chat');
   const [draftUrl, setDraftUrl] = useState('');
   const [draftKey, setDraftKey] = useState('');
-  const [draftModels, setDraftModels] = useState('deepseek-chat, deepseek-reasoner');
   const [draftErr, setDraftErr] = useState('');
   const [discoveredModels, setDiscoveredModels] = useState<string[] | null>(null);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
@@ -139,20 +133,14 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
     setSelectedPresetId(presetId);
     setDraftErr('');
     if (presetId === 'custom') {
-      setDraftName(en ? 'Custom API' : '自定义 API');
-      setDraftProtocol('openai-chat');
       setDraftUrl('');
       setDraftKey('');
-      setDraftModels('gpt-4o');
       return;
     }
     const spec = PROVIDER_CATALOG.find((c) => c.id === presetId);
     if (!spec) return;
-    setDraftName(spec.name[lang]);
-    setDraftProtocol(spec.protocol);
     setDraftUrl(spec.baseUrl);
     setDraftKey('');
-    setDraftModels(spec.models.map((m) => m.id).join(', '));
   };
 
   const detectProtocol = (url: string): ApiProtocol => {

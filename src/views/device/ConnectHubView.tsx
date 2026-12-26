@@ -263,8 +263,8 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({ lang, onBack, on
                 <label className="block space-y-1">
                   <span className="text-[11.5px]" style={{ color: 'var(--fg-2)' }}>
                     {en
-                      ? 'Pairing code of the selected hub (not your login device/verification code)'
-                      : '所选 hub 的配对码（对方 Sinan 设备页顶部「配对码」，不是本机识别码/验证码）'}
+                      ? 'Pairing code shown at the top of the selected hub’s Devices page'
+                      : '所选 hub 的配对码（对方「设备」页顶部显示的配对码）'}
                   </span>
                   <input
                     value={code}

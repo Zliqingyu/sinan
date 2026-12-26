@@ -1,7 +1,7 @@
 import http from 'node:http';
-import net from 'node:net';
-import os from 'node:os';
+import { mapLimit } from './concurrency.ts';
 import { listNeighborIps, listTailscalePeers, type TailscalePeer } from './discovery.ts';
+import { localIpAddresses, normalizeIp } from './netUtils.ts';
 
 /** 常见本地 hub 端口（桌面版 8420+、服务器版 3000、备用端口）*/
 export const DEFAULT_HUB_PORTS = [3000, 8420, 8421, 8422, 3001];
@@ -26,25 +26,6 @@ export interface ConnectDiscoveryResult {
   candidates: ConnectCandidate[];
   scannedAt: number;
   tailscale: { available: boolean; online: number };
-}
-
-function normalizeIp(raw: string): string {
-  let ip = (raw || '').trim().toLowerCase();
-  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
-  if (ip.startsWith('::ffff:') && net.isIPv4(ip.slice(7))) ip = ip.slice(7);
-  const zone = ip.indexOf('%');
-  if (zone > 0) ip = ip.slice(0, zone);
-  return ip;
-}
-
-function localIpSet(): Set<string> {
-  const out = new Set<string>();
-  for (const infos of Object.values(os.networkInterfaces())) {
-    for (const info of infos || []) {
-      if (info?.address) out.add(normalizeIp(info.address));
-    }
-  }
-  return out;
 }
 
 /** 探测一个 http://host:port 是否是 Sinan hub（/api/auth/status 200 JSON）。 */
@@ -110,20 +91,6 @@ export function probeHubStatus(
   });
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
-    for (;;) {
-      const i = next;
-      next += 1;
-      if (i >= items.length) return;
-      out[i] = await fn(items[i]);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
 
 export interface ConnectDiscoveryOptions {
   selfPort?: number;
@@ -170,7 +137,7 @@ export async function discoverConnectableHubs(
     }
   }
 
-  const selfIps = localIpSet();
+  const selfIps = localIpAddresses();
   const hosts: Array<{ ip: string; source: 'tailscale' | 'lan'; name: string }> = [];
   const seen = new Set<string>();
   const pushHost = (ip: string, source: 'tailscale' | 'lan', name: string) => {

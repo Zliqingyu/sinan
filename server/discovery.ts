@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process';
+import { mapLimit } from './concurrency.ts';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { ipv4ToInt, isPrivateIPv4, isTailscaleIPv4 } from './netUtils.ts';
+
+export { ipv4ToInt, isPrivateIPv4, isTailscaleIPv4 } from './netUtils.ts';
 
 export interface TailscalePeer {
   name: string;
@@ -29,42 +33,6 @@ export interface NetworkDiscoveryResult {
   lan: { scanned: boolean; hosts: LanHost[] };
 }
 
-export function ipv4ToInt(ip: string): number {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return -1;
-  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
-}
-
-export function isTailscaleIPv4(ip: string): boolean {
-  const n = ipv4ToInt(ip);
-  if (n < 0) return false;
-  const a = n >>> 24;
-  const b = (n >>> 16) & 255;
-  return a === 100 && b >= 64 && b <= 127;
-}
-
-/** 本机可绑定的 tailnet 地址；配对端点只允许监听这里，不能落到 LAN。 */
-export function listLocalTailnetAddresses(
-  interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
-): string[] {
-  const out: string[] = [];
-  for (const infos of Object.values(interfaces)) {
-    for (const info of infos || []) {
-      if (info && info.family === 'IPv4' && !info.internal && isTailscaleIPv4(info.address)) {
-        out.push(info.address);
-      }
-    }
-  }
-  return [...new Set(out)];
-}
-
-export function isPrivateIPv4(ip: string): boolean {
-  const n = ipv4ToInt(ip);
-  if (n < 0) return false;
-  const a = n >>> 24;
-  const b = (n >>> 16) & 255;
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
 
 /** 把 /24 或更小的私有网段展开成主机地址，最多 cap 个（防止误扫 /8）。 */
 export function cidrTargets(cidr: string, cap = 512): string[] {
@@ -116,7 +84,6 @@ export function parseTailscaleStatus(raw: string): TailscalePeer[] {
 /** Linux `ip neigh` 或 macOS/Windows `arp -a` 的 IPv4 邻居。 */
 export function parseNeighbors(raw: string, platform: NodeJS.Platform): string[] {
   const out = new Set<string>();
-  const ipv4 = /\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b/g;
   if (platform === 'linux') {
     for (const line of raw.split('\n')) {
       const m = line.match(/^(\d{1,3}(?:\.\d{1,3}){3})\s+dev\s+/);
@@ -233,20 +200,6 @@ export function probePort(host: string, port: number, timeoutMs = 400): Promise<
   });
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    for (;;) {
-      const i = next;
-      next += 1;
-      if (i >= items.length) return;
-      out[i] = await fn(items[i]);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
 
 async function neighborIps(): Promise<string[]> {
   const platform = os.platform();

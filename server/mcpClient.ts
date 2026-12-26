@@ -1,16 +1,8 @@
 import { spawn } from 'node:child_process';
 
-export interface McpServerConfig {
-  id: string;
-  name: string;
-  transport?: 'stdio' | 'http' | 'sse';
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  url?: string;
-  headers?: Record<string, string>;
-  enabled: boolean;
-}
+import type { McpServerConfig } from '../src/types/sinan.ts';
+
+export type { McpServerConfig };
 
 export interface McpToolInfo {
   name: string;
@@ -38,7 +30,6 @@ function baseHeaders(cfg: McpServerConfig, extra: Record<string, string> = {}): 
 /** 一次 stdio 会话：起进程、跑完、关掉。 */
 async function withStdio<T>(cfg: McpServerConfig, fn: (rpc: Rpc) => Promise<T>, timeoutMs = 30_000): Promise<T> {
   const env = { ...process.env, ...(cfg.env || {}) };
-  delete env.SINAN_API_TOKEN;
   const child = spawn(cfg.command, cfg.args || [], {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],

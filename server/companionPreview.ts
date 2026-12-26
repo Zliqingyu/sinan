@@ -1,16 +1,11 @@
 import type { Request, Response } from 'express';
 import type {
-  ApiProviderConfig,
   ChatToolEvent,
   MemoryProposal,
   PendingDeviceAction,
   WebSource,
 } from '../src/types/sinan.ts';
 import { createPendingDeviceAction, listComputerFiles, listComputersSummary } from './computerTools.ts';
-import { assertSafeExternalUrl } from './crypto.ts';
-import { getProviderInternal, upsertProvider } from './db.ts';
-import { anthropicAuthHeaders, gatewayBearer, gatewaySessionHeaders, normalizeBase } from './gateway.ts';
-import { estimateTokens } from './textUtils.ts';
 import { noteToday, proposeMemory, wakeAndBuildCompanionPrompt } from './livingMemory.ts';
 import { searchInternet } from './webTools.ts';
 
@@ -133,7 +128,6 @@ export async function handleCompanionPreviewRoute(req: Request, res: Response) {
     const devs = listComputersSummary();
     const target =
       (targetDeviceId ? devs.find((d) => d.id === targetDeviceId) : null) ||
-      devs.find((d) => d.transport !== 'demo') ||
       devs[0];
     toolEvents.push({
       id: `tl-dev-${Date.now().toString(36)}`,
@@ -149,7 +143,7 @@ export async function handleCompanionPreviewRoute(req: Request, res: Response) {
     );
 
     if (target) {
-      if (target.transport !== 'demo' && /查看|列出|目录|files|ls/i.test(text)) {
+      if (/查看|列出|目录|files|ls/i.test(text)) {
         try {
           const listing = await listComputerFiles(target.id, '.');
           const dirs = listing.node.dirs.slice(0, 8).map((d) => `📁 ${d.name}/`);
@@ -185,16 +179,8 @@ export async function handleCompanionPreviewRoute(req: Request, res: Response) {
       } else {
         lines.push(
           en
-            ? `Currently visible computer: **${target.name}** (\`${target.transport}\`, status: \`${target.status}\`).${
-                target.transport === 'demo'
-                  ? ' Add a real computer via Devices → Add (WSS Agent / SSH) for live commands & file edits.'
-                  : ''
-              }`
-            : `当前识别到电脑节点：**${target.name}**（通道：\`${target.transport}\`，状态：\`${target.status}\`）。${
-                target.transport === 'demo'
-                  ? '（目前还是演示节点，在「设备 → 添加」配对真实电脑 WSS Agent 或 SSH 后即可真机操作）'
-                  : ''
-              }`,
+            ? `Currently visible computer: **${target.name}** (\`${target.transport}\`, status: \`${target.status}\`).`
+            : `当前识别到电脑节点：**${target.name}**（通道：\`${target.transport}\`，状态：\`${target.status}\`）。`,
         );
       }
     }

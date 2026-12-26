@@ -3,8 +3,6 @@ import { sshExecCommand } from '../sshManager.ts';
 import {
   ensureSshHostKeyFingerprint as bindSshHostKeyFingerprint,
   ensureStrongIdentifier,
-  recordIdentityReview,
-  SSH_HOST_KEY_IDENTIFIER,
   type ResolveResult,
 } from './identity.ts';
 
@@ -15,15 +13,6 @@ export function ensureSshHostKeyFingerprint(
   fingerprint: string,
 ): ResolveResult {
   return bindSshHostKeyFingerprint(db, deviceId, fingerprint);
-}
-
-/** host key 变化：只登记 needs_review，不覆盖已知指纹，也不改绑机器。 */
-export function reportSshHostKeyChange(
-  db: Parameters<typeof recordIdentityReview>[0],
-  deviceId: string,
-  fingerprint: string,
-): ResolveResult {
-  return recordIdentityReview(db, deviceId, SSH_HOST_KEY_IDENTIFIER, fingerprint, 'host_key_mismatch');
 }
 
 /**

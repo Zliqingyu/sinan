@@ -148,7 +148,6 @@ function buildDevice(c: Candidate, keyPath: string, latencyMs: number): Device {
     endpoints: [
       { label: 'SSH', url: `ssh://${c.host}:${c.port}`, channel: 'SSH', active: true, latencyMs },
     ],
-    files: null,
     protocol: 'SSH',
     authType: 'key',
     keepAliveSec: 30,
@@ -217,7 +216,6 @@ function buildTailscaleDevice(
     agents: [],
     sec: { extExec: true, roOutside: true, revoked: false },
     endpoints: [{ label: 'Tailscale', url: `ssh://${peer.ip}:22`, channel: 'Tailscale', active: true }],
-    files: null,
     protocol: 'SSH',
     authType: 'key',
     keepAliveSec: 30,

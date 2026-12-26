@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   MoreHorizontal,
-  Compass,
   Copy,
   Download,
   Eye,
@@ -17,14 +16,12 @@ import {
   Plus,
   RefreshCw,
   Server,
-  Shield,
   Stethoscope,
   Terminal,
   Upload,
   X,
 } from 'lucide-react';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
-import { QrMatrix } from '../components/QrMatrix';
 import {
   AppHeader,
   HeartbeatStrip,
@@ -46,12 +43,8 @@ import type {
   SnippetItem,
 } from '../types/sinan';
 import { apiFetch, getAuthToken } from '../utils/apiClient';
-import { fetchUnlockStatus } from '../utils/deviceUnlock';
-import { DeviceUnlockDialog } from '../components/DeviceUnlockDialog';
-import { DeviceCodeCard } from '../components/DeviceCodeCard';
 import { MachinePanel } from './device/MachinePanel';
 import { CLI_AGENTS, LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
-import { AddDeviceView } from './device/AddDeviceView';
 import { ConnectHubView } from './device/ConnectHubView';
 
 interface DevicesTabProps {
@@ -59,7 +52,7 @@ interface DevicesTabProps {
   route: Extract<RouteState, { tab: 'devices' }>;
   devices: Device[];
   pairing: PairingInfo | null;
-  onRefreshPairingCode: (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => void;
+  onRefreshPairingCode: () => void;
   sessions: SinanSession[];
   audits: AuditEntry[];
   snippets?: SnippetItem[];
@@ -80,7 +73,6 @@ interface DevicesTabProps {
   onRemoveDevice: (id: string) => void;
   onRevokeDevice: (id: string) => void;
   onAddAudit: (devName: string, act: string, res?: 'ok' | 'warn' | 'err') => void;
-  onAddConnLog?: (line: string) => void;
   onCreateSession: (devId: string, agentId: string, task: string, cwd?: string, resumeId?: string) => void;
   onOpenSessionChat: (sessionId: string) => void;
 }
@@ -212,7 +204,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   onRemoveDevice,
   onRevokeDevice,
   onAddAudit,
-  onAddConnLog: _onAddConnLog,
   onCreateSession,
   onOpenSessionChat,
 }) => {
@@ -235,65 +226,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       deviceCount: number;
     }>
   >([]);
-  // 口令配对：B 主动外连提交申请，A 在这里核对名称/指纹并输入口令批准。
-  const [pairPanelOpen, setPairPanelOpen] = useState(false);
-  const [pendingPairs, setPendingPairs] = useState<
-    Array<{
-      id: string;
-      name: string;
-      hostname: string;
-      identityFingerprint: string;
-      fingerprint: string;
-      requestedAt: string;
-      attempts: number;
-    }>
-  >([]);
-  const [pairPasswords, setPairPasswords] = useState<Record<string, string>>({});
-  const [pairNotice, setPairNotice] = useState('');
-  const [pairBusy, setPairBusy] = useState(false);
-  const [manualPairOpen, setManualPairOpen] = useState(false);
-  const [manualPairing, setManualPairing] = useState('');
-  const [manualCode, setManualCode] = useState('');
-  const [manualResult, setManualResult] = useState<{ invite: string; hubFingerprint: string } | null>(null);
-  const [manualBusy, setManualBusy] = useState(false);
   const [longPressDev, setLongPressDev] = useState<Device | null>(null);
   const lpTimer = useRef<number | null>(null);
   const lpFired = useRef(false);
 
-  // 按需解锁：只在真正控制设备时查询/弹窗；浏览列表与详情不触发。
-  const [unlockTarget, setUnlockTarget] = useState<Device | null>(null);
-  const unlockActionRef = useRef<(() => void) | null>(null);
-  const withUnlock = (device: Device, action: () => void) => {
-    if (device.id === LOCAL_HOST_ID || device.status === 'offline') {
-      action();
-      return;
-    }
-    void fetchUnlockStatus(device.id)
-      .then((status) => {
-        if (status.unlocked) {
-          action();
-          return;
-        }
-        unlockActionRef.current = action;
-        setUnlockTarget(device);
-      })
-      .catch((err: unknown) => {
-        onToast(err instanceof Error ? err.message : (en ? 'Unlock status check failed' : '解锁状态检查失败'), 'err');
-      });
-  };
-  const closeUnlock = () => {
-    unlockActionRef.current = null;
-    setUnlockTarget(null);
-  };
-  const runUnlockedAction = () => {
-    const action = unlockActionRef.current;
-    unlockActionRef.current = null;
-    setUnlockTarget(null);
-    action?.();
-  };
-  const unlockDialog = unlockTarget ? (
-    <DeviceUnlockDialog device={unlockTarget} open onClose={closeUnlock} onUnlocked={runUnlockedAction} />
-  ) : null;
+  const runDeviceAction = (_device: Device, action: () => void) => action();
 
   useEffect(() => {
     if (route.view !== 'list') return;
@@ -305,64 +242,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       .then(setInbox)
       .catch(() => setInbox(null));
   }, [route.view]);
-
-  const loadPendingPairs = async (quiet = false) => {
-    try {
-      const res = await apiFetch<{ pending: typeof pendingPairs }>('/api/pairing/v2/pending');
-      setPendingPairs(res.pending || []);
-    } catch (err) {
-      if (!quiet) setPairNotice(err instanceof Error ? err.message : (en ? 'Could not load pairing requests' : '读取配对申请失败'));
-    }
-  };
-
-  useEffect(() => {
-    if (!pairPanelOpen) return;
-    void loadPendingPairs(true);
-    const timer = window.setInterval(() => void loadPendingPairs(true), 2500);
-    return () => window.clearInterval(timer);
-  }, [pairPanelOpen]);
-
-  const approvePair = async (id: string) => {
-    const password = pairPasswords[id] || '';
-    if (!password) {
-      setPairNotice(en ? 'Enter the password set on the controlled device.' : '请输入被控端设置的配对口令。');
-      return;
-    }
-    setPairBusy(true);
-    setPairNotice('');
-    try {
-      const res = await apiFetch<{ deviceId: string }>('/api/pairing/v2/approve', {
-        method: 'POST',
-        body: JSON.stringify({ id, password }),
-      });
-      setPairNotice(en ? `Approved ${res.deviceId}.` : `已批准 ${res.deviceId}。`);
-      setPairPasswords((prev) => ({ ...prev, [id]: '' }));
-      void loadPendingPairs(true);
-      onToast(en ? 'Device paired' : '设备已配对');
-    } catch (err) {
-      setPairNotice(err instanceof Error ? err.message : (en ? 'Approval failed' : '批准失败'));
-      void loadPendingPairs(true);
-    } finally {
-      setPairBusy(false);
-    }
-  };
-
-  const acceptManualPairing = async () => {
-    setManualBusy(true);
-    setManualResult(null);
-    setPairNotice('');
-    try {
-      const result = await apiFetch<{ invite: string; hubFingerprint: string }>('/api/pairing/v2/accept', {
-        method: 'POST',
-        body: JSON.stringify({ pairing: manualPairing.trim(), shortCode: manualCode.trim() }),
-      });
-      setManualResult(result);
-    } catch (err) {
-      setPairNotice(err instanceof Error ? err.message : (en ? 'Pairing rejected' : '配对串被拒绝'));
-    } finally {
-      setManualBusy(false);
-    }
-  };
 
   const openMachines = () => {
     setMachinesOpen(true);
@@ -384,7 +263,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [probingDoctor, setProbingDoctor] = useState(false);
   const [liveProbe, setLiveProbe] = useState<LiveProbeResult | null>(null);
-  const [filePathMap, setFilePathMap] = useState<Record<string, number[]>>({});
   const [remotePathMap, setRemotePathMap] = useState<Record<string, string>>({});
   const [remoteNodeMap, setRemoteNodeMap] = useState<Record<string, DirNode>>({});
   const [remoteModeMap, setRemoteModeMap] = useState<Record<string, 'wss' | 'sftp'>>({});
@@ -394,7 +272,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [fileMenuIdx, setFileMenuIdx] = useState<number | null>(null);
-  const [fileDelIdx, setFileDelIdx] = useState<number | null>(null);
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [mkdirName, setMkdirName] = useState('');
   const [mkdirErr, setMkdirErr] = useState('');
@@ -403,7 +280,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [extConfirmOpen, setExtConfirmOpen] = useState(false);
-  const [retryingOffline, setRetryingOffline] = useState(false);
 
   // Agent -> New Session dialog state
   const [agentSessModal, setAgentSessModal] = useState<{ devId: string } | null>(null);
@@ -509,7 +385,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       dev.id !== LOCAL_HOST_ID &&
       (dev.agentConnected || dev.isReal || dev.manual)
     ) {
-      withUnlock(dev, () => void loadRemoteDir(dev.id, remotePathMap[dev.id] || '.'));
+      runDeviceAction(dev, () => void loadRemoteDir(dev.id, remotePathMap[dev.id] || '.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.view, route.view === 'detail' ? route.section : '', currentDevice?.id]);
@@ -535,7 +411,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   const joinAgentOverSsh = () => {
     const dev = currentDevice;
     if (!dev) return;
-    withUnlock(dev, () => {
+    runDeviceAction(dev, () => {
       void (async () => {
         setJoiningAgent(true);
         try {
@@ -593,7 +469,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
       onToast(en ? 'Manual host has no sinan-agent; use Terminal' : '手动主机未安装 sinan-agent，请使用终端', 'warn');
       return;
     }
-    withUnlock(dev, () => {
+    runDeviceAction(dev, () => {
       const nameMap: Record<string, string> = {
         'Claude Code': 'claude',
         pi: 'pi',
@@ -621,21 +497,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
   /* ---------------- 1. Connect to another Sinan view ---------------- */
   if (route.view === 'connect') {
     return <ConnectHubView lang={lang} onBack={onBack} onToast={onToast} />;
-  }
-
-  /* ---------------- 1b. Add Device View ---------------- */
-  if (route.view === 'add') {
-    return (
-      <AddDeviceView
-        lang={lang}
-        pairing={pairing}
-        onBack={onBack}
-        onOpenHosts={() => onNavigate({ tab: 'settings', view: 'vault', kind: 'hosts' })}
-        onConnectHub={() => onNavigate({ tab: 'devices', view: 'connect' })}
-        onCopy={onCopy}
-        onRefreshPairingCode={onRefreshPairingCode}
-      />
-    );
   }
 
   /* ---------------- 2. Terminal workspace (tabs) ---------------- */
@@ -723,7 +584,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 key={d.id}
                 type="button"
                 onClick={() =>
-                  withUnlock(d, () => {
+                  runDeviceAction(d, () => {
                     setTermTabs((prev) => (prev.includes(d.id) ? prev : [...prev, d.id]));
                     setActiveTermId(d.id);
                     setTermPickerOpen(false);
@@ -741,7 +602,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             ))}
           </div>
         </BottomSheet>
-        {unlockDialog}
       </div>
     );
   }
@@ -755,22 +615,10 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
     const section = route.section || 'over';
     const devAudits = audits.filter((a) => a.dev === dev.name).slice(0, 4);
     const devSessions = sessions.filter((s) => s.device === dev.id);
-    const useRemoteFs = !isLocalHost && Boolean(dev.agentConnected || dev.isReal || dev.manual);
-
-    const fileIndices = filePathMap[dev.id] || [];
-    const getNode = (): DirNode | null => {
-      if (useRemoteFs) return remoteNodeMap[dev.id] || null;
-      let cur = dev.files;
-      for (const idx of fileIndices) {
-        if (!cur || !cur.dirs[idx]) return null;
-        cur = cur.dirs[idx];
-      }
-      return cur;
-    };
-    const activeNode = getNode();
+    const activeNode = remoteNodeMap[dev.id] || null;
     const curRemotePath = remotePathMap[dev.id] || '.';
     const runFileOp = (op: 'rename' | 'remove' | 'chmod', path: string, extra?: Record<string, unknown>) => {
-      withUnlock(dev, () => {
+      runDeviceAction(dev, () => {
         void (async () => {
           setFileOpBusy(true);
           try {
@@ -875,7 +723,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => withUnlock(dev, () => onNavigate({ tab: 'devices', view: 'term', id: dev.id }))}
+                    onClick={() => runDeviceAction(dev, () => onNavigate({ tab: 'devices', view: 'term', id: dev.id }))}
                     className="flex-1 min-h-[44px] px-3 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
                     style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
                   >
@@ -955,18 +803,8 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               </div>
 
               <div className="rounded-2xl border p-3.5" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--fg-2)' }}>
-                    {en ? 'Connections' : '连接方式'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ tab: 'settings', view: 'channels' })}
-                    className="text-[12px] font-semibold cursor-pointer"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {en ? 'Manage' : '管理'}
-                  </button>
+                <div className="text-[12.5px] font-medium mb-2" style={{ color: 'var(--fg-2)' }}>
+                  {en ? 'Connections' : '连接方式'}
                 </div>
                 <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
                   {dev.endpoints.map((ep, idx) => (
@@ -1320,7 +1158,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                withUnlock(dev, () =>
+                                runDeviceAction(dev, () =>
                                   onCreateSession(dev.id, cs.agent, '', cs.cwd || dev.workdirs?.[0], cs.id),
                                 );
                               }}
@@ -1380,7 +1218,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       : '在「会话」里让模型或本机智能体读写文件。'}
                   </p>
                 </div>
-              ) : useRemoteFs ? (
+              ) : (
                 <>
                   <input
                     ref={uploadInputRef}
@@ -1461,7 +1299,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, parentRemotePath(curRemotePath)))}
+                        onClick={() => runDeviceAction(dev, () => void loadRemoteDir(dev.id, parentRemotePath(curRemotePath)))}
                         className="px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
                         style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
                       >
@@ -1469,7 +1307,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
+                        onClick={() => runDeviceAction(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
                         aria-label={en ? 'Refresh' : '刷新'}
                         className="w-8 h-8 inline-flex items-center justify-center rounded-lg border cursor-pointer"
                         style={{ borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
@@ -1491,7 +1329,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <div className="flex justify-center gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => withUnlock(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
+                          onClick={() => runDeviceAction(dev, () => void loadRemoteDir(dev.id, curRemotePath))}
                           className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium cursor-pointer"
                           style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
                         >
@@ -1512,7 +1350,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       <div className="flex gap-2 my-2">
                         <button
                           type="button"
-                          onClick={() => withUnlock(dev, () => uploadInputRef.current?.click())}
+                          onClick={() => runDeviceAction(dev, () => uploadInputRef.current?.click())}
                           className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                           style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
                         >
@@ -1563,7 +1401,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                             role="button"
                             tabIndex={0}
                             onClick={() =>
-                              withUnlock(dev, () => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name)))
+                              runDeviceAction(dev, () => void loadRemoteDir(dev.id, joinRemotePath(curRemotePath, dir.name)))
                             }
                             className="w-full min-h-[50px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
                           >
@@ -1630,190 +1468,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                       {remoteLoading ? (en ? 'Loading remote directory…' : '正在读取远程目录…') : (en ? 'Tap Refresh to load' : '点击刷新读取目录')}
                     </div>
                   )}
-                </>
-              ) : off || !activeNode ? (
-                <div className="py-6 text-center space-y-2.5">
-                  <AlertTriangle className="w-7 h-7 mx-auto" style={{ color: 'var(--fg-3)' }} />
-                  <div className="text-[14px] font-semibold" style={{ color: 'var(--fg)' }}>
-                    {en ? 'Device Offline' : '设备离线'}
-                  </div>
-                  <p className="text-[12.5px] m-0" style={{ color: 'var(--fg-2)' }}>
-                    {en
-                      ? 'Device offline.'
-                      : '设备离线，暂时读不了文件。'}
-                  </p>
-                  <div className="flex justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={retryingOffline}
-                      onClick={() => {
-                        setRetryingOffline(true);
-                        void (async () => {
-                          try {
-                            const res = onProbeDevice ? await onProbeDevice(dev.id) : { ok: false, latencyMs: 0 };
-                            onToast(
-                              res.ok
-                                ? en
-                                  ? `Reachable (${res.latencyMs}ms)`
-                                  : `设备可达 (${res.latencyMs}ms)`
-                                : en
-                                  ? 'Still offline, check Doctor'
-                                  : '设备仍离线，建议点开 Doctor 诊断',
-                              res.ok ? 'ok' : 'err',
-                            );
-                          } finally {
-                            setRetryingOffline(false);
-                          }
-                        })();
-                      }}
-                      className="min-h-[40px] px-3.5 rounded-xl border text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
-                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${retryingOffline ? 'sn-spin' : ''}`} />
-                      <span>{retryingOffline ? (en ? 'Retrying' : '重试中') : (en ? 'Retry' : '重试')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void runLiveDoctor(dev)}
-                      className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold cursor-pointer"
-                      style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
-                    >
-                      {en ? 'Diagnostics' : '查看诊断'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Demo Breadcrumb */}
-                  <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-1 font-mono-tabular text-[12.5px]">
-                    <button
-                      type="button"
-                      onClick={() => setFilePathMap((m) => ({ ...m, [dev.id]: [] }))}
-                      className="min-h-[36px] px-2 rounded-lg cursor-pointer shrink-0"
-                      style={{
-                        color: 'var(--fg)',
-                        fontWeight: fileIndices.length ? 500 : 600,
-                      }}
-                    >
-                      {en ? 'Root' : '根目录'}
-                    </button>
-                    {fileIndices.map((dirIdx, pos) => {
-                      let ptr = dev.files!;
-                      for (let i = 0; i <= pos; i++) ptr = ptr.dirs[fileIndices[i]];
-                      const isLast = pos === fileIndices.length - 1;
-                      return (
-                        <React.Fragment key={`${pos}-${dirIdx}`}>
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                          <button
-                            type="button"
-                            onClick={() => setFilePathMap((m) => ({ ...m, [dev.id]: fileIndices.slice(0, pos + 1) }))}
-                            className="min-h-[36px] px-2 rounded-lg cursor-pointer shrink-0"
-                            style={{
-                              color: isLast ? 'var(--fg)' : 'var(--accent)',
-                              fontWeight: isLast ? 600 : 500,
-                            }}
-                          >
-                            {ptr.name}
-                          </button>
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-
-                  {/* Demo Actions */}
-                  <div className="flex gap-2 my-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        withUnlock(dev, () => {
-                          const nextName = `upload-${activeNode.files.length + 1}.log`;
-                          onUpdateDevice(dev.id, (prev) => {
-                            const clone = structuredClone(prev);
-                            let n = clone.files!;
-                            for (const idx of fileIndices) n = n.dirs[idx];
-                            n.files.push({
-                              name: nextName,
-                              size: `${Math.ceil(Math.random() * 800 + 20)} KB`,
-                              mtime: en ? 'Just now' : '刚刚',
-                            });
-                            return clone;
-                          });
-                          onAddAudit(dev.name, en ? `Stream upload ${nextName}` : `白名单流式上传 ${nextName}`, 'ok');
-                          onToast(en ? `Uploaded ${nextName}` : `已上传 ${nextName}`);
-                        })
-                      }
-                      className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{en ? 'Upload' : '上传'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMkdirName('');
-                        setMkdirErr('');
-                        setMkdirOpen(true);
-                      }}
-                      className="min-h-[38px] px-3 rounded-xl border text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                    >
-                      <FolderPlus className="w-3.5 h-3.5" />
-                      <span>{en ? 'New Folder' : '新建文件夹'}</span>
-                    </button>
-                  </div>
-
-                  {/* Demo Entries */}
-                  <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-                    {activeNode.dirs.map((dir, i) => (
-                      <button
-                        key={`d-${dir.name}-${i}`}
-                        type="button"
-                        onClick={() =>
-                          setFilePathMap((m) => ({
-                            ...m,
-                            [dev.id]: [...(m[dev.id] || []), i],
-                          }))
-                        }
-                        className="w-full min-h-[52px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
-                      >
-                        <Folder className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-                        <div className="flex-1 min-w-0">
-                          <div className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
-                            {dir.name}
-                          </div>
-                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                            {en ? `Folder · ${dir.dirs.length + dir.files.length} items` : `目录 · ${dir.dirs.length + dir.files.length} 项`}
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                      </button>
-                    ))}
-                    {activeNode.files.map((f, i) => (
-                      <button
-                        key={`f-${f.name}-${i}`}
-                        type="button"
-                        onClick={() => setFileMenuIdx(i)}
-                        className="w-full min-h-[52px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
-                      >
-                        <FileText className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-                        <div className="flex-1 min-w-0">
-                          <div className="font-mono-tabular text-[13.5px] truncate" style={{ color: 'var(--fg)' }}>
-                            {f.name}
-                          </div>
-                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                            {f.size} · {lz(lang, f.mtime)}
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                      </button>
-                    ))}
-                    {!activeNode.dirs.length && !activeNode.files.length && (
-                      <div className="py-8 text-center text-[13px]" style={{ color: 'var(--fg-3)' }}>
-                        {en ? 'Empty directory' : '此目录为空'}
-                      </div>
-                    )}
-                  </div>
                 </>
               )}
             </div>
@@ -2102,14 +1756,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         >
           {fileMenuIdx !== null && activeNode?.files[fileMenuIdx] && (
             <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-              {useRemoteFs && (
-                <button
+              <button
                   type="button"
                   onClick={() => {
                     const fname = activeNode.files[fileMenuIdx].name;
                     const targetPath = joinRemotePath(curRemotePath, fname);
                     setFileMenuIdx(null);
-                    withUnlock(dev, () => {
+                    runDeviceAction(dev, () => {
                       void (async () => {
                         try {
                           const data = await apiFetch<{ content: string; truncated: boolean }>(
@@ -2130,19 +1783,13 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     <span>{en ? 'View Text Preview' : '预览文本内容'}</span>
                   </span>
                 </button>
-              )}
               <button
                 type="button"
                 onClick={() => {
                   const fname = activeNode.files[fileMenuIdx].name;
                   setFileMenuIdx(null);
-                  withUnlock(dev, () => {
+                  runDeviceAction(dev, () => {
                     void (async () => {
-                      if (!useRemoteFs) {
-                        onAddAudit(dev.name, en ? `Download ${fname}` : `白名单文件下载 ${fname}`, 'ok');
-                        onToast(en ? `Downloading ${fname}` : `已开始下载 ${fname}`);
-                        return;
-                      }
                       const targetPath = joinRemotePath(curRemotePath, fname);
                       const token = getAuthToken();
                       if (isNativeApp()) {
@@ -2211,20 +1858,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                   {activeNode.files[fileMenuIdx].size}
                 </span>
               </button>
-              {!useRemoteFs && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = fileMenuIdx;
-                    setFileMenuIdx(null);
-                    setFileDelIdx(idx);
-                  }}
-                  className="w-full min-h-[48px] text-left px-1 text-[14.5px] font-medium cursor-pointer"
-                  style={{ color: 'var(--err)' }}
-                >
-                  {en ? 'Delete file' : '删除文件'}
-                </button>
-              )}
             </div>
           )}
         </BottomSheet>
@@ -2265,40 +1898,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
         </BottomSheet>
 
         <ConfirmDialog
-          open={fileDelIdx !== null && !!activeNode?.files[fileDelIdx]}
-          title={en ? 'Delete file?' : '删除文件？'}
-          description={
-            fileDelIdx !== null && activeNode?.files[fileDelIdx] ? (
-              <span>
-                <span className="font-mono-tabular">{activeNode.files[fileDelIdx].name}</span>{' '}
-                {en ? 'cannot be recovered and will be logged.' : '删除后无法恢复，并会写入审计记录。'}
-              </span>
-            ) : undefined
-          }
-          confirmLabel={en ? 'Delete' : '删除'}
-          lang={lang}
-          danger
-          onCancel={() => setFileDelIdx(null)}
-          onConfirm={() => {
-            if (fileDelIdx === null || !activeNode?.files[fileDelIdx]) return;
-            const targetName = activeNode.files[fileDelIdx].name;
-            const idx = fileDelIdx;
-            withUnlock(dev, () => {
-              onUpdateDevice(dev.id, (prev) => {
-                const clone = structuredClone(prev);
-                let n = clone.files!;
-                for (const i of fileIndices) n = n.dirs[i];
-                n.files.splice(idx, 1);
-                return clone;
-              });
-              onAddAudit(dev.name, en ? `Deleted ${targetName}` : `删除文件 ${targetName}`, 'warn');
-              onToast(en ? 'Deleted' : '已删除');
-              setFileDelIdx(null);
-            });
-          }}
-        />
-
-        <ConfirmDialog
           open={mkdirOpen}
           title={en ? 'New Folder' : '新建文件夹'}
           confirmLabel={en ? 'Create' : '创建'}
@@ -2314,34 +1913,21 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               setMkdirErr(en ? 'Folder already exists' : '该目录已存在');
               return;
             }
-            withUnlock(dev, () => {
-              if (useRemoteFs) {
-                void (async () => {
-                  try {
-                    await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/mkdir`, {
-                      method: 'POST',
-                      body: JSON.stringify({ path: joinRemotePath(curRemotePath, name) }),
-                    });
-                    onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
-                    onToast(en ? 'Created' : '已创建');
-                    setMkdirOpen(false);
-                    void loadRemoteDir(dev.id, curRemotePath);
-                  } catch (err) {
-                    setMkdirErr(err instanceof Error ? err.message : en ? 'Create failed' : '创建失败');
-                  }
-                })();
-                return;
-              }
-              onUpdateDevice(dev.id, (prev) => {
-                const clone = structuredClone(prev);
-                let n = clone.files!;
-                for (const idx of fileIndices) n = n.dirs[idx];
-                n.dirs.push({ name, dirs: [], files: [] });
-                return clone;
-              });
-              onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
-              onToast(en ? 'Created' : '已创建');
-              setMkdirOpen(false);
+            runDeviceAction(dev, () => {
+              void (async () => {
+                try {
+                  await apiFetch(`/api/devices/${encodeURIComponent(dev.id)}/files/mkdir`, {
+                    method: 'POST',
+                    body: JSON.stringify({ path: joinRemotePath(curRemotePath, name) }),
+                  });
+                  onAddAudit(dev.name, en ? `Created folder ${name}` : `新建文件夹 ${name}`, 'ok');
+                  onToast(en ? 'Created' : '已创建');
+                  setMkdirOpen(false);
+                  void loadRemoteDir(dev.id, curRemotePath);
+                } catch (err) {
+                  setMkdirErr(err instanceof Error ? err.message : en ? 'Create failed' : '创建失败');
+                }
+              })();
             });
           }}
         >
@@ -2629,7 +2215,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             )}
           </div>
         </BottomSheet>
-        {unlockDialog}
       </div>
     );
   }
@@ -2683,47 +2268,16 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             >
               <Server className="w-[20px] h-[20px]" />
             </button>
-            <button
-              type="button"
-              onClick={() => setPairPanelOpen(true)}
-              aria-label={en ? 'Pending pairing requests' : '待批准配对申请'}
-              title={en ? 'Pending pairing requests' : '待批准配对申请'}
-              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: 'var(--fg-2)' }}
-            >
-              <Shield className="w-[20px] h-[20px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setManualPairOpen(true)}
-              aria-label={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
-              title={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
-              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: 'var(--fg-2)' }}
-            >
-              <Link2 className="w-[20px] h-[20px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
-              aria-label={en ? 'Add device' : '添加设备'}
-              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-              style={{ color: 'var(--accent)' }}
-            >
-              <Plus className="w-[22px] h-[22px]" />
-            </button>
           </div>
         }
       />
-
-      <DeviceCodeCard en={en} onToast={onToast} />
 
       {/* 本机 hub 的配对码：让另一台 Sinan 作为被控端接入本机 */}
       {pairing?.code && (
         <div className="mx-3 md:mx-4 mt-2 rounded-xl border px-3 py-2 flex items-center gap-2 flex-wrap" style={{ borderColor: 'var(--divider)', background: 'var(--raised)' }}>
           <Link2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
           <span className="text-[10px]" style={{ color: 'var(--fg-3)' }}>
-            {en ? 'Pairing code (let another Sinan connect here)' : '配对码（让另一台 Sinan 连接本机）'}
+            {en ? 'Pairing code (login / connect another Sinan)' : '配对码（登录控制台 / 让另一台 Sinan 接入本机）'}
           </span>
           <span className="font-mono-tabular text-[14px] font-bold tracking-wider" style={{ color: 'var(--fg)' }}>
             {pairing.code}
@@ -2737,10 +2291,23 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm(en ? 'Reset pairing code? Connected devices stay connected.' : '重置配对码？已接入的设备不会断开。')) {
+                onRefreshPairingCode();
+              }
+            }}
+            className="w-7 h-7 grid place-items-center rounded-md cursor-pointer"
+            style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
+            title={en ? 'Reset pairing code' : '重置配对码'}
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
           <span className="w-full text-[10px] leading-4" style={{ color: 'var(--fg-3)' }}>
             {en
-              ? 'On the other computer: Sinan → Connect to another Sinan → pick this machine, then enter this code.'
-              : '在另一台 Sinan 里点「连接到另一台 Sinan」→ 选中本机 → 填这个码（不是上方的识别码/验证码）'}
+              ? 'One code for everything: enter it to open this hub from a phone/browser, or on another Sinan under Connect to another Sinan.'
+              : '同一个配对码通用：手机/浏览器打开本机控制台时输入它；另一台 Sinan 点「连接到另一台 Sinan」时也填它。'}
           </span>
         </div>
       )}
@@ -2764,6 +2331,14 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
             </span>
           </span>
           <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate({ tab: 'settings', view: 'vault', kind: 'hosts' })}
+          className="mt-2 mx-auto block text-[11.5px] cursor-pointer"
+          style={{ color: 'var(--accent)' }}
+        >
+          {en ? 'Manage SSH hosts →' : '管理 SSH 主机 →'}
         </button>
       </div>
 
@@ -2813,128 +2388,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
               {en ? 'No machines yet.' : '还没有机器。'}
             </div>
           )}
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
-        open={pairPanelOpen}
-        title={en ? 'Pending pairing requests' : '待批准的配对申请'}
-        lang={lang}
-        onClose={() => setPairPanelOpen(false)}
-      >
-        <div className="space-y-3">
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'The controlled device connects out to this hub. Verify its name and fingerprint, then enter the password set there. Five wrong attempts invalidate the request and pause pairing for five minutes.'
-              : '被控端主动外连到本机 hub。核对名称与指纹后输入其设置的口令；连续 5 次错误会作废申请并冷却 5 分钟。'}
-          </p>
-          {pendingPairs.map((item) => (
-            <div key={item.id} className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
-              <div className="text-[13px]" style={{ color: 'var(--fg)' }}>{item.name}</div>
-              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Fingerprint' : '指纹'}: {item.identityFingerprint || item.fingerprint}
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--fg-3)' }}>
-                {en ? 'Requested' : '申请时间'}: {item.requestedAt}
-                {item.attempts ? ` · ${item.attempts}/5 ${en ? 'failed attempts' : '次错误'}` : ''}
-              </div>
-              <input
-                type="password"
-                aria-label={en ? `Pairing password for ${item.name}` : `${item.name} 的配对口令`}
-                value={pairPasswords[item.id] || ''}
-                onChange={(e) => setPairPasswords((prev) => ({ ...prev, [item.id]: e.target.value }))}
-                placeholder={en ? 'Password set on the controlled device' : '被控端设置的口令'}
-                className="w-full min-h-[44px] px-3 rounded-xl border text-[13px]"
-                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-              />
-              <button
-                type="button"
-                disabled={pairBusy || !(pairPasswords[item.id] || '')}
-                onClick={() => void approvePair(item.id)}
-                className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                {en ? 'Verify password and approve' : '验证口令并批准'}
-              </button>
-            </div>
-          ))}
-          {!pendingPairs.length && (
-            <div className="text-[12.5px]" style={{ color: 'var(--fg-2)' }}>
-              {en ? 'No pending requests. Start the agent on the controlled device after setting its pairing password.' : '暂无待批准申请。在被控端设置口令后启动 agent 即可提交申请。'}
-            </div>
-          )}
-          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairNotice}</div>}
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
-        open={manualPairOpen}
-        title={en ? 'Enter controlled pairing string' : '录入被控端配对串'}
-        lang={lang}
-        onClose={() => setManualPairOpen(false)}
-      >
-        <div className="space-y-3">
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'Paste the pairing string generated by the controlled device, then enter the short code shown there. Verify the fingerprint before sending the invite back.'
-              : '粘贴被控端生成的配对串并填入其短码；把返回的邀请串交给被控端前请核对指纹。'}
-          </p>
-          <textarea
-            aria-label={en ? 'Controlled pairing string' : '被控端配对串'}
-            value={manualPairing}
-            onChange={(e) => setManualPairing(e.target.value)}
-            rows={3}
-            placeholder="sinan-pair://v1?host=..."
-            className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <input
-            aria-label={en ? 'Short code' : '短码'}
-            value={manualCode}
-            onChange={(e) => setManualCode(e.target.value)}
-            maxLength={6}
-            inputMode="numeric"
-            placeholder={en ? 'Six-digit code' : '6 位短码'}
-            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[13px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <button
-            type="button"
-            disabled={manualBusy || !manualPairing.trim() || !/^\d{6}$/.test(manualCode)}
-            onClick={() => void acceptManualPairing()}
-            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {en ? 'Verify and create invite' : '验签并生成邀请串'}
-          </button>
-          {manualResult && (
-            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
-              <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Hub fingerprint (verify on B)' : 'Hub 指纹（在 B 端核对）'}:
-              </div>
-              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {manualResult.hubFingerprint}
-              </div>
-              <textarea
-                aria-label={en ? 'Hub invite' : 'Hub 邀请串'}
-                readOnly
-                value={manualResult.invite}
-                rows={3}
-                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] break-all"
-                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-              />
-              <button
-                type="button"
-                onClick={() => onCopy(manualResult.invite, en ? 'Invite copied' : '邀请串已复制')}
-                className="min-h-[40px] px-4 rounded-xl border inline-flex items-center gap-2 text-[13px] cursor-pointer"
-                style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
-              >
-                <Copy className="w-4 h-4" />
-                {en ? 'Copy invite' : '复制邀请串'}
-              </button>
-            </div>
-          )}
-          {pairNotice && <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>{pairNotice}</div>}
         </div>
       </BottomSheet>
 
@@ -3077,7 +2530,7 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                     aria-label={en ? `Open terminal for ${d.name}` : `打开 ${d.name} 终端`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      withUnlock(d, () => onNavigate({ tab: 'devices', view: 'term', id: d.id }));
+                      runDeviceAction(d, () => onNavigate({ tab: 'devices', view: 'term', id: d.id }));
                     }}
                     className="w-9 h-9 -mr-1.5 inline-flex items-center justify-center rounded-lg cursor-pointer"
                     style={{ color: 'var(--fg-2)' }}
@@ -3108,11 +2561,11 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onNavigate({ tab: 'devices', view: 'add' })}
+                  onClick={() => onNavigate({ tab: 'devices', view: 'connect' })}
                   className="min-h-[40px] px-4 rounded-xl text-[13px] font-semibold cursor-pointer"
                   style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
                 >
-                  {en ? 'Add device' : '添加设备'}
+                  {en ? 'Connect this computer' : '连接这台电脑'}
                 </button>
               </div>
             ) : (
@@ -3203,7 +2656,6 @@ export const DevicesTab: React.FC<DevicesTabProps> = ({
           setLongPressDev(null);
         }}
       />
-      {unlockDialog}
     </div>
   );
 };

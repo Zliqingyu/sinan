@@ -55,7 +55,6 @@ function device(id: string, extra: Partial<Device> = {}): Device {
     agents: [],
     sec: { extExec: false, roOutside: true, revoked: false },
     endpoints: [],
-    files: null,
     ...extra,
   };
 }

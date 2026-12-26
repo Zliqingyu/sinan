@@ -1,9 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
   Copy,
-  Eye,
   Plus,
   Terminal,
   Trash2,
@@ -20,7 +17,6 @@ import type {
   KeychainItem,
   KnownHost,
   PortForwardRule,
-  SessionMessage,
   SinanSession,
   SnippetItem,
   VaultKind,
@@ -29,19 +25,7 @@ import type { Lang } from '../../i18n/translations';
 import { chLabel, lz } from '../../i18n/translations';
 import { apiFetch } from '../../utils/apiClient';
 
-export interface VaultViewProps {
-  lang: Lang;
-  devices: Device[];
-  sessions: SinanSession[];
-  audits: AuditEntry[];
-  keychain: KeychainItem[];
-  pfRules: PortForwardRule[];
-  snippets: SnippetItem[];
-  knownHosts: KnownHost[];
-  connLogs: ConnLog[];
-  onBack: () => void;
-  onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
-  onCopy: (text: string, msg?: string) => void;
+export interface VaultHandlers {
   onSaveHost: (devId: string, patch: Partial<Device>) => void;
   onAddManualHost: (host: ManualHostInput) => void;
   onDeleteHost: (devId: string) => void;
@@ -57,14 +41,27 @@ export interface VaultViewProps {
   onDeleteKnown: (idx: number) => void;
   onClearLogs: () => void;
   onStopSession: (sesId: string) => void;
+}
+
+export interface VaultViewProps extends VaultHandlers {
+  lang: Lang;
+  devices: Device[];
+  sessions: SinanSession[];
+  audits: AuditEntry[];
+  keychain: KeychainItem[];
+  pfRules: PortForwardRule[];
+  snippets: SnippetItem[];
+  knownHosts: KnownHost[];
+  connLogs: ConnLog[];
+  onBack: () => void;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
+  onCopy: (text: string, msg?: string) => void;
   routeKind: VaultKind;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
   lang,
   devices,
-  sessions,
-  audits,
   keychain,
   pfRules,
   snippets,
@@ -87,7 +84,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onAddKnown,
   onDeleteKnown,
   onClearLogs,
-  onStopSession,
   routeKind,
 }) => {
   const en = lang === 'en';
@@ -145,7 +141,6 @@ const [vaultAddOpen, setVaultAddOpen] = useState<Exclude<VaultKind, 'hosts' | 'l
 const [vField1, setVField1] = useState('');
 const [vField2, setVField2] = useState('');
 const [vField3, setVField3] = useState('');
-const [vField4, setVField4] = useState('');
 const [pfKind, setPfKind] = useState<PortForwardRule['kind']>('Local');
 const [pfName, setPfName] = useState('');
 const [pfBindHost, setPfBindHost] = useState('127.0.0.1');

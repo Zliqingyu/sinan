@@ -141,8 +141,8 @@ export const HubConnectScreen: React.FC<HubConnectScreenProps> = ({ lang, onConn
 
       <p className="w-full max-w-[440px] mx-auto text-[11px] leading-relaxed" style={{ color: 'var(--fg-3)' }}>
         {en
-          ? 'Find it in Settings → Network channels, or the pairing panel on Devices.'
-          : '在电脑上的司南里找：设置 → 网络通道，或设备页的配对面板。'}
+          ? 'Copy the single pairing code from the top of the hub’s Devices page.'
+          : '在电脑上的司南「设备」页顶部复制唯一的配对码。'}
       </p>
     </div>
   );

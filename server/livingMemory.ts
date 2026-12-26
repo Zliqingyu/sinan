@@ -8,7 +8,7 @@ import type {
   MemoryProposal,
   MemoryProposalTarget,
 } from '../src/types/sinan.ts';
-import { assertSafeExternalUrl } from './crypto.ts';
+import { providerText } from './providerCall.ts';
 
 // 默认用应用自己的 data/living-agent; 指向已有 Agent OS 仓库时设 SINAN_AGENT_HOME
 const HOME_DIR = path.resolve(
@@ -555,91 +555,14 @@ async function dreamChat(
   const system =
     '你是 Living Agent OS 的夜间做梦整理器。仅根据用户记录蒸馏 JSON：{"living":"1-3句客观经历总结","reflection":"仅当出现真实教训/协作改进时写1句，否则空字符串"}。禁止编造。';
   const user = `日期：${sourceLabel}\n今日记录：\n${sourceLines.join('\n')}`;
-  const base = (await assertSafeExternalUrl(provider.baseUrl)).toString().replace(/\/+$/, '');
-  const modelId = provider.models[0]?.id || '';
-
-  if (provider.protocol === 'anthropic-messages') {
-    const root = base.replace(/\/v1$/, '');
-    const resp = await fetch(`${root}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': provider.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: modelId || 'claude-haiku-5-5',
-        max_tokens: 800,
-        system,
-        messages: [{ role: 'user', content: user }],
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = (await resp.json()) as { content?: { type?: string; text?: string }[] };
-    return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text || '').join('');
-  }
-
-  if (provider.protocol === 'gemini-native') {
-    const root = base.replace(/\/(v1beta|v1)$/, '');
-    const model = modelId || 'gemini-2.5-flash';
-    const resp = await fetch(
-      `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { temperature: 0.2 },
-        }),
-        signal: AbortSignal.timeout(20000),
-      },
-    );
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = (await resp.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-    };
-    return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  }
-
-  if (provider.protocol === 'openai-responses') {
-    const root = /\/(v1|v4)$/.test(base) ? base : `${base}/v1`;
-    const resp = await fetch(`${root}/responses`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${provider.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: modelId || 'gpt-5.6-luna',
-        instructions: system,
-        input: user,
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = (await resp.json()) as { output_text?: string };
-    return data.output_text || '';
-  }
-
-  const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
-    body: JSON.stringify({
-      model: modelId || 'deepseek-chat',
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
-    signal: AbortSignal.timeout(15000),
+  return providerText(provider, provider.models[0]?.id || '', system, user, {
+    maxTokens: 800,
+    timeoutMs: 20000,
+    chatTimeoutMs: 15000,
+    responsesDefaultModel: 'gpt-5.6-luna',
+    throwOnHttpError: true,
+    tries: 1,
   });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-  return data.choices?.[0]?.message?.content || '';
 }
 
 export async function runNightlyDream(

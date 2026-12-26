@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { totpCode } from './totp.ts';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -22,6 +21,7 @@ import {
   recordIdentityReview,
   SSH_HOST_KEY_IDENTIFIER,
 } from './machine/identity.ts';
+import { formatSize } from './textUtils.ts';
 
 function nowLogTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour12: false });
@@ -387,12 +387,6 @@ export function attachSshTerminalSocket(
     });
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatMtime(unixSec: number): string {
   const d = new Date(unixSec * 1000);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -679,32 +673,4 @@ export async function sshExecCommand(
   } finally {
     client.end();
   }
-}
-
-export async function computeEndpointFingerprint(host: string, port: number): Promise<string | null> {
-  return new Promise((resolve) => {
-    const client = new SshClient();
-    let fp: string | null = null;
-    client.on('error', () => resolve(fp));
-    client.connect({
-      host,
-      port,
-      username: 'probe',
-      readyTimeout: 4000,
-      hostHash: 'sha256',
-      hostVerifier: (hash: string) => {
-        fp = `SHA256:${hash}`;
-        return false; // disconnect right after inspecting host key
-      },
-    });
-    setTimeout(() => {
-      client.end();
-      resolve(fp);
-    }, 4200);
-  });
-}
-
-export function sha256Fingerprint(text: string): string {
-  const h = crypto.createHash('sha256').update(text).digest('base64').replace(/=+$/, '');
-  return `SHA256:${h}`;
 }

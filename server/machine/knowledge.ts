@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { kvStatusFailed, tableExists } from './dbHelpers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -147,29 +148,6 @@ function serializeKnowledge(meta: KnowledgeMeta, body: string): string {
   if (meta.verifiedBy) lines.push(`verified_by: ${cleanLine(meta.verifiedBy, 120)}`);
   lines.push('---', body.replace(/\r\n/g, '\n'));
   return lines.join('\n');
-}
-
-function kvStatusFailed(db: DatabaseSync, key: string): boolean {
-  try {
-    const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
-      | { value: string }
-      | undefined;
-    if (!row) return false;
-    const parsed = JSON.parse(row.value) as { status?: string };
-    return parsed?.status === 'failed';
-  } catch {
-    return false;
-  }
-}
-
-function tableExists(db: DatabaseSync, name: string): boolean {
-  try {
-    return Boolean(
-      db.prepare('SELECT 1 as ok FROM sqlite_master WHERE name = ?').get(name),
-    );
-  } catch {
-    return false;
-  }
 }
 
 export function knowledgeLayerReady(db: DatabaseSync): boolean {

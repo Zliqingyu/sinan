@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { kvGet, kvSet } from './dbHelpers.ts';
+import { LOCAL_HOST_ID } from '../../src/data/cliAgents.ts';
 import os from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Device } from '../../src/types/sinan.ts';
@@ -28,17 +30,7 @@ interface ResolveInternal {
 export const AGENT_PUBLIC_KEY_IDENTIFIER = 'agent_identity_pubkey';
 export const SSH_HOST_KEY_IDENTIFIER = 'ssh_host_key';
 
-const STRONG_TYPES = new Set([
-  'local_hub_id',
-  'linux_machine_id',
-  'darwin_platform_uuid',
-  'windows_smbios_uuid',
-  'agent_node_id',
-  AGENT_PUBLIC_KEY_IDENTIFIER,
-  SSH_HOST_KEY_IDENTIFIER,
-]);
-
-const LOCAL_CONNECTION_IDS = new Set(['__local__', 'local', 'localhost', '本机']);
+const LOCAL_CONNECTION_IDS = new Set([LOCAL_HOST_ID, 'local', 'localhost', '本机']);
 
 export function isLocalConnectionId(value?: string): boolean {
   return LOCAL_CONNECTION_IDS.has(String(value || '').trim().toLowerCase());
@@ -85,25 +77,6 @@ export function hashIdentifier(value: string): string {
 
 export function normalizeIdentifier(ref: IdentifierRef): { type: string; hash: string } {
   return { type: ref.type, hash: hashIdentifier(String(ref.value).trim()) };
-}
-
-function kvGet(db: DatabaseSync, key: string): unknown {
-  const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
-    | { value: string }
-    | undefined;
-  if (!row) return null;
-  try {
-    return JSON.parse(row.value) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-function kvSet(db: DatabaseSync, key: string, value: unknown): void {
-  db.prepare('INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)').run(
-    key,
-    JSON.stringify(value),
-  );
 }
 
 export function machineExists(db: DatabaseSync, machineId: string): boolean {
@@ -672,7 +645,7 @@ export function resolveDevice(
     localMachineId &&
     machineExists(db, localMachineId) &&
     mayUseLoopbackLocalBinding(data) &&
-    (!stored || stored === 'local' || stored === '__local__' || !machineExists(db, stored))
+    (!stored || stored === 'local' || stored === LOCAL_HOST_ID || !machineExists(db, stored))
   ) {
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(localMachineId, rawId);
     return { status: 'resolved', machineId: localMachineId, via: [] };
@@ -681,7 +654,7 @@ export function resolveDevice(
     db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run('', rawId);
     stored = '';
   }
-  if (stored === 'local' || stored === '__local__') {
+  if (stored === 'local' || stored === LOCAL_HOST_ID) {
     const local = getLocalMachineId(db);
     if (local && machineExists(db, local)) {
       db.prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(local, rawId);

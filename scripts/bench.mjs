@@ -146,18 +146,15 @@ try {
   const rss = await rssKb(child.pid);
   results.idleRssMb = rss ? Math.round((rss / 1024) * 10) / 10 : null;
 
-  const passcode = 'bench-pass-123';
   let token;
   try {
-    const claim = await api('/api/auth/claim', {
-      method: 'POST',
-      body: JSON.stringify({ passcode }),
-    });
-    token = (await claim.json()).token;
+    const auto = await api('/api/auth/auto', { method: 'POST' });
+    token = (await auto.json()).token;
   } catch {
+    const bootstrap = await api('/api/bootstrap');
     const login = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ passcode }),
+      body: JSON.stringify({ code: bootstrap.pairing?.code || '' }),
     });
     token = (await login.json()).token;
   }

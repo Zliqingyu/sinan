@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { tableExists } from './dbHelpers.ts';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { getDataDir } from '../db.ts';
@@ -177,14 +178,6 @@ export function listMachineConflicts(db: DatabaseSync): ConflictRow[] {
   }));
 }
 
-
-function tableExists(db: DatabaseSync, name: string): boolean {
-  try {
-    return Boolean(db.prepare('SELECT 1 as ok FROM sqlite_master WHERE name = ?').get(name));
-  } catch {
-    return false;
-  }
-}
 
 /**
  * 彻底删除机器资产：知识文件、索引、Facts、Events、身份标识和机器行。

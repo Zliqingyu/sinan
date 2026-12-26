@@ -61,7 +61,6 @@ function manualSshDevice(): Device {
     agents: [],
     sec: { extExec: true, roOutside: true, revoked: false },
     endpoints: [],
-    files: null,
     workdirs: ['/root'],
     agentVer: '—',
   };
@@ -72,7 +71,7 @@ test('配对码不能冒用同名手动 SSH 设备的 id 与密钥路径', () =>
   db.upsertDevice(ssh, { isReal: true });
   const machineId = ensureLocalMachine(db.getDbHandle());
   db.getDbHandle().prepare('UPDATE devices SET machine_id = ? WHERE id = ?').run(machineId, ssh.id);
-  const code = db.issuePairingCode('http://hub', { permanent: true, reusable: true }).code;
+  const code = db.createPairingCode().code;
 
   const ws = new FakeWs();
   attachAgentSocket(ws as unknown as WebSocket, '203.0.113.7', () => {});

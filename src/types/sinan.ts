@@ -1,7 +1,5 @@
 export type TabId = 'devices' | 'sinan' | 'chat' | 'settings';
 
-export type WorkspaceMode = 'agents' | 'chat';
-
 export type DeviceChannel =
   | 'LAN'
   | 'Tunnel'
@@ -13,28 +11,9 @@ export type DeviceChannel =
   | 'mesh'
   | 'reverse'
   | '离线';
-/**
- * 通道只按「手机怎么找到这台电脑」分类：
- * direct  直连——局域网 IP 或公网地址 + 端口
- * mesh    组网——Tailscale / Headscale / ZeroTier 这类覆盖网络
- * reverse 反向隧道——frp / cloudflared / ngrok / ssh -R，电脑主动连出去
- */
-export type NetworkChannelKind = 'direct' | 'mesh' | 'reverse';
 export type DeviceStatus = 'online' | 'offline';
 export type HostProtocol = 'SSH' | 'Mosh' | 'Telnet' | 'Serial';
 export type HostAuthType = 'key' | 'password' | 'identity';
-
-export interface NetworkChannelConfig {
-  id: string;
-  name: string;
-  kind: NetworkChannelKind;
-  endpoint: string;
-  authToken?: string;
-  enabled: boolean;
-  status: 'connected' | 'disconnected' | 'degraded';
-  latencyMs?: number;
-  builtin?: boolean;
-}
 
 export interface FileEntry {
   name: string;
@@ -85,7 +64,6 @@ export interface Device {
   keyId: string;
   keyPath?: string;
   remoteHostname?: string;
-  tunnelPort?: number;
   agentRemote?: boolean;
   stdioAgent?: boolean;
   nodePath?: string;
@@ -99,7 +77,6 @@ export interface Device {
   heartbeat: number[];
   agents: DetectedAgent[];
   sec: DeviceSecurity;
-  files: DirNode | null;
   endpoints: DeviceEndpoint[];
   /* Termius-style host connection options */
   protocol?: HostProtocol;
@@ -208,18 +185,6 @@ export interface ConnLog {
 
 export interface PairingInfo {
   code: string;
-  ttl: string;
-  expiresAt?: number;
-  fingerprint?: string;
-  newDevice: string;
-  commands: {
-    windows: string;
-    linux: string;
-  };
-  scriptPreview: {
-    windows: string;
-    linux: string;
-  };
 }
 
 /* ---------- Chat（自定义多 API / 多模型） ---------- */
@@ -412,7 +377,6 @@ export type DetailSection = 'over' | 'agents' | 'sessions' | 'files' | 'sec' | '
 
 export type RouteState =
   | { tab: 'devices'; view: 'list' }
-  | { tab: 'devices'; view: 'add' }
   | { tab: 'devices'; view: 'connect' }
   | { tab: 'devices'; view: 'detail'; id: string; section?: DetailSection }
   | { tab: 'devices'; view: 'term'; id: string }
@@ -422,11 +386,9 @@ export type RouteState =
   | { tab: 'settings'; view: 'list' }
   | { tab: 'settings'; view: 'hubs' }
   | { tab: 'settings'; view: 'providers' }
-  | { tab: 'settings'; view: 'channels' }
   | { tab: 'settings'; view: 'mcp' }
   | { tab: 'settings'; view: 'skills' }
   | { tab: 'settings'; view: 'agents' }
-  | { tab: 'settings'; view: 'local-agents' }
   | { tab: 'settings'; view: 'agent-link' }
   | { tab: 'settings'; view: 'vault'; kind: VaultKind };
 
@@ -439,6 +401,18 @@ export interface SkillItem {
   source: 'local' | 'custom';
   origin?: string;
   path?: string;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport?: 'stdio' | 'http' | 'sse';
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  enabled: boolean;
 }
 
 export interface ToastItem {

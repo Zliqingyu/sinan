@@ -32,7 +32,6 @@ function device(id: string, extra: Partial<Device> = {}): Device {
     agents: [],
     sec: { extExec: false, roOutside: true, revoked: false },
     endpoints: [],
-    files: null,
     ...extra,
   };
 }
@@ -79,7 +78,6 @@ function boundMachine(db: DatabaseSync, deviceId: string): string {
 }
 
 const NODE_A = `m_${'a'.repeat(32)}`;
-const NODE_B = `m_${'b'.repeat(32)}`;
 const PUB_A = 'a'.repeat(64);
 const HOST_A = 'SHA256:host-key-a';
 const HOST_B = 'SHA256:host-key-b';

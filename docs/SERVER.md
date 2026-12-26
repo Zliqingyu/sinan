@@ -86,12 +86,10 @@ WantedBy=default.target
 | `APP_URL` | 反向代理/自定义域名访问时填写固定公网地址，例如 `https://hub.example.com`；也用于配对地址生成 |
 | `SINAN_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔；默认只允许 IP、localhost、`*.ts.net`、`*.local` |
 | `SINAN_ALLOW_ANY_HOST=1` | 关闭 Host 白名单（仅在明确知道风险时使用） |
-| `SINAN_API_TOKEN` | 给 MCP/脚本用的长期 Bearer token；设置后前端需在连接页输入该 token |
-| `SINAN_ALLOW_AUTO_AUTH=1` | 兼容保留；现在默认允许本机回环和 Tailscale 来源免密，设置 `SINAN_API_TOKEN` 后关闭 |
 | `SINAN_TRUST_PROXY` | 反代不在 loopback 时设置为代理层数或 `true` |
 | `SINAN_DISABLE_AUTO_IMPORT=1` | 启动时不自动扫描/试登录 `~/.ssh/config` 与 Tailscale 设备 |
 
-连接页可以填 `SINAN_API_TOKEN`（给 MCP/脚本用），也可以输入本机识别码 + 验证码（向日葵/ToDesk 式）。这两个码在 设置 → 手机连接地址 里显示；验证码可刷新，刷新后旧码不能用于新连接。
+连接页只需输入 hub 设备页顶部显示的单个配对码；同一个配对码也用于把另一台 Sinan 接入本机（可作为被控端连接，或在另一台 Sinan 里填本机地址）。
 
 服务器包可以解压到任意目录。在该目录运行 `./install-service.sh`，脚本会按自身位置生成 systemd unit，并把该目录下的 `server.env`（没有时退回 `.env`）作为环境文件；令牌只需写在 env 文件里，不要写进 unit。
 

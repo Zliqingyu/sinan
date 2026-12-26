@@ -17,12 +17,6 @@ export function isMobileClient(): boolean {
   return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
 }
 
-/** 原生 App（Capacitor）里 WebView 没有下载器，得走系统 DownloadManager */
-export function isDesktopApp(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /electron/i.test(navigator.userAgent);
-}
-
 export function isNativeApp(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };

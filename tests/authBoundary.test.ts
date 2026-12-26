@@ -88,7 +88,7 @@ test('loopback auto login works without an opt-in; APIs still need a token', asy
 });
 
 test('opt-in auto login still works for local development', async () => {
-  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+  await withServer({}, async (base) => {
     const auto = await fetch(`${base}/api/auth/auto`, { method: 'POST' });
     assert.equal(auto.status, 200);
     const body = (await auto.json()) as { token?: string };
@@ -101,7 +101,7 @@ test('opt-in auto login still works for local development', async () => {
 });
 
 test('opt-in auto login rejects a spoofed Host header', async () => {
-  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+  await withServer({}, async (base) => {
     const url = new URL(base);
     const status = await new Promise<number>((resolve, reject) => {
       const req = http.request(
@@ -124,30 +124,32 @@ test('opt-in auto login rejects a spoofed Host header', async () => {
   });
 });
 
-test('device code + verification code log in like Sunlogin/ToDesk', async () => {
-  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
-    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
-      token: string;
-    };
-    const authHeaders = { Authorization: `Bearer ${auto.token}` };
+async function pairingCodeFor(base: string): Promise<{ code: string; token: string }> {
+  const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
+    token: string;
+  };
+  const boot = await fetch(`${base}/api/bootstrap`, {
+    headers: { Authorization: `Bearer ${auto.token}` },
+  });
+  assert.equal(boot.status, 200);
+  const data = (await boot.json()) as { pairing?: { code?: string } };
+  assert.ok(data.pairing?.code);
+  return { code: data.pairing.code, token: auto.token };
+}
 
-    const unauth = await fetch(`${base}/api/device-identity`);
-    assert.equal(unauth.status, 401);
+async function postLogin(base: string, code: string) {
+  return fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+}
 
-    const identityRes = await fetch(`${base}/api/device-identity`, { headers: authHeaders });
-    assert.equal(identityRes.status, 200);
-    const { identity } = (await identityRes.json()) as {
-      identity: { deviceCode: string; verifyCode: string; deviceCodeDisplay: string };
-    };
-    assert.match(identity.deviceCode, /^\d{9}$/);
-    assert.match(identity.verifyCode, /^[A-HJ-NP-Z2-9]{6}$/);
-    assert.match(identity.deviceCodeDisplay, /^\d{3} \d{3} \d{3}$/);
+test('the single pairing code logs into the console and can be rotated', async () => {
+  await withServer({}, async (base) => {
+    const { code, token: adminToken } = await pairingCodeFor(base);
 
-    const login = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
-    });
+    const login = await postLogin(base, code);
     assert.equal(login.status, 200);
     const { token } = (await login.json()) as { token: string };
     assert.ok(token);
@@ -156,112 +158,47 @@ test('device code + verification code log in like Sunlogin/ToDesk', async () => 
     });
     assert.equal(machines.status, 200);
 
-    const wrong = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: 'AAAAAA' }),
-    });
+    const wrong = await postLogin(base, 'SN-WRONG-CODE');
     assert.equal(wrong.status, 401);
 
-    const refreshedRes = await fetch(`${base}/api/device-identity/refresh`, {
+    const refreshed = await fetch(`${base}/api/pairing/refresh`, {
       method: 'POST',
-      headers: authHeaders,
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(refreshedRes.status, 200);
-    const refreshed = (await refreshedRes.json()) as {
-      identity: { deviceCode: string; verifyCode: string };
-    };
-    assert.equal(refreshed.identity.deviceCode, identity.deviceCode);
-    assert.notEqual(refreshed.identity.verifyCode, identity.verifyCode);
-
-    const oldLogin = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
-    });
-    assert.equal(oldLogin.status, 401);
-
-    const newLogin = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceCode: refreshed.identity.deviceCode,
-        verifyCode: refreshed.identity.verifyCode,
-      }),
-    });
-    assert.equal(newLogin.status, 200);
+    assert.equal(refreshed.status, 200);
+    const next = (await refreshed.json()) as { code: string };
+    assert.notEqual(next.code, code);
+    assert.equal((await postLogin(base, code)).status, 401, '旧配对码失效');
+    assert.equal((await postLogin(base, next.code)).status, 200);
   });
 });
 
-test('device login is rate limited after repeated wrong codes', async () => {
+test('pairing-code login is rate limited after repeated wrong codes', async () => {
   await withServer({}, async (base) => {
-    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
-      token: string;
-    };
-    const identityRes = await fetch(`${base}/api/device-identity`, {
-      headers: { Authorization: `Bearer ${auto.token}` },
-    });
-    const { identity } = (await identityRes.json()) as {
-      identity: { verifyCode: string };
-    };
-
     for (let i = 0; i < 10; i += 1) {
-      const res = await fetch(`${base}/api/auth/device-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
-      });
+      const res = await postLogin(base, 'SN-WRONG-CODE');
       assert.equal(res.status, 401);
     }
-    const limited = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
-    });
+    const limited = await postLogin(base, 'SN-WRONG-CODE');
     assert.equal(limited.status, 429);
   });
 });
 
-test('a successful device login clears previous failures', async () => {
+test('a successful pairing-code login clears previous failures', async () => {
   await withServer({}, async (base) => {
-    const auto = (await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json()) as {
-      token: string;
-    };
-    const identityRes = await fetch(`${base}/api/device-identity`, {
-      headers: { Authorization: `Bearer ${auto.token}` },
-    });
-    const { identity } = (await identityRes.json()) as {
-      identity: { deviceCode: string; verifyCode: string };
-    };
-
+    const { code } = await pairingCodeFor(base);
     for (let i = 0; i < 9; i += 1) {
-      const res = await fetch(`${base}/api/auth/device-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
-      });
-      assert.equal(res.status, 401);
+      assert.equal((await postLogin(base, 'SN-WRONG-CODE')).status, 401);
     }
-    const good = await fetch(`${base}/api/auth/device-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceCode: identity.deviceCode, verifyCode: identity.verifyCode }),
-    });
-    assert.equal(good.status, 200);
-
+    assert.equal((await postLogin(base, code)).status, 200);
     for (let i = 0; i < 9; i += 1) {
-      const res = await fetch(`${base}/api/auth/device-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceCode: '000000000', verifyCode: identity.verifyCode }),
-      });
-      assert.equal(res.status, 401);
+      assert.equal((await postLogin(base, 'SN-WRONG-CODE')).status, 401);
     }
   });
 });
 
 test('the local hub machine cannot be purged', async () => {
-  await withServer({ SINAN_ALLOW_AUTO_AUTH: '1' }, async (base) => {
+  await withServer({}, async (base) => {
     const auto = await (await fetch(`${base}/api/auth/auto`, { method: 'POST' })).json() as {
       token: string;
     };

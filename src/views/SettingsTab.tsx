@@ -1,18 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   Bell,
   ArrowLeftRight,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Cpu,
   Globe,
   KeyRound,
   Languages,
   Library,
-  Lock,
   Network,
   Plus,
   RefreshCw,
@@ -24,22 +22,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
-import { AppHeader, ToggleSwitch, channelBadgeStyle } from '../components/UiPrimitives';
-import { chLabel, lz, type Lang } from '../i18n/translations';
+import { AppHeader, ToggleSwitch } from '../components/UiPrimitives';
+import { lz, type Lang } from '../i18n/translations';
 import type {
   ApiProviderConfig,
   AppPrefs,
   AuditEntry,
   ConnLog,
   Device,
-  DeviceChannel,
-  DeviceEndpoint,
-  HostAuthType,
-  HostProtocol,
   KeychainItem,
   KnownHost,
-  NetworkChannelConfig,
-  NetworkChannelKind,
   PortForwardRule,
   PromptPreset,
   RouteState,
@@ -49,16 +41,12 @@ import type {
 } from '../types/sinan';
 import { ProvidersManager } from './ProvidersManager';
 import { useIsMobileClient } from '../utils/platform';
-import { ChannelsView } from './settings/ChannelsView';
 import { ConnectHubView } from './device/ConnectHubView';
 import { HubsView } from './settings/HubsView';
 import { McpServersView } from './McpServersView';
 import { SkillsView } from './SkillsView';
-import { PROTOCOLS } from './settings/hostTypes';
-import type { ManualHostInput, NetworkDiscovery } from './settings/hostTypes';
-import { VaultView } from './settings/VaultView';
+import { VaultView, type VaultHandlers } from './settings/VaultView';
 import { apiFetch, getHubBase, openExternal } from '../utils/apiClient';
-import { matchesKind } from '../utils/channels';
 import { CLI_AGENTS, DEFAULT_ENABLED_AGENTS, getEnabledAgentsForDevice } from '../data/cliAgents';
 
 function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
@@ -79,7 +67,7 @@ export type { ManualHostInput } from './settings/hostTypes';
 export { PROTOCOLS } from './settings/hostTypes';
 
 
-interface SettingsTabProps {
+interface SettingsTabProps extends VaultHandlers {
   appVersion?: string;
   lang: Lang;
   route: Extract<RouteState, { tab: 'settings' }>;
@@ -93,7 +81,6 @@ interface SettingsTabProps {
   snippets: SnippetItem[];
   knownHosts: KnownHost[];
   connLogs: ConnLog[];
-  chatTabEnabled: boolean;
   providers: ApiProviderConfig[];
   presets: PromptPreset[];
   prefs: AppPrefs;
@@ -101,7 +88,6 @@ interface SettingsTabProps {
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
   onCopy: (text: string, msg?: string) => void;
-  onToggleChatTab: (next: boolean) => void;
   onUpdatePrefs: (patch: Partial<AppPrefs>) => void;
   onAddProvider: (p: ApiProviderConfig) => void;
   onUpdateProvider: (id: string, patch: Partial<ApiProviderConfig>) => void;
@@ -109,34 +95,25 @@ interface SettingsTabProps {
   onAddPreset: (name: string, prompt: string) => PromptPreset;
   onUpdatePreset: (id: string, patch: Partial<PromptPreset>) => void;
   onDeletePreset: (id: string) => void;
-  onSaveHost: (devId: string, patch: Partial<Device>) => void;
-  onAddManualHost: (host: ManualHostInput) => void;
-  onDeleteHost: (devId: string) => void;
-  onConnectSsh: (devId: string) => void;
-  networkChannels: NetworkChannelConfig[];
-  onAddNetworkChannel: (ch: Omit<NetworkChannelConfig, 'id' | 'status'>) => void;
-  onToggleNetworkChannel: (id: string, enabled: boolean) => void;
-  onProbeNetworkChannel: (id: string) => void;
-  onDeleteNetworkChannel: (id: string) => void;
-  onAddEndpoint: (devId: string, endpoint: DeviceEndpoint) => void;
-  onSelectEndpoint: (devId: string, epIdx: number) => void;
-  onProbeEndpoint: (devId: string, epIdx: number) => void;
-  onDeleteEndpoint: (devId: string, epIdx: number) => void;
-  onAddKeychain: (item: KeychainItem) => void;
-  onDeleteKeychain: (idx: number) => void;
-  onAddPf: (rule: PortForwardRule) => void;
-  onTogglePf: (idx: number) => void;
-  onDeletePf: (idx: number) => void;
-  onAddSnippet: (item: SnippetItem) => void;
-  onDeleteSnippet: (idx: number) => void;
-  onAddKnown: (item: KnownHost) => void;
-  onDeleteKnown: (idx: number) => void;
-  onClearLogs: () => void;
-  onStopSession: (sesId: string) => void;
 }
 
 
 
+
+type HubAddressEntry = { url: string; kind: 'lan' | 'tailscale' | 'public' };
+type HubAddressResponse = { port?: number; urls?: string[]; entries?: HubAddressEntry[] };
+
+let hubAddressRequest: Promise<HubAddressResponse> | null = null;
+/** 地址与端口共用一次请求，设置页只拉一遍。 */
+function fetchHubAddresses(): Promise<HubAddressResponse> {
+  if (!hubAddressRequest) {
+    hubAddressRequest = apiFetch<HubAddressResponse>('/api/system/addresses').catch((err) => {
+      hubAddressRequest = null;
+      throw err;
+    });
+  }
+  return hubAddressRequest;
+}
 
 /** 手机连接地址：Tailscale 优先（外出可用），局域网作同 Wi-Fi 备选。 */
 const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err') => void }> = ({ en, onToast }) => {
@@ -144,8 +121,9 @@ const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err')
   const [draft, setDraft] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   React.useEffect(() => {
-    void apiFetch<{ port: number }>('/api/system/addresses')
+    void fetchHubAddresses()
       .then((r) => {
+        if (r.port == null) return;
         setCurrent(r.port);
         setDraft(String(r.port));
       })
@@ -193,13 +171,11 @@ const HubPortRow: React.FC<{ en: boolean; onToast: (m: string, k?: 'ok' | 'err')
   );
 };
 
-type HubAddressEntry = { url: string; kind: 'lan' | 'tailscale' | 'public' };
-
 const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = ({ en, onToast }) => {
   const [entries, setEntries] = React.useState<HubAddressEntry[]>([]);
   React.useEffect(() => {
     let active = true;
-    void apiFetch<{ urls?: string[]; entries?: HubAddressEntry[] }>('/api/system/addresses')
+    void fetchHubAddresses()
       .then((r) => {
         if (!active) return;
         const list =
@@ -258,122 +234,58 @@ const HubAddressRow: React.FC<{ en: boolean; onToast: (m: string) => void }> = (
   );
 };
 
-type DeviceIdentityInfo = {
-  deviceCode: string;
-  deviceCodeDisplay: string;
-  verifyCode: string;
-  createdAt: string;
-  rotatedAt: string;
-};
-
-/** 向日葵/ToDesk 式：本机显示识别码 + 验证码，控制端输入这两个码登录。 */
-const DeviceIdentityRow: React.FC<{
-  en: boolean;
-  onToast: (m: string, k?: 'ok' | 'err' | 'warn') => void;
-}> = ({ en, onToast }) => {
-  const [identity, setIdentity] = useState<DeviceIdentityInfo | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = React.useCallback(async () => {
-    try {
-      const res = await apiFetch<{ identity: DeviceIdentityInfo }>('/api/device-identity');
-      setIdentity(res.identity);
-    } catch {
-      // 未登录或旧 hub 没有这个接口时保持隐藏
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const copy = (value: string, label: string) => {
-    if (!navigator.clipboard) {
-      onToast(en ? 'Clipboard unavailable' : '剪贴板不可用', 'err');
-      return;
-    }
-    void navigator.clipboard.writeText(value).then(
-      () => onToast(en ? `${label} copied` : `${label}已复制`, 'ok'),
-      () => onToast(en ? 'Copy failed' : '复制失败', 'err'),
-    );
-  };
-
-  const refresh = async () => {
-    if (!window.confirm(en ? 'Refresh the verification code? Old codes stop working for new logins.' : '刷新验证码？旧验证码将无法再用于新登录。')) return;
-    setBusy(true);
-    try {
-      const res = await apiFetch<{ identity: DeviceIdentityInfo }>('/api/device-identity/refresh', {
-        method: 'POST',
-      });
-      setIdentity(res.identity);
-      onToast(en ? 'Verification code refreshed' : '验证码已刷新', 'ok');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'failed', 'err');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!identity) return null;
-
-  return (
-    <div className="px-4 py-2.5 border-t" style={{ borderColor: 'var(--divider)' }}>
-      <div className="flex items-center gap-3 mb-1.5">
-        <KeyRound className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-        <div className="flex-1 min-w-0">
-          <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-            {en ? 'Device code' : '本机识别码'}
-          </div>
-          <div className="text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-            {en
-              ? 'Enter both codes on the other device to log in. The verification code can be refreshed.'
-              : '手机/其他电脑登录时输入这两个码；验证码可随时刷新。'}
-          </div>
+const NavRow: React.FC<{
+  icon: LucideIcon;
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  right?: React.ReactNode;
+  rightText?: React.ReactNode;
+  onClick: () => void;
+}> = ({ icon: Icon, title, subtitle, right, rightText, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
+  >
+    <Icon className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
+    <div className="flex-1 min-w-0">
+      <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
+        {title}
+      </div>
+      {subtitle ? (
+        <div className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--fg-3)' }}>
+          {subtitle}
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => copy(identity.deviceCode, en ? 'Device code' : '识别码')}
-          className="rounded-lg border px-2.5 py-2 text-left cursor-pointer"
-          style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
-        >
-          <div className="text-[10px] mb-0.5" style={{ color: 'var(--fg-3)' }}>
-            {en ? 'Device code' : '识别码'}
-          </div>
-          <div className="font-mono-tabular text-[17px] font-bold tracking-[0.08em]" style={{ color: 'var(--fg)' }}>
-            {identity.deviceCodeDisplay}
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => copy(identity.verifyCode, en ? 'Verification code' : '验证码')}
-          className="rounded-lg border px-2.5 py-2 text-left cursor-pointer"
-          style={{ borderColor: 'var(--divider)', background: 'var(--input)' }}
-        >
-          <div className="text-[10px] mb-0.5" style={{ color: 'var(--fg-3)' }}>
-            {en ? 'Verification code' : '验证码'}
-          </div>
-          <div className="font-mono-tabular text-[17px] font-bold tracking-[0.15em]" style={{ color: 'var(--accent)' }}>
-            {identity.verifyCode}
-          </div>
-        </button>
-      </div>
-
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void refresh()}
-        className="mt-2 min-h-[30px] px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
-        style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
-      >
-        <RefreshCw className="w-3.5 h-3.5" />
-        {busy ? '…' : en ? 'Refresh verification code' : '刷新验证码'}
-      </button>
+      ) : null}
     </div>
-  );
-};
+    {rightText !== undefined ? (
+      <span className="font-mono-tabular text-[12px] shrink-0" style={{ color: 'var(--fg-3)' }}>
+        {rightText}
+      </span>
+    ) : null}
+    {right}
+    <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
+  </button>
+);
+
+const ShowMoreButton: React.FC<{ show: boolean; count: number; en: boolean; onToggle: () => void }> = ({
+  show,
+  count,
+  en,
+  onToggle,
+}) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    className="w-full h-10 rounded-xl border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+    style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
+  >
+    <span>
+      {show ? (en ? 'Show less' : '收起') : en ? `Show more (${count})` : `显示更多 (${count})`}
+    </span>
+    <ChevronDown className="w-4 h-4 transition-transform" style={{ transform: show ? 'rotate(180deg)' : undefined }} />
+  </button>
+);
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   appVersion = '0.0.0',
@@ -389,7 +301,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   snippets,
   knownHosts,
   connLogs,
-  chatTabEnabled,
   providers,
   presets,
   prefs,
@@ -397,7 +308,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onBack,
   onToast,
   onCopy,
-  onToggleChatTab,
   onUpdatePrefs,
   onAddProvider,
   onUpdateProvider,
@@ -409,15 +319,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onAddManualHost,
   onDeleteHost,
   onConnectSsh,
-  networkChannels,
-  onAddNetworkChannel,
-  onToggleNetworkChannel,
-  onProbeNetworkChannel,
-  onDeleteNetworkChannel,
-  onAddEndpoint,
-  onSelectEndpoint,
-  onProbeEndpoint,
-  onDeleteEndpoint,
   onAddKeychain,
   onDeleteKeychain,
   onAddPf,
@@ -431,17 +332,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onStopSession,
 }) => {
   const en = lang === 'en';
-  const vaultTitle = (kind: VaultKind): string => {
-    const map: Record<VaultKind, string> = {
-      hosts: 'Hosts',
-      keychain: 'Keychain',
-      pf: 'Port Forwarding',
-      snippets: 'Snippets',
-      known: 'Known Hosts',
-      logs: en ? 'Connection Logs' : '连接日志',
-    };
-    return map[kind];
-  };
 
 const [tsInfo, setTsInfo] = useState<{ installed: boolean; connected: boolean; cli: boolean; peers: number } | null>(null);
 const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; url?: string; error?: string } | null>(null);
@@ -461,29 +351,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [presetPromptDraft, setPresetPromptDraft] = useState('');
-  // 被控端（B）配对串与 hub 邀请串：签名/验签都在本地 hub API，前端只展示与核对指纹。
-  const [pairCreateOpen, setPairCreateOpen] = useState(false);
-  const [pairCreated, setPairCreated] = useState<{
-    pairing: string;
-    fingerprint: string;
-    shortCode: string;
-    expiresAt: number;
-  } | null>(null);
-  const [pairErr, setPairErr] = useState('');
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteRaw, setInviteRaw] = useState('');
-  const [inviteFingerprint, setInviteFingerprint] = useState('');
-  const [inviteVerified, setInviteVerified] = useState<{ hub: string; fingerprint: string } | null>(null);
-  const [pairSaving, setPairSaving] = useState(false);
-  // 被控端配对口令：只显示是否已设置，不显示盐或哈希。
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [passwordDraft, setPasswordDraft] = useState('');
-  const [passwordConfigured, setPasswordConfigured] = useState(false);
-  const [passwordErr, setPasswordErr] = useState('');
-
-
-
-
   const exportBackupFile = async (includeSecrets: boolean) => {
     setBackupBusy(true);
     setBackupErr('');
@@ -550,73 +417,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       .catch(() => setTsInfo({ installed: false, connected: false, cli: false, peers: 0 }));
   }, []);
 
-  useEffect(() => {
-    if (getHubBase()) return;
-    void apiFetch<{ configured: boolean }>('/api/pairing/password')
-      .then((s) => setPasswordConfigured(Boolean(s.configured)))
-      .catch(() => setPasswordConfigured(false));
-  }, []);
-
-  const savePairingPassword = async (clear: boolean) => {
-    setPairSaving(true);
-    setPasswordErr('');
-    try {
-      const saved = await apiFetch<{ configured: boolean }>('/api/pairing/password', {
-        method: 'POST',
-        body: JSON.stringify({ password: clear ? '' : passwordDraft }),
-      });
-      setPasswordConfigured(Boolean(saved.configured));
-      setPasswordDraft('');
-      setPasswordOpen(false);
-      onToast(
-        clear
-          ? en ? 'Pairing password cleared' : '配对口令已清除'
-          : en ? 'Pairing password saved' : '配对口令已保存',
-      );
-    } catch (err) {
-      setPasswordErr(err instanceof Error ? err.message : (en ? 'Could not save pairing password' : '保存配对口令失败'));
-    } finally {
-      setPairSaving(false);
-    }
-  };
-
-  const createControlledPairing = async () => {
-    setPairSaving(true);
-    setPairErr('');
-    setPairCreated(null);
-    try {
-      const created = await apiFetch<{
-        pairing: string;
-        fingerprint: string;
-        shortCode: string;
-        expiresAt: number;
-      }>('/api/pairing/v2/create', { method: 'POST', body: JSON.stringify({}) });
-      setPairCreated(created);
-    } catch (err) {
-      setPairErr(err instanceof Error ? err.message : (en ? 'Could not create pairing string' : '生成配对串失败'));
-    } finally {
-      setPairSaving(false);
-    }
-  };
-
-  const saveHubInvite = async () => {
-    setPairSaving(true);
-    setPairErr('');
-    setInviteVerified(null);
-    try {
-      const saved = await apiFetch<{ hub: string; hubFingerprint: string }>('/api/pairing/v2/invite', {
-        method: 'POST',
-        body: JSON.stringify({ invite: inviteRaw.trim(), fingerprint: inviteFingerprint.trim() }),
-      });
-      setInviteVerified({ hub: saved.hub, fingerprint: saved.hubFingerprint });
-      onToast(en ? 'Hub invite saved' : 'Hub 邀请串已保存');
-    } catch (err) {
-      setPairErr(err instanceof Error ? err.message : (en ? 'Could not save invite' : '保存邀请串失败'));
-    } finally {
-      setPairSaving(false);
-    }
-  };
-
   /* ---------------- 1.1 MCP Servers ---------------- */
   if (route.view === 'mcp') {
     return <McpServersView lang={lang} onBack={onBack} onToast={onToast} />;
@@ -643,6 +443,13 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
     const primaryAgents = CLI_AGENTS.filter((a) => defaultSet.has(a.id) || enabledSet.has(a.id));
     const extraCount = CLI_AGENTS.length - primaryAgents.length;
     const visibleAgents = showAllAgents ? CLI_AGENTS : primaryAgents;
+    const installedMap = new Map(localAgents.map((a) => [a.id, a]));
+    const activeLocal = prefs.localEnabledAgents?.length
+      ? prefs.localEnabledAgents
+      : localAgents.length
+        ? localAgents.map((a) => a.id)
+        : DEFAULT_ENABLED_AGENTS;
+    const activeLocalSet = new Set(activeLocal);
 
     return (
       <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
@@ -727,90 +534,43 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             </div>
 
             {extraCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowAllAgents((v) => !v)}
-                className="w-full h-10 rounded-xl border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{
-                  background: 'var(--raised)',
-                  borderColor: 'var(--divider)',
-                  color: 'var(--fg-2)',
-                }}
-              >
-                <span>
-                  {showAllAgents
-                    ? (en ? 'Show less' : '收起')
-                    : (en ? `Show more (${extraCount})` : `显示更多 (${extraCount})`)}
-                </span>
-                <ChevronDown
-                  className="w-4 h-4 transition-transform"
-                  style={{ transform: showAllAgents ? 'rotate(180deg)' : undefined }}
-                />
-              </button>
+              <ShowMoreButton
+                show={showAllAgents}
+                count={extraCount}
+                en={en}
+                onToggle={() => setShowAllAgents((v) => !v)}
+              />
             )}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
-  /* ---------------- 1.35 Manage Local Agents (PC Only) ---------------- */
-  if (route.view === 'local-agents') {
-    const installedMap = new Map(localAgents.map((a) => [a.id, a]));
-    const activeLocal = prefs.localEnabledAgents?.length
-      ? prefs.localEnabledAgents
-      : localAgents.length
-        ? localAgents.map((a) => a.id)
-        : DEFAULT_ENABLED_AGENTS;
-    const activeLocalSet = new Set(activeLocal);
-    const defaultSet = new Set(DEFAULT_ENABLED_AGENTS);
-    const primaryLocal = CLI_AGENTS.filter(
-      (a) => installedMap.has(a.id) || defaultSet.has(a.id) || activeLocalSet.has(a.id),
-    );
-    const extraLocalCount = CLI_AGENTS.length - primaryLocal.length;
-    const visibleLocal = showAllAgents ? CLI_AGENTS : primaryLocal;
-
-    return (
-      <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
-        <AppHeader
-          title={en ? 'Manage Local Agents' : '管理本地智能体'}
-          lang={lang}
-          onBack={onBack}
-          right={
-            !isMobile && onRefreshLocalAgents ? (
-              <button
-                type="button"
-                disabled={localAgentsRefreshing}
-                onClick={() => {
-                  setLocalAgentsRefreshing(true);
-                  void Promise.resolve(onRefreshLocalAgents())
-                    .then(() => onToast(en ? 'Scanned local CLIs' : '已重新扫描本机 CLI'))
-                    .finally(() => setLocalAgentsRefreshing(false));
-                }}
-                aria-label={en ? 'Rescan' : '重新扫描'}
-                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-45"
-                style={{ color: 'var(--accent)' }}
-              >
-                <RefreshCw className={`w-[19px] h-[19px] ${localAgentsRefreshing ? 'sn-spin' : ''}`} />
-              </button>
-            ) : undefined
-          }
-        />
-        <div className="sn-scroll flex-1 px-4 md:px-6 pt-3 pb-6">
-          <div className="max-w-3xl mx-auto w-full space-y-3">
-            {isMobile ? (
-              <div
-                className="rounded-2xl border p-4 text-[13px]"
-                style={{ background: 'var(--raised)', borderColor: 'var(--divider)', color: 'var(--fg-2)' }}
-              >
-                {en
-                  ? 'Local agents run on PC only.'
-                  : '本地智能体仅电脑端可用。'}
-              </div>
-            ) : (
+            {!isMobile && (
               <>
-                <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-                  {visibleLocal.map((a) => {
+                <div className="flex items-center justify-between pt-3">
+                  <div className="text-[12px] font-semibold px-1" style={{ color: 'var(--fg-2)' }}>
+                    {en ? 'Local agents on this PC' : '本机智能体'}
+                  </div>
+                  {onRefreshLocalAgents && (
+                    <button
+                      type="button"
+                      disabled={localAgentsRefreshing}
+                      onClick={() => {
+                        setLocalAgentsRefreshing(true);
+                        void Promise.resolve(onRefreshLocalAgents())
+                          .then(() => onToast(en ? 'Scanned local CLIs' : '已重新扫描本机 CLI'))
+                          .finally(() => setLocalAgentsRefreshing(false));
+                      }}
+                      aria-label={en ? 'Rescan local agents' : '重新扫描本机智能体'}
+                      className="w-8 h-8 inline-flex items-center justify-center rounded-lg cursor-pointer disabled:opacity-45"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <RefreshCw className={`w-4 h-4 ${localAgentsRefreshing ? 'sn-spin' : ''}`} />
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="rounded-2xl border overflow-hidden divide-y"
+                  style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
+                >
+                  {CLI_AGENTS.map((a) => {
                     const installed = installedMap.get(a.id);
                     const enabled = activeLocalSet.has(a.id);
                     return (
@@ -820,21 +580,16 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                             <span className="text-[14px] truncate" style={{ color: 'var(--fg)' }}>
                               {a.name}
                             </span>
-                            {installed ? (
-                              <span
-                                className="px-1.5 py-0.5 rounded font-mono-tabular text-[10.5px] shrink-0"
-                                style={{ background: 'var(--ok-weak)', color: 'var(--ok)' }}
-                              >
-                                {en ? 'Installed' : '已装'}
-                              </span>
-                            ) : (
-                              <span
-                                className="px-1.5 py-0.5 rounded font-mono-tabular text-[10.5px] shrink-0"
-                                style={{ background: 'var(--input)', color: 'var(--fg-3)' }}
-                              >
-                                {en ? 'Missing' : '未装'}
-                              </span>
-                            )}
+                            <span
+                              className="px-1.5 py-0.5 rounded font-mono-tabular text-[10.5px] shrink-0"
+                              style={
+                                installed
+                                  ? { background: 'var(--ok-weak)', color: 'var(--ok)' }
+                                  : { background: 'var(--input)', color: 'var(--fg-3)' }
+                              }
+                            >
+                              {installed ? (en ? 'Installed' : '已装') : en ? 'Missing' : '未装'}
+                            </span>
                           </div>
                           <div className="text-[11px] font-mono-tabular truncate mt-0.5" style={{ color: 'var(--fg-3)' }}>
                             {installed ? installed.path : a.id}
@@ -858,29 +613,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                     );
                   })}
                 </div>
-
-                {extraLocalCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllAgents((v) => !v)}
-                    className="w-full h-10 rounded-xl border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    style={{
-                      background: 'var(--raised)',
-                      borderColor: 'var(--divider)',
-                      color: 'var(--fg-2)',
-                    }}
-                  >
-                    <span>
-                      {showAllAgents
-                        ? (en ? 'Show less' : '收起')
-                        : (en ? `Show more (${extraLocalCount})` : `显示更多 (${extraLocalCount})`)}
-                    </span>
-                    <ChevronDown
-                      className="w-4 h-4 transition-transform"
-                      style={{ transform: showAllAgents ? 'rotate(180deg)' : undefined }}
-                    />
-                  </button>
-                )}
               </>
             )}
           </div>
@@ -911,28 +643,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
       />
     );
   }
-
-  /* ---------------- 1.5 Channels & Device Endpoints ---------------- */
-  if (route.view === 'channels') {
-    return (
-      <ChannelsView
-        lang={lang}
-        devices={devices}
-        networkChannels={networkChannels}
-        onBack={onBack}
-        onToast={onToast}
-        onAddNetworkChannel={onAddNetworkChannel}
-        onToggleNetworkChannel={onToggleNetworkChannel}
-        onProbeNetworkChannel={onProbeNetworkChannel}
-        onDeleteNetworkChannel={onDeleteNetworkChannel}
-        onAddEndpoint={onAddEndpoint}
-        onSelectEndpoint={onSelectEndpoint}
-        onProbeEndpoint={onProbeEndpoint}
-        onDeleteEndpoint={onDeleteEndpoint}
-      />
-    );
-  }
-
 
   /* ---------------- 3. Termius-style Vault ---------------- */
   if (route.view === 'vault') {
@@ -973,8 +683,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
   /* ---------------- 4. Settings Home ---------------- */
   const enabledProvCount = providers.filter((p) => p.enabled).length;
   const totalModelCount = providers.filter((p) => p.enabled).reduce((n, p) => n + p.models.length, 0);
-  const enabledNetCount = networkChannels.filter((c) => c.enabled).length;
-  const meshNetOn = networkChannels.some((c) => c.kind === 'mesh' && c.enabled);
 
   const themeText =
     prefs.theme === 'dark' ? (en ? 'Dark' : '深色') : prefs.theme === 'light' ? (en ? 'Light' : '浅色') : (en ? 'System' : '跟随');
@@ -994,73 +702,31 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           Chat
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-          <div className="px-4 py-3 flex items-center justify-between gap-3">
-            <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Enable Custom API + Chat' : '开启自定义 API + Chat'}
-            </div>
-            <ToggleSwitch
-              checked={chatTabEnabled}
-              label={en ? 'Enable Custom API + Chat' : '开启自定义 API + Chat'}
-              onChange={(next) => {
-                onToggleChatTab(next);
-                onToast(next ? (en ? 'Chat tab enabled' : '已开启 Chat') : (en ? 'Chat tab hidden' : '已隐藏 Chat'));
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
+          <NavRow
+            icon={Globe}
+            title={en ? 'API & Models' : 'API 与模型'}
+            rightText={`${enabledProvCount} / ${totalModelCount}`}
             onClick={() => onNavigate({ tab: 'settings', view: 'providers' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'API & Models' : 'API 与模型'}
-            </div>
-            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {enabledProvCount} / {totalModelCount}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
 
-          <button
-            type="button"
+          <NavRow
+            icon={ScrollText}
+            title={en ? 'Presets' : '预设'}
+            rightText={presets.length}
             onClick={() => setPresetsSheetOpen(true)}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <ScrollText className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Presets' : '预设'}
-            </div>
-            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {presets.length}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
 
-          <button
-            type="button"
+          <NavRow
+            icon={Globe}
+            title={en ? 'MCP servers' : 'MCP 服务器'}
             onClick={() => onNavigate({ tab: 'settings', view: 'mcp' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'MCP servers' : 'MCP 服务器'}
-            </div>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
 
-          <button
-            type="button"
+          <NavRow
+            icon={Library}
+            title={en ? 'Skills' : '技能'}
             onClick={() => onNavigate({ tab: 'settings', view: 'skills' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Library className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Skills' : '技能'}
-            </div>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
         </div>
 
         {/* Agents */}
@@ -1068,37 +734,13 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           {en ? 'Agents' : '智能体'}
         </div>
         <div className="rounded-2xl border overflow-hidden divide-y" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-          <button
-            type="button"
+          <NavRow
+            icon={Terminal}
+            title={en ? 'Manage Agents' : '管理智能体'}
+            rightText={`${(prefs.enabledAgents || DEFAULT_ENABLED_AGENTS).length} / ${CLI_AGENTS.length}`}
             onClick={() => onNavigate({ tab: 'settings', view: 'agents' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Terminal className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Manage Agents' : '管理智能体'}
-            </div>
-            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {(prefs.enabledAgents || DEFAULT_ENABLED_AGENTS).length} / {CLI_AGENTS.length}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
 
-          {!isMobile && (
-            <button
-              type="button"
-              onClick={() => onNavigate({ tab: 'settings', view: 'local-agents' })}
-              className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-            >
-              <Cpu className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-              <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                {en ? 'Manage Local Agents' : '管理本地智能体'}
-              </div>
-              <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-                {localAgents.length} {en ? 'installed' : '已装'}
-              </span>
-              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-            </button>
-          )}
         </div>
 
         {/* Termius-style Vault */}
@@ -1113,22 +755,14 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             { kind: 'snippets' as VaultKind, icon: Terminal, title: 'Snippets', cnt: snippets.length },
             { kind: 'known' as VaultKind, icon: Shield, title: 'Known Hosts', cnt: knownHosts.length },
             { kind: 'logs' as VaultKind, icon: Activity, title: en ? 'Connection Logs' : '连接日志', cnt: connLogs.length },
-          ].map(({ kind, icon: Icon, title, cnt }) => (
-            <button
+          ].map(({ kind, icon, title, cnt }) => (
+            <NavRow
               key={kind}
-              type="button"
+              icon={icon}
+              title={title}
+              rightText={cnt}
               onClick={() => onNavigate({ tab: 'settings', view: 'vault', kind })}
-              className="w-full min-h-[50px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-            >
-              <Icon className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-              <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                {title}
-              </div>
-              <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-                {cnt}
-              </span>
-              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-            </button>
+            />
           ))}
         </div>
 
@@ -1167,27 +801,23 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
             )}
           </div>
           {!getHubBase() && <HubAddressRow en={en} onToast={onToast} />}
-          {!getHubBase() && <DeviceIdentityRow en={en} onToast={onToast} />}
           <HubPortRow en={en} onToast={onToast} />
-          <button
-            type="button"
+          <NavRow
+            icon={Network}
+            title={en ? 'Hubs' : 'Hub 列表'}
+            subtitle={getHubBase() || (typeof window !== 'undefined' ? window.location.host : '')}
             onClick={() => onNavigate({ tab: 'settings', view: 'hubs' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Network className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0">
-              <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                {en ? 'Hubs' : 'Hub 列表'}
-              </div>
-              <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                {getHubBase() || (typeof window !== 'undefined' ? window.location.host : '')}
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
           {getHubBase() && (
-            <button
-              type="button"
+            <NavRow
+              icon={Globe}
+              title={en ? 'Client hub address' : '客户端连接地址'}
+              subtitle={getHubBase()}
+              right={
+                <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
+                  {en ? 'Change' : '更换'}
+                </span>
+              }
               onClick={() => {
                 try {
                   localStorage.removeItem('sinan:hub');
@@ -1196,38 +826,9 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
                 }
                 window.location.reload();
               }}
-              className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-            >
-              <Globe className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-              <div className="flex-1 min-w-0">
-                <div className="text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Client hub address' : '客户端连接地址'}
-                </div>
-                <div className="font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                  {getHubBase()}
-                </div>
-              </div>
-              <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
-                {en ? 'Change' : '更换'}
-              </span>
-              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-            </button>
+            />
           )}
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ tab: 'settings', view: 'channels' })}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Network className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Channel Management' : '通道管理'}
-            </div>
-            <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {enabledNetCount}/{networkChannels.length} · {meshNetOn ? (en ? 'mesh on' : '组网在线') : (en ? 'direct only' : '仅直连')}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
         </div>
 
         {/* Appearance */}
@@ -1235,20 +836,12 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
           {en ? 'Appearance' : '外观'}
         </div>
         <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-          <button
-            type="button"
+          <NavRow
+            icon={Sliders}
+            title={en ? 'Appearance' : '样式'}
+            rightText={`${themeText} / ${fontText} / ${densityText}`}
             onClick={() => setPrefsSheetOpen(true)}
-            className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-          >
-            <Sliders className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-            <div className="flex-1 min-w-0 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'Appearance' : '样式'}
-            </div>
-            <span className="text-[12px]" style={{ color: 'var(--fg-3)' }}>
-              {themeText} / {fontText} / {densityText}
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-          </button>
+          />
         </div>
 
         {/* System */}
@@ -1258,55 +851,11 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
               {en ? 'Connect' : '连接'}
             </div>
             <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}>
-              <button
-                type="button"
+              <NavRow
+                icon={Link2}
+                title={en ? 'Connect this machine to another Sinan' : '把本机接入另一台 Sinan（被控端）'}
                 onClick={() => onNavigate({ tab: 'settings', view: 'agent-link' })}
-                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-              >
-                <Link2 className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Connect this machine to another Sinan' : '把本机接入另一台 Sinan（被控端）'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setPasswordErr(''); setPasswordOpen(true); }}
-                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-              >
-                <Lock className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Set pairing password' : '设置配对口令'}
-                </span>
-                <span className="text-[11.5px]" style={{ color: passwordConfigured ? 'var(--accent)' : 'var(--fg-3)' }}>
-                  {passwordConfigured
-                    ? en ? 'Configured' : '已设置'
-                    : en ? 'Not set' : '未设置'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setPairCreateOpen(true); setPairErr(''); }}
-                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-              >
-                <Shield className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Create controlled pairing string' : '生成被控端配对串'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setInviteOpen(true); setPairErr(''); }}
-                className="w-full min-h-[52px] px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-              >
-                <KeyRound className="w-5 h-5 shrink-0" style={{ color: 'var(--fg-2)' }} />
-                <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                  {en ? 'Enter hub invite' : '录入 Hub 邀请串'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-              </button>
+              />
             </div>
           </>
         )}
@@ -1457,155 +1006,6 @@ const backupInputRef = useRef<HTMLInputElement | null>(null);
         </div>
         </div>
       </div>
-
-      <BottomSheet
-        open={passwordOpen}
-        title={en ? 'Pairing password' : '配对口令'}
-        lang={lang}
-        onClose={() => setPasswordOpen(false)}
-      >
-        <div className="space-y-3">
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'Set the password the controlling hub must enter once to pair this machine. Only a salt and a hash are stored; the password is never shown again.'
-              : '设置控制端首次配对本机时必须输入的口令。只保存盐和哈希，口令不会再显示。'}
-          </p>
-          <div className="text-[12px]" style={{ color: 'var(--fg-2)' }}>
-            {en ? 'Status' : '状态'}: {passwordConfigured ? (en ? 'Configured' : '已设置') : (en ? 'Not set' : '未设置')}
-          </div>
-          <input
-            type="password"
-            aria-label={en ? 'Pairing password' : '配对口令'}
-            value={passwordDraft}
-            onChange={(e) => setPasswordDraft(e.target.value)}
-            placeholder={en ? '4-32 characters' : '4-32 个字符'}
-            className="w-full min-h-[44px] px-3 rounded-xl border text-[13px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <button
-            type="button"
-            disabled={pairSaving || passwordDraft.length < 4 || passwordDraft.length > 32}
-            onClick={() => void savePairingPassword(false)}
-            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {en ? 'Save pairing password' : '保存配对口令'}
-          </button>
-          {passwordConfigured && (
-            <button
-              type="button"
-              disabled={pairSaving}
-              onClick={() => void savePairingPassword(true)}
-              className="min-h-[40px] w-full rounded-xl border text-[13px] cursor-pointer disabled:opacity-50"
-              style={{ borderColor: 'var(--divider)', color: 'var(--warn)' }}
-            >
-              {en ? 'Clear pairing password' : '清除配对口令'}
-            </button>
-          )}
-          {passwordErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{passwordErr}</div>}
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
-        open={pairCreateOpen}
-        title={en ? 'Controlled pairing string' : '被控端配对串'}
-        lang={lang}
-        onClose={() => setPairCreateOpen(false)}
-      >
-        <div className="space-y-3">
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'This string is signed locally. Give it to the controlling hub together with the six-digit code; the code must be compared out of band.'
-              : '配对串由本机 hub 签名。把它连同 6 位短码交给控制端；短码必须带外核对。'}
-          </p>
-          <button
-            type="button"
-            disabled={pairSaving}
-            onClick={() => void createControlledPairing()}
-            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {en ? 'Generate pairing string' : '生成配对串'}
-          </button>
-          {pairCreated && (
-            <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--divider)' }}>
-              <div className="text-[12px] font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {en ? 'Short code' : '短码'}: {pairCreated.shortCode}
-              </div>
-              <div className="text-[11px] break-all font-mono-tabular" style={{ color: 'var(--fg-2)' }}>
-                {en ? 'Your fingerprint' : '本机指纹'}: {pairCreated.fingerprint}
-              </div>
-              <textarea
-                aria-label={en ? 'Pairing string' : '配对串'}
-                readOnly
-                value={pairCreated.pairing}
-                rows={3}
-                className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px] break-all"
-                style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-              />
-              <button
-                type="button"
-                onClick={() => onCopy(pairCreated.pairing, en ? 'Pairing string copied' : '配对串已复制')}
-                className="min-h-[40px] px-4 rounded-xl border inline-flex items-center gap-2 text-[13px] cursor-pointer"
-                style={{ borderColor: 'var(--divider)', color: 'var(--accent)' }}
-              >
-                <Copy className="w-4 h-4" />
-                {en ? 'Copy pairing string' : '复制配对串'}
-              </button>
-            </div>
-          )}
-          {pairErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairErr}</div>}
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
-        open={inviteOpen}
-        title={en ? 'Hub invite' : 'Hub 邀请串'}
-        lang={lang}
-        onClose={() => setInviteOpen(false)}
-      >
-        <div className="space-y-3">
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--fg-2)' }}>
-            {en
-              ? 'Paste the invite returned by the controlling hub and type the fingerprint it displayed. Nothing is saved until both match.'
-              : '粘贴控制端返回的邀请串并填入其显示的指纹；两者匹配前不会保存。'}
-          </p>
-          <textarea
-            aria-label={en ? 'Hub invite' : 'Hub 邀请串'}
-            value={inviteRaw}
-            onChange={(e) => setInviteRaw(e.target.value)}
-            rows={3}
-            placeholder="sinan-hub://v1?hub=..."
-            className="w-full px-3 py-2 rounded-xl border font-mono-tabular text-[12px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <input
-            aria-label={en ? 'Hub fingerprint shown by A' : 'A 端显示的 Hub 指纹'}
-            value={inviteFingerprint}
-            onChange={(e) => setInviteFingerprint(e.target.value)}
-            placeholder={en ? '64-hex fingerprint' : '64 位十六进制指纹'}
-            className="w-full min-h-[44px] px-3 rounded-xl border font-mono-tabular text-[12px]"
-            style={{ background: 'var(--bg)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
-          />
-          <button
-            type="button"
-            disabled={pairSaving || !inviteRaw.trim() || !/^[0-9a-f]{64}$/.test(inviteFingerprint.trim())}
-            onClick={() => void saveHubInvite()}
-            className="min-h-[44px] w-full rounded-xl text-[13px] font-medium cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
-          >
-            {en ? 'Verify fingerprint and save' : '核对指纹并保存'}
-          </button>
-          {inviteVerified && (
-            <div className="rounded-xl border p-3 text-[12px]" style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}>
-              {en ? 'Saved hub' : '已保存 Hub'}: {inviteVerified.hub}
-              <br />
-              {inviteVerified.fingerprint}
-            </div>
-          )}
-          {pairErr && <div className="text-[12px]" style={{ color: 'var(--warn)' }}>{pairErr}</div>}
-        </div>
-      </BottomSheet>
 
       {/* Backup & restore */}
       <BottomSheet

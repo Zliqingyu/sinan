@@ -1,9 +1,5 @@
 import type { ApiProviderConfig, StandaloneMessage } from '../src/types/sinan.ts';
-import { assertSafeExternalUrl } from './crypto.ts';
-import { getProviderInternal } from './db.ts';
-import { anthropicAuthHeaders, gatewayBearer, gatewaySessionHeaders, normalizeBase } from './gateway.ts';
-import { estimateTokens } from './textUtils.ts';
-import { fetchUpstream } from './upstream.ts';
+import { providerText } from './providerCall.ts';
 
 const SUMMARY_PROMPT = `你在为一段对话做上下文压缩，输出结构化摘要，供另一个模型继续工作。只输出摘要本身。
 ## 目标
@@ -20,84 +16,6 @@ const SUMMARY_UPDATE_PROMPT = `${SUMMARY_PROMPT}
 - 保留旧摘要里的全部关键信息
 - 已完成的事项移到「已完成」；新决定补进「关键决定」
 - 不要丢掉仍未完成的待办`;
-
-async function providerText(
-  provider: ApiProviderConfig,
-  modelId: string,
-  system: string,
-  user: string,
-): Promise<string> {
-  const base = (await assertSafeExternalUrl(provider.baseUrl)).toString().replace(/\/+$/, '');
-  if (provider.protocol === 'anthropic-messages') {
-    const root = base.replace(/\/v1$/, '');
-    const resp = await fetchUpstream(`${root}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...anthropicAuthHeaders(provider.apiKey),
-      },
-      body: JSON.stringify({
-        model: modelId || 'claude-haiku-5-5',
-        max_tokens: 2000,
-        system,
-        messages: [{ role: 'user', content: user }],
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!resp.ok) return '';
-    const data = (await resp.json()) as { content?: { type?: string; text?: string }[] };
-    return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text || '').join('').trim();
-  }
-  if (provider.protocol === 'gemini-native') {
-    const root = base.replace(/\/(v1beta|v1)$/, '');
-    const model = modelId || 'gemini-2.5-flash';
-    const resp = await fetchUpstream(
-      `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { temperature: 0.2 },
-        }),
-        signal: AbortSignal.timeout(30000),
-      },
-    );
-    if (!resp.ok) return '';
-    const data = (await resp.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-  }
-  if (provider.protocol === 'openai-responses') {
-    const root = /\/(v1|v4)$/.test(base) ? base : `${base}/v1`;
-    const resp = await fetchUpstream(`${root}/responses`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
-      body: JSON.stringify({ model: modelId, instructions: system, input: user }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!resp.ok) return '';
-    const data = (await resp.json()) as { output_text?: string };
-    return (data.output_text || '').trim();
-  }
-  const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const resp = await fetchUpstream(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
-    body: JSON.stringify({
-      model: modelId || 'deepseek-chat',
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!resp.ok) return '';
-  const data = (await resp.json()) as { choices?: { message?: { content?: string } }[] };
-  return (data.choices?.[0]?.message?.content || '').trim();
-}
 
 export async function summarizeForContext(
   provider: ApiProviderConfig,

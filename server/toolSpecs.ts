@@ -1,5 +1,3 @@
-import { listMcpTools } from './mcpClient.ts';
-
 interface ToolSpec {
   name: string;
   description: string;

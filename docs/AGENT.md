@@ -2,24 +2,23 @@
 
 目标：Claude Code / Codex 这类 agent 直接"帮我把某台电脑连上""在那台机器上跑个命令""开个端口转发"，不用人手点界面。
 
-## 先给 hub 一个令牌
+## 先拿到 hub 的配对码
 
-hub 启动时设置：
+在 hub 的「设备」页顶部复制配对码 `SN-XXXX-XXXX`。同一个配对码既用于把电脑接入 hub，也用于客户端登录换取会话令牌；不需要其他口令或 token。
 
 ```bash
-SINAN_API_TOKEN=<一串随机字符串>
+# 客户端会用配对码调 /api/auth/login 换 12 小时会话令牌
+SINAN_PAIRING_CODE=SN-XXXX-XXXX
 ```
 
-之后任何请求带 `Authorization: Bearer <这串>` 就是管理员权限。也可以在客户端临时用 `SINAN_PASSCODE` 走登录换 token。
-
-> 令牌等价于 hub 管理员，别提交到仓库；只在 Tailscale/内网里用，公网必须配 TLS。
+> 配对码等价于 hub 管理员，别提交到仓库；只在 Tailscale/内网里用，公网必须配 TLS，泄露后在设备页重置配对码。
 
 ## 方式一：MCP（推荐，Claude Code / Codex 直接会说人话）
 
 ```bash
 claude mcp add sinan \
   --env SINAN_HUB=http://127.0.0.1:3000 \
-  --env SINAN_TOKEN=<令牌> \
+  --env SINAN_PAIRING_CODE=SN-XXXX-XXXX \
   -- node /path/to/sinan/scripts/sinan-mcp.mjs
 ```
 
@@ -39,6 +38,6 @@ Codex 在 `~/.codex/config.toml` 里加同样的 stdio server 即可。
 
 ## 边界
 
-- 令牌走的是**管理员通道**，不受聊天里的"操作模式"限制（那是给聊天模型用的）。拿到令牌就等于拿到 hub。
+- 配对码走的是**管理员通道**，不受聊天里的"操作模式"限制（那是给聊天模型用的）。拿到配对码就等于拿到 hub。
 - `sinan_run` 优先用已连上的 agent；agent 不在线时退回 SSH（需要设备里配了密钥或密码）。
 - 端口转发的目标地址是从**那台电脑**看出去的地址，不是运行 AI 的这台。

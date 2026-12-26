@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Request, Response } from 'express';
+import { CLI_AGENTS, LOCAL_HOST_ID } from '../src/data/cliAgents.ts';
 import {
   attachRun,
   createRun,
@@ -11,22 +12,6 @@ import {
   runSink,
   sanitizeRunId,
 } from './chatRuns.ts';
-
-const SPECS = [
-  { id: 'claude', name: 'Claude Code', bin: 'claude' },
-  { id: 'pi', name: 'pi', bin: 'pi' },
-  { id: 'codex', name: 'Codex', bin: 'codex' },
-  { id: 'gemini', name: 'Gemini CLI', bin: 'gemini' },
-  { id: 'opencode', name: 'OpenCode', bin: 'opencode' },
-  { id: 'grok', name: 'Grok Build', bin: 'grok' },
-  { id: 'kimi', name: 'Kimi Code', bin: 'kimi' },
-  { id: 'copilot', name: 'Copilot CLI', bin: 'copilot' },
-  { id: 'dsh', name: 'DSH', bin: 'dsh' },
-  { id: 'omp', name: 'Oh My Pi', bin: 'omp' },
-  { id: 'agy', name: 'Antigravity CLI', bin: 'agy' },
-  { id: 'mcode', name: 'MiniMax Code', bin: 'mcode' },
-  { id: 'hermes', name: 'Hermes', bin: 'hermes' },
-];
 
 export interface LocalAgent {
   id: string;
@@ -45,8 +30,8 @@ function which(bin: string): Promise<string> {
 
 export async function listLocalAgents(): Promise<LocalAgent[]> {
   const out: LocalAgent[] = [];
-  for (const spec of SPECS) {
-    const p = await which(spec.bin);
+  for (const spec of CLI_AGENTS) {
+    const p = await which(spec.id);
     if (p) out.push({ id: spec.id, name: spec.name, path: p });
   }
   return out;
@@ -249,7 +234,7 @@ export function getLocalHostMeta(): {
   const osName: 'Linux' | 'Windows' | 'macOS' =
     process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
   return {
-    id: '__local__',
+    id: LOCAL_HOST_ID,
     hostname: os.hostname(),
     os: osName,
     arch: process.arch,

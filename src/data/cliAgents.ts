@@ -5,20 +5,22 @@ export interface CliAgentOption {
   name: string;
   /** 能安全地非交互跑（有 -p 之类的参数）；其余只支持浏览会话 */
   runnable?: boolean;
+  /** 官方非交互安装命令（bin 与 id 相同） */
+  install?: string;
 }
 
 export const LOCAL_HOST_ID = '__local__';
 
 /** 有会话适配器的 CLI；设置里可以只保留常用的几个 */
 export const CLI_AGENTS: CliAgentOption[] = [
-  { id: 'claude', name: 'Claude Code', runnable: true },
+  { id: 'claude', name: 'Claude Code', runnable: true, install: 'npm install -g @anthropic-ai/claude-code' },
   { id: 'pi', name: 'pi', runnable: true },
-  { id: 'codex', name: 'Codex', runnable: true },
-  { id: 'gemini', name: 'Gemini CLI', runnable: true },
-  { id: 'opencode', name: 'OpenCode', runnable: true },
+  { id: 'codex', name: 'Codex', runnable: true, install: 'npm install -g @openai/codex' },
+  { id: 'gemini', name: 'Gemini CLI', runnable: true, install: 'npm install -g @google/gemini-cli' },
+  { id: 'opencode', name: 'OpenCode', runnable: true, install: 'curl -fsSL https://opencode.ai/install | bash' },
   { id: 'grok', name: 'Grok Build', runnable: true },
   { id: 'kimi', name: 'Kimi Code', runnable: true },
-  { id: 'copilot', name: 'Copilot CLI', runnable: true },
+  { id: 'copilot', name: 'Copilot CLI', runnable: true, install: 'npm install -g @github/copilot' },
   { id: 'dsh', name: 'DSH', runnable: true },
   { id: 'omp', name: 'Oh My Pi', runnable: true },
   { id: 'agy', name: 'Antigravity CLI', runnable: true },

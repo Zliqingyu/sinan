@@ -10,9 +10,7 @@ import {
   Copy,
   Download,
   FolderOpen,
-  Globe,
   Maximize2,
-  MessagesSquare,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -24,31 +22,22 @@ import {
 } from 'lucide-react';
 import { MarkdownLite } from '../components/MarkdownLite';
 import { BottomSheet, ConfirmDialog } from '../components/ModalSheets';
-import { DeviceUnlockDialog } from '../components/DeviceUnlockDialog';
 import { AppHeader } from '../components/UiPrimitives';
 import { QUICK_PROMPTS } from '../data/mockData';
 import { chLabel, lz, sesStatusMeta, type Lang } from '../i18n/translations';
 import type {
   AgentDef,
-  ApiProviderConfig,
   AppPrefs,
   AuditEntry,
   Device,
   RouteState,
   SinanSession,
-  StandaloneSession,
-  WorkspaceMode,
 } from '../types/sinan';
 import { LOCAL_HOST_ID, getEnabledAgentsForDevice } from '../data/cliAgents';
-import { fetchUnlockStatus } from '../utils/deviceUnlock';
-import { useIsMobileClient } from '../utils/platform';
 
 interface SinanTabProps {
   lang: Lang;
   route: Extract<RouteState, { tab: 'sinan' }>;
-  workspaceMode: WorkspaceMode;
-  onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
-  chatEnabled?: boolean;
   devices: Device[];
   agents: AgentDef[];
   sessions: SinanSession[];
@@ -57,15 +46,8 @@ interface SinanTabProps {
   streamingSessionId: string | null;
   sesFilter: { device: string; agent: string; q: string };
   onChangeFilter: (patch: Partial<{ device: string; agent: string; q: string }>) => void;
-  standaloneSessions: StandaloneSession[];
-  standaloneStreamingId: string | null;
-  providers: ApiProviderConfig[];
   localAgents: Array<{ id: string; name: string; path: string }>;
-  onOpenStandaloneSession: (id: string) => void;
   onCreateLocalChatSession?: (agentId: string, initialPrompt?: string) => void;
-  onCreateStandaloneSession: () => void;
-  onDeleteStandaloneSession: (id: string) => void;
-  onOpenProvidersManager: () => void;
   onNavigate: (r: RouteState) => void;
   onBack: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'warn') => void;
@@ -82,9 +64,6 @@ interface SinanTabProps {
 export const SinanTab: React.FC<SinanTabProps> = ({
   lang,
   route,
-  workspaceMode,
-  onChangeWorkspaceMode,
-  chatEnabled = true,
   devices,
   agents,
   sessions,
@@ -93,15 +72,8 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   streamingSessionId,
   sesFilter,
   onChangeFilter,
-  standaloneSessions,
-  standaloneStreamingId,
-  providers,
   localAgents,
-  onOpenStandaloneSession,
   onCreateLocalChatSession,
-  onCreateStandaloneSession,
-  onDeleteStandaloneSession,
-  onOpenProvidersManager,
   onNavigate,
   onBack,
   onToast,
@@ -115,19 +87,12 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   onDeleteSession,
 }) => {
   const en = lang === 'en';
-  const isMobile = useIsMobileClient();
-  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [devSheetOpen, setDevSheetOpen] = useState(false);
   const [agSheetOpen, setAgSheetOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState<'run' | 'audit' | null>(null);
   const [newSesOpen, setNewSesOpen] = useState(false);
   const [folderFilter, setFolderFilter] = useState('all');
   const [delSesId, setDelSesId] = useState<string | null>(null);
-  const [chatSourceFilter, setChatSourceFilter] = useState('all');
-  const [chatFolderFilter, setChatFolderFilter] = useState('all');
-  const [chatSearch, setChatSearch] = useState('');
-  const [chatSourceSheetOpen, setChatSourceSheetOpen] = useState(false);
-  const [delChatId, setDelChatId] = useState<string | null>(null);
   const [newDevId, setNewDevId] = useState('');
   const [newCwd, setNewCwd] = useState('');
   const [newAgId, setNewAgId] = useState('claude');
@@ -143,47 +108,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  // 按需解锁：chat 新建会话选目标/启动时才校验；仅浏览会话不触发。
-  const [unlockTarget, setUnlockTarget] = useState<Device | null>(null);
-  const unlockActionRef = useRef<(() => void) | null>(null);
-  const withUnlock = (device: Device, action: () => void) => {
-    if (device.id === LOCAL_HOST_ID || device.status === 'offline') {
-      action();
-      return;
-    }
-    void fetchUnlockStatus(device.id)
-      .then((status) => {
-        if (status.unlocked) {
-          action();
-          return;
-        }
-        unlockActionRef.current = action;
-        setUnlockTarget(device);
-      })
-      .catch((err: unknown) => {
-        onToast(err instanceof Error ? err.message : (en ? 'Unlock status check failed' : '解锁状态检查失败'), 'err');
-      });
-  };
-  const closeUnlock = () => {
-    unlockActionRef.current = null;
-    setUnlockTarget(null);
-  };
-  const runUnlockedAction = () => {
-    const action = unlockActionRef.current;
-    unlockActionRef.current = null;
-    setUnlockTarget(null);
-    action?.();
-  };
-
-  useEffect(() => {
-    if (!modeMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModeMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [modeMenuOpen]);
 
   const activeSession = useMemo(() => {
     if (route.view !== 'chat') return null;
@@ -883,224 +807,45 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         : '全部 Agent'
       : agents.find((a) => a.id === sesFilter.agent)?.name || sesFilter.agent;
 
-  const chatFolderNames = Array.from(
-    new Set(standaloneSessions.map((s) => (s.folder || '').trim()).filter(Boolean)),
-  );
-  const filteredStandaloneSessions = standaloneSessions.filter((s) => {
-    if (chatFolderFilter !== 'all' && (s.folder || '').trim() !== chatFolderFilter) return false;
-    if (chatSourceFilter === 'local' && !s.localAgent) return false;
-    if (chatSourceFilter !== 'all' && chatSourceFilter !== 'local' && s.providerId !== chatSourceFilter) {
-      return false;
-    }
-    if (chatSearch.trim()) {
-      const needle = chatSearch.trim().toLowerCase();
-      const provName = providers.find((p) => p.id === s.providerId)?.name || '';
-      const localName = localAgents.find((a) => a.id === s.localAgent)?.name || '';
-      const hay = [
-        lz(lang, s.title),
-        s.modelId,
-        provName,
-        localName,
-        ...s.messages.map((m) => m.content),
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (!hay.includes(needle)) return false;
-    }
-    return true;
-  });
-
-  const chatSourceLabel =
-    chatSourceFilter === 'all'
-      ? en
-        ? 'Models'
-        : '全部模型'
-      : chatSourceFilter === 'local'
-        ? en
-          ? 'Local Agent'
-          : '本机智能体'
-        : providers.find((p) => p.id === chatSourceFilter)?.name || chatSourceFilter;
-
   return (
     <div className="flex-1 min-h-0 flex flex-col relative" style={{ background: 'var(--bg)' }}>
       <AppHeader
-        title={
-          <button
-            type="button"
-            onClick={() => setModeMenuOpen((v) => !v)}
-            aria-expanded={modeMenuOpen}
-            aria-haspopup="menu"
-            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-xl transition-colors cursor-pointer hover:bg-[var(--input)] active:scale-[0.98]"
-            style={{ color: 'var(--fg)' }}
-          >
-            <span className="text-[17px] font-semibold tracking-tight">
-              {workspaceMode === 'chat'
-                ? en
-                  ? 'Chat'
-                  : '会话'
-                : en
-                  ? 'Remote agents'
-                  : '远程智能体'}
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 shrink-0 transition-transform duration-150 ${modeMenuOpen ? 'rotate-180' : ''}`}
-              style={{ color: 'var(--fg-2)' }}
-            />
-          </button>
-        }
+        title={en ? 'Remote agents' : '远程智能体'}
         lang={lang}
         right={
-          workspaceMode === 'agents' ? (
-            <div className="flex items-center gap-1 pr-1">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(runningCount > 0 ? 'run' : 'audit')}
-                aria-label={en ? 'Tasks & audit' : '任务与审计'}
-                className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-                style={{ color: 'var(--fg-2)' }}
-              >
-                <Activity className="w-[20px] h-[20px]" />
-                {runningCount > 0 && (
-                  <span
-                    className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"
-                    style={{ background: 'var(--running)', color: '#fff' }}
-                  >
-                    {runningCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={openNewSessionModal}
-                className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>{en ? 'New' : '新建'}</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1 pr-1">
-              <button
-                type="button"
-                onClick={onOpenProvidersManager}
-                aria-label={en ? 'API & Models' : 'API 与模型'}
-                title={en ? 'API & Models' : 'API 与模型'}
-                className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
-                style={{ color: 'var(--fg-2)' }}
-              >
-                <Globe className="w-[19px] h-[19px]" />
-              </button>
-              <button
-                type="button"
-                onClick={onCreateStandaloneSession}
-                className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>{en ? 'New' : '新建'}</span>
-              </button>
-            </div>
-          )
+          <div className="flex items-center gap-1 pr-1">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(runningCount > 0 ? 'run' : 'audit')}
+              aria-label={en ? 'Tasks & audit' : '任务与审计'}
+              className="relative w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+              style={{ color: 'var(--fg-2)' }}
+            >
+              <Activity className="w-[20px] h-[20px]" />
+              {runningCount > 0 && (
+                <span
+                  className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full font-mono-tabular text-[10px] font-bold grid place-items-center"
+                  style={{ background: 'var(--running)', color: '#fff' }}
+                >
+                  {runningCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={openNewSessionModal}
+              className="min-h-[38px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
+            >
+              <Plus className="w-4 h-4" />
+              <span>{en ? 'New' : '新建'}</span>
+            </button>
+          </div>
         }
       />
 
-      {modeMenuOpen && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setModeMenuOpen(false)} />
-          <div
-            role="menu"
-            aria-label={en ? 'Switch workspace mode' : '切换模式'}
-            className="absolute left-3 top-[54px] z-40 w-[300px] max-w-[calc(100vw-24px)] rounded-2xl border p-1.5 space-y-1"
-            style={{
-              background: 'var(--raised)',
-              borderColor: 'var(--divider)',
-              boxShadow: 'var(--shadow-2)',
-            }}
-          >
-            {(
-              [
-                {
-                  id: 'agents' as const,
-                  icon: Compass,
-                  title: en ? 'Remote agents' : '远程智能体',
-                  desc: en ? 'Control CLI agents on paired devices' : '操控已配对电脑上的 CLI 智能体',
-                  count: runningCount > 0 ? runningCount : sessions.length,
-                },
-                {
-                  id: 'chat' as const,
-                  icon: MessagesSquare,
-                  title: en ? 'Chat' : '会话',
-                  desc: en ? 'Multi-model API & local conversations' : '自定义 API 多模型与本机智能体会话',
-                  count: standaloneSessions.length,
-                },
-              ] as const
-            )
-              .filter((opt) => opt.id !== 'chat' || chatEnabled)
-              .map((opt) => {
-              const active = workspaceMode === opt.id;
-              const Icon = opt.icon;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={active}
-                  onClick={() => {
-                    onChangeWorkspaceMode(opt.id);
-                    setModeMenuOpen(false);
-                  }}
-                  className="w-full px-2.5 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer hover:bg-[var(--input)]"
-                  style={{
-                    background: active ? 'var(--selected-bg)' : 'transparent',
-                  }}
-                >
-                  <span
-                    className="w-9 h-9 rounded-xl shrink-0 grid place-items-center"
-                    style={{
-                      background: active ? 'var(--raised)' : 'var(--input)',
-                      color: active ? 'var(--fg)' : 'var(--fg-2)',
-                    }}
-                  >
-                    <Icon className="w-[18px] h-[18px]" />
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="text-[13.5px] font-semibold truncate"
-                        style={{ color: active ? 'var(--fg)' : 'var(--fg)' }}
-                      >
-                        {opt.title}
-                      </span>
-                      <span
-                        className="font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md"
-                        style={{
-                          background: active ? 'var(--raised)' : 'var(--input)',
-                          color: 'var(--fg-3)',
-                        }}
-                      >
-                        {opt.count}
-                      </span>
-                    </div>
-                    <div className="text-[11.5px] truncate mt-0.5" style={{ color: 'var(--fg-2)' }}>
-                      {opt.desc}
-                    </div>
-                  </div>
-                  <Check
-                    className="w-4 h-4 shrink-0"
-                    style={{ color: 'var(--fg)', opacity: active ? 1 : 0 }}
-                  />
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
-
       <div className="sn-scroll flex-1 pb-6">
         <div className="max-w-4xl mx-auto w-full">
-        {workspaceMode === 'agents' ? (
-          <>
             {/* 筛选与搜索栏 */}
             <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
               <button
@@ -1289,200 +1034,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
                 </div>
               )}
             </div>
-          </>
-        ) : (
-          <>
-            {/* 会话模式筛选与搜索栏（与远程智能体对齐） */}
-            <div className="px-4 md:px-6 pt-3 pb-2.5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setChatSourceSheetOpen(true)}
-                className="min-h-[40px] px-2.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                style={{
-                  borderColor: 'var(--divider)',
-                  background: chatSourceFilter !== 'all' ? 'var(--selected-bg)' : 'var(--raised)',
-                  color: chatSourceFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
-                }}
-              >
-                <span className="max-w-[92px] truncate">{chatSourceLabel}</span>
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
-
-              {chatFolderNames.length > 0 && (
-                <select
-                  value={chatFolderFilter}
-                  onChange={(e) => setChatFolderFilter(e.target.value)}
-                  className="min-h-[40px] px-2 rounded-xl border text-[12.5px] shrink-0"
-                  style={{
-                    background: 'var(--raised)',
-                    borderColor: 'var(--divider)',
-                    color: chatFolderFilter !== 'all' ? 'var(--fg)' : 'var(--fg-2)',
-                  }}
-                >
-                  <option value="all">{en ? 'All folders' : '全部文件夹'}</option>
-                  {chatFolderNames.map((f) => (
-                    <option key={f} value={f}>{f}</option>
-                  ))}
-                </select>
-              )}
-
-              <div
-                className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5"
-                style={{ background: 'var(--input)', borderColor: 'var(--divider)' }}
-              >
-                <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--fg-3)' }} />
-                <input
-                  type="search"
-                  value={chatSearch}
-                  onChange={(e) => setChatSearch(e.target.value)}
-                  placeholder={en ? 'Search chats' : '搜会话'}
-                  aria-label={en ? 'Search chats' : '搜索会话'}
-                  className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px]"
-                  style={{ color: 'var(--fg)' }}
-                />
-              </div>
-            </div>
-
-            {/* 会话列表卡片 */}
-            <div
-              className="mx-4 md:mx-6 rounded-2xl border overflow-hidden divide-y"
-              style={{ background: 'var(--raised)', borderColor: 'var(--divider)' }}
-            >
-              {filteredStandaloneSessions.length ? (
-                filteredStandaloneSessions.map((s) => {
-                  const prov = providers.find((p) => p.id === s.providerId);
-                  const localAg = localAgents.find((a) => a.id === s.localAgent);
-                  const isBusy = standaloneStreamingId === s.id;
-                  const lastMsg = [...s.messages].reverse().find((m) => m.content.trim());
-                  const preview = lastMsg
-                    ? lastMsg.content.replace(/\s+/g, ' ')
-                    : en
-                      ? 'Tap to start conversation'
-                      : '点击进入沉浸式会话';
-                  const sourceText = localAg
-                    ? localAg.name
-                    : prov
-                      ? `${prov.name} · ${s.modelId}`
-                      : s.modelId || (en ? 'Model' : '模型');
-                  const badgeShort = (localAg ? localAg.name : s.modelId || prov?.name || 'AI')
-                    .replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '')
-                    .slice(0, 2)
-                    .toUpperCase() || 'AI';
-
-                  return (
-                    <div
-                      key={s.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => onOpenStandaloneSession(s.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') onOpenStandaloneSession(s.id);
-                      }}
-                      className="w-full px-3.5 py-3 text-left flex items-start gap-3 cursor-pointer"
-                    >
-                      <span
-                        className="w-10 h-10 rounded-xl shrink-0 grid place-items-center font-mono-tabular text-[12px] font-bold"
-                        style={{
-                          background: localAg ? 'var(--running-weak)' : 'var(--accent-weak)',
-                          color: localAg ? 'var(--running)' : 'var(--accent)',
-                        }}
-                      >
-                        {badgeShort}
-                      </span>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="flex-1 min-w-0 font-semibold text-[14.5px] truncate" style={{ color: 'var(--fg)' }}>
-                            {lz(lang, s.title)}
-                          </span>
-                          <span className="font-mono-tabular text-[11px] shrink-0" style={{ color: 'var(--fg-3)' }}>
-                            {lz(lang, s.updatedAt)}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5 text-[12px]">
-                          <span className="font-mono-tabular shrink-0 max-w-[46%] truncate" style={{ color: 'var(--fg-3)' }}>
-                            {sourceText}
-                          </span>
-                          <span className="truncate" style={{ color: 'var(--fg-2)' }}>
-                            {preview}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 flex flex-col items-end gap-1.5 mt-0.5">
-                        {isBusy ? (
-                          <span
-                            className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold inline-flex items-center gap-1"
-                            style={{ background: 'var(--running-weak)', color: 'var(--running)' }}
-                          >
-                            <i className="w-1.5 h-1.5 rounded-full sn-sdot-pulse" style={{ background: 'var(--running)' }} />
-                            {en ? 'Streaming' : '生成中'}
-                          </span>
-                        ) : (
-                          <span
-                            className="px-2 py-0.5 rounded font-mono-tabular text-[11px] font-semibold"
-                            style={{ background: 'var(--input)', color: 'var(--fg-2)' }}
-                          >
-                            {s.messages.length} {en ? 'msgs' : '条'}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={en ? 'Delete chat' : '删除会话'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDelChatId(s.id);
-                          }}
-                          className="w-7 h-7 -mr-1 inline-flex items-center justify-center rounded-lg cursor-pointer"
-                          style={{ color: 'var(--fg-3)' }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="py-12 text-center space-y-2.5 px-4">
-                  <MessagesSquare className="w-8 h-8 mx-auto" style={{ color: 'var(--fg-3)' }} />
-                  <div className="text-[14.5px] font-semibold" style={{ color: 'var(--fg)' }}>
-                    {standaloneSessions.length === 0
-                      ? en
-                        ? 'No chats yet'
-                        : '还没有会话'
-                      : en
-                        ? 'No matching chats'
-                        : '无匹配会话'}
-                  </div>
-                  {standaloneSessions.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={onCreateStandaloneSession}
-                      className="min-h-[38px] px-4 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{ background: 'var(--accent-solid)', color: 'var(--on-accent)' }}
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>{en ? 'New Chat' : '新建会话'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setChatSourceFilter('all');
-                        setChatFolderFilter('all');
-                        setChatSearch('');
-                      }}
-                      className="min-h-[38px] px-4 rounded-xl border text-[13px] font-medium cursor-pointer"
-                      style={{ borderColor: 'var(--divider)', color: 'var(--fg)' }}
-                    >
-                      {en ? 'Clear Filters' : '清除筛选'}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </>
-        )}
         </div>
       </div>
 
@@ -1696,91 +1247,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         }}
       />
 
-      <ConfirmDialog
-        open={!!delChatId}
-        title={en ? 'Delete chat?' : '删除会话？'}
-        description={
-          en
-            ? 'This conversation and its messages will be deleted from this hub.'
-            : '该会话及其消息记录将从本控制台移除。'
-        }
-        confirmLabel={en ? 'Delete' : '删除'}
-        lang={lang}
-        danger
-        onCancel={() => setDelChatId(null)}
-        onConfirm={() => {
-          if (delChatId) onDeleteStandaloneSession(delChatId);
-          setDelChatId(null);
-        }}
-      />
-
-      {/* 按模型/来源筛选会话 */}
-      <BottomSheet
-        open={chatSourceSheetOpen}
-        title={en ? 'Filter by Model Source' : '按模型来源筛选'}
-        lang={lang}
-        onClose={() => setChatSourceSheetOpen(false)}
-      >
-        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-          <button
-            type="button"
-            onClick={() => {
-              setChatSourceFilter('all');
-              setChatSourceSheetOpen(false);
-            }}
-            className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
-          >
-            <Check
-              className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--fg)', opacity: chatSourceFilter === 'all' ? 1 : 0 }}
-            />
-            <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-              {en ? 'All Models' : '全部模型'}
-            </span>
-          </button>
-          {!isMobile && localAgents.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setChatSourceFilter('local');
-                setChatSourceSheetOpen(false);
-              }}
-              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
-            >
-              <Check
-                className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--fg)', opacity: chatSourceFilter === 'local' ? 1 : 0 }}
-              />
-              <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                {en ? 'Local Agent' : '本机智能体'}
-              </span>
-            </button>
-          )}
-          {providers.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => {
-                setChatSourceFilter(p.id);
-                setChatSourceSheetOpen(false);
-              }}
-              className="w-full min-h-[46px] flex items-center gap-2.5 text-left px-1 cursor-pointer"
-            >
-              <Check
-                className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--fg)', opacity: chatSourceFilter === p.id ? 1 : 0 }}
-              />
-              <span className="flex-1 text-[14.5px]" style={{ color: 'var(--fg)' }}>
-                {p.name}
-              </span>
-              <span className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--fg-3)' }}>
-                {p.models.length} {en ? 'models' : '个模型'}
-              </span>
-            </button>
-          ))}
-        </div>
-      </BottomSheet>
-
       {/* 新建会话对话框 */}
       <ConfirmDialog
         open={newSesOpen}
@@ -1789,17 +1255,12 @@ export const SinanTab: React.FC<SinanTabProps> = ({
         lang={lang}
         onCancel={() => setNewSesOpen(false)}
         onConfirm={() => {
-          const target = devices.find((d) => d.id === newDevId);
-          const start = () => {
-            setNewSesOpen(false);
-            if (newDevId === LOCAL_HOST_ID && onCreateLocalChatSession) {
-              onCreateLocalChatSession(newAgId, newTask.trim());
-              return;
-            }
-            onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
-          };
-          if (target) withUnlock(target, start);
-          else start();
+          setNewSesOpen(false);
+          if (newDevId === LOCAL_HOST_ID && onCreateLocalChatSession) {
+            onCreateLocalChatSession(newAgId, newTask.trim());
+            return;
+          }
+          onCreateSession(newDevId, newAgId, newTask.trim(), newCwd);
         }}
       >
         <div className="space-y-3">
@@ -1812,21 +1273,17 @@ export const SinanTab: React.FC<SinanTabProps> = ({
               onChange={(e) => {
                 const nextId = e.target.value;
                 const d = devices.find((x) => x.id === nextId);
-                const apply = () => {
-                  setNewDevId(nextId);
-                  setNewCwd(
-                    d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
-                  );
-                  const nextAllowed = getEnabledAgentsForDevice(prefs, nextId);
-                  const nextValid = nextId === LOCAL_HOST_ID && localAgents.length
-                    ? localAgents.filter((la) => nextAllowed.includes(la.id)).map((la) => la.id)
-                    : nextAllowed;
-                  if (nextValid.length && !nextValid.includes(newAgId)) {
-                    setNewAgId(nextValid[0]);
-                  }
-                };
-                if (d) withUnlock(d, apply);
-                else apply();
+                setNewDevId(nextId);
+                setNewCwd(
+                  d ? d.workdirs[0] || (d.os === 'Windows' ? `C:\\Users\\${d.user}` : `/home/${d.user || 'root'}`) : '',
+                );
+                const nextAllowed = getEnabledAgentsForDevice(prefs, nextId);
+                const nextValid = nextId === LOCAL_HOST_ID && localAgents.length
+                  ? localAgents.filter((la) => nextAllowed.includes(la.id)).map((la) => la.id)
+                  : nextAllowed;
+                if (nextValid.length && !nextValid.includes(newAgId)) {
+                  setNewAgId(nextValid[0]);
+                }
               }}
               className="w-full min-h-[42px] px-3 rounded-xl border text-[13.5px]"
               style={{ background: 'var(--input)', borderColor: 'var(--divider)', color: 'var(--fg)' }}
@@ -1909,14 +1366,6 @@ export const SinanTab: React.FC<SinanTabProps> = ({
           </div>
         </div>
       </ConfirmDialog>
-      {unlockTarget ? (
-        <DeviceUnlockDialog
-          device={unlockTarget}
-          open
-          onClose={closeUnlock}
-          onUnlocked={runUnlockedAction}
-        />
-      ) : null}
     </div>
   );
 };

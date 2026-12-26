@@ -2,7 +2,6 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { trustedHost } from './server/hostGuard.ts';
 import { isTrustedAutoAuthRequest } from './server/autoAuth.ts';
-import { DeviceIdentityStore, displayDeviceIdentity } from './server/deviceIdentity.ts';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -11,7 +10,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
-  approvePendingPairRequest,
   attachAgentSocket,
   attachAgentTerminalSocket,
   buildAgentMjsScript,
@@ -20,8 +18,6 @@ import {
   disconnectAgent,
   dispatchSinanToAgent,
   isAgentConnected,
-  listPendingPairRequests,
-  PairRequestError,
   requestAgentFs,
   requestAgentExec,
   requestAgentSessions,
@@ -37,17 +33,6 @@ import { discoverConnectableHubs } from './server/connectDiscovery.ts';
 import { autoImportDiscoveredHosts, dismissAutoDevice, syncTailscaleDevices } from './server/autoImport.ts';
 import { installCommandFor, scanAgentsForDevice } from './server/agentCliScan.ts';
 import { installAgentOverSsh } from './server/agentInstall.ts';
-import { loadOrCreateIdentity } from './server/agentIdentity.ts';
-import { readPairingPassword, setPairingPassword } from './server/pairingPassword.ts';
-import { getUnlockStatus, unlockDevice } from './server/deviceUnlock.ts';
-import {
-  buildControlledPairingString,
-  buildHubInvite,
-  getOrCreateHubSigningKey,
-  parseControlledPairingString,
-  verifyControlledPairing,
-} from './server/pairingV2.ts';
-import { closeRemoteTunnel, ensureRemoteTunnel } from './server/remoteTunnel.ts';
 import { startStdioAgent, stopStdioAgent } from './server/stdioAgent.ts';
 import { generateSshKey, inspectPrivateKey } from './server/sshKeys.ts';
 import { getLocalHostMeta, handleLocalAgentStream, listLocalAgents } from './server/localAgentChat.ts';
@@ -65,10 +50,10 @@ import {
   getKv,
   getProviderInternal,
   getSinanSession,
-  issuePairingCode,
-  redeemPairingCode,
+  createPairingCode,
+  ensurePairingCode,
+  verifyPairingCode,
   listDevices,
-  listNetworkChannels,
   listPresets,
   listProvidersMasked,
   setKv,
@@ -81,7 +66,6 @@ import {
   deleteSinanSession,
   upsertStandaloneSession,
   getDbHandle,
-  getDataDir,
 } from './server/db.ts';
 import { backfillUnboundDevices, getLocalMachineId, keepSeparate, machineExists, resolveDevice } from './server/machine/identity.ts';
 import { collectSshFingerprint } from './server/machine/fingerprints.ts';
@@ -192,7 +176,6 @@ import type {
   Device,
   DirNode,
   KeychainItem,
-  NetworkChannelConfig,
   PromptPreset,
   PortForwardRule,
   SinanSession,
@@ -242,7 +225,7 @@ app.set(
 );
 // 公开 JSON 端点不需要 32MB body；在解析前挡住超大请求
 app.use((req, res, next) => {
-  const publicJson = req.path === '/api/auth/auto' || req.path === '/api/auth/device-login';
+  const publicJson = req.path === '/api/auth/auto' || req.path === '/api/auth/login';
   const length = Number(req.headers['content-length'] || 0);
   if (publicJson && Number.isFinite(length) && length > 16 * 1024) {
     res.status(413).json({ error: 'Payload too large' });
@@ -343,10 +326,6 @@ const DESKTOP_AGENT_DIR = (
     : path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data'), 'agent')
 ).trim();
 const DESKTOP_AGENT_FILE = DESKTOP_AGENT_DIR ? path.join(DESKTOP_AGENT_DIR, 'agent.mjs') : '';
-// 被控端身份与 hub 连接配置与生成的 agent.mjs 共用同一目录。
-const AGENT_CONFIG_DIR = (
-  process.env.SINAN_AGENT_CONFIG_DIR || path.join(os.homedir(), '.sinan-agent')
-).trim();
 
 interface DesktopAgentState {
   hub: string;
@@ -453,54 +432,14 @@ function lanAddresses(): string[] {
   return list.sort((a, b) => a.rank - b.rank).map((x) => x.ip);
 }
 
-/** 配对命令给别的电脑用；请求来自 localhost 时换成局域网/Tailscale 地址。 */
-function getAdvertisedOrigin(req: Request): string {
-  const origin = getRequestOrigin(req);
-  try {
-    const host = new URL(origin).hostname;
-    if (host && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]') return origin;
-  } catch {
-    // fall through
-  }
-  const best = lanAddresses()[0];
-  return best ? `http://${best}:${listeningPort}` : origin;
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ab.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ab, bb);
-}
-
-/** 给 AI/脚本用的长期令牌：hub 启动时设置 SINAN_API_TOKEN，请求带 Bearer 即可。 */
-function matchesApiToken(token: string): boolean {
-  const expected = (process.env.SINAN_API_TOKEN || '').trim();
-  if (!expected || !token) return false;
-  return timingSafeEqual(token, expected);
-}
-
-function apiTokenConfigured(): boolean {
-  return Boolean((process.env.SINAN_API_TOKEN || '').trim());
-}
-
-/** 本机回环和 Tailscale 来源默认免密；配置长期令牌后关闭。 */
-function autoAuthAllowed(): boolean {
-  return !apiTokenConfigured();
-}
-
-const deviceIdentity = new DeviceIdentityStore(getDataDir());
-
-/** API token 或已签发的后台会话都算已登录。 */
-function verifyClientToken(token: string): boolean {
-  if (!token) return false;
-  return matchesApiToken(token) || Boolean(verifySessionToken(token));
-}
+// 登录只使用会话令牌；配对码在 /api/auth/login 换会话令牌。
+// 启动即确保只有一个有效配对码：登录控制台和接入设备都用它。
+ensurePairingCode();
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (verifyClientToken(token)) {
+  if (token && verifySessionToken(token)) {
     next();
     return;
   }
@@ -514,9 +453,9 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/auth/status', (req, res) => {
   res.json({
-    configured: apiTokenConfigured(),
+    configured: false,
     envManaged: false,
-    autoAuth: autoAuthAllowed() && isTrustedAutoAuthRequest(req),
+    autoAuth: isTrustedAutoAuthRequest(req),
     name: os.hostname(),
     port: Number(process.env.PORT) || 3000,
     version: process.env.SINAN_VERSION || '',
@@ -524,7 +463,7 @@ app.get('/api/auth/status', (req, res) => {
 });
 
 app.post('/api/auth/auto', (req, res) => {
-  if (!autoAuthAllowed() || !isTrustedAutoAuthRequest(req)) {
+  if (!isTrustedAutoAuthRequest(req)) {
     res.status(404).json({ error: 'Not found' });
     return;
   }
@@ -546,17 +485,17 @@ function recordLoginFailure(ip: string) {
   }
 }
 
-// 向日葵/ToDesk 式：控制端输入被控端显示的识别码 + 验证码，直接换会话。
-// 限速只统计失败，成功登录会清零，避免正常用户被自己的登录次数锁住。
-app.post('/api/auth/device-login', (req, res) => {
+// 控制端/其他浏览器输入同一个配对码，直接换会话（限速只统计失败）。
+app.post('/api/auth/login', (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || '';
   if (loginBlocked(ip)) {
     res.status(429).json({ error: '尝试过多，请 10 分钟后再试' });
     return;
   }
-  if (!deviceIdentity.verify(String(req.body?.deviceCode || ''), String(req.body?.verifyCode || ''))) {
+  const code = String(req.body?.code ?? req.body?.passcode ?? '');
+  if (!verifyPairingCode(code)) {
     recordLoginFailure(ip);
-    res.status(401).json({ error: '识别码或验证码不正确' });
+    res.status(401).json({ error: '配对码不正确' });
     return;
   }
   loginAttempts.delete(ip);
@@ -583,14 +522,6 @@ app.get('/api/agent/install.ps1', (req, res) => {
 });
 
 /* ---------------- Protected Console API ---------------- */
-app.get('/api/device-identity', requireAuth, (_req, res) => {
-  res.json({ identity: displayDeviceIdentity(deviceIdentity.get()) });
-});
-
-app.post('/api/device-identity/refresh', requireAuth, (_req, res) => {
-  res.json({ identity: displayDeviceIdentity(deviceIdentity.refresh()) });
-});
-
 // 手机上要填的地址：这台电脑的局域网 IP + 当前端口（Tailscale 的地址也在这张网卡列表里）
 let listeningPort = Number(process.env.PORT) || 3000;
 app.post('/api/system/port', requireAuth, (req, res) => {
@@ -786,8 +717,8 @@ app.get('/api/system/doctor', (_req, res) => {
   res.json({ ok: checks.every((c) => c.ok), version: SINAN_VERSION, checks });
 });
 
-app.get('/api/bootstrap', requireAuth, (req, res) => {
-  res.json({ ...getBootstrapState(getAdvertisedOrigin(req)), version: SINAN_VERSION });
+app.get('/api/bootstrap', requireAuth, (_req, res) => {
+  res.json({ ...getBootstrapState(), version: SINAN_VERSION });
 });
 
 app.put('/api/prefs', requireAuth, (req, res) => {
@@ -803,211 +734,9 @@ app.put('/api/prefs', requireAuth, (req, res) => {
   res.json(next);
 });
 
-app.put('/api/chat-tab', requireAuth, (req, res) => {
-  const enabled = Boolean(req.body?.enabled);
-  setKv('chatTabEnabled', enabled);
-  res.json({ enabled });
-});
-
 // B 侧本地设置页：只设置/清除口令，返回值只有状态，salt/hash 不下发到浏览器。
-app.get('/api/pairing/password', requireAuth, (_req, res) => {
-  res.json({ configured: Boolean(readPairingPassword(AGENT_CONFIG_DIR)) });
-});
-
-app.post('/api/pairing/password', requireAuth, (req, res) => {
-  const password = String(req.body?.password ?? '');
-  try {
-    setPairingPassword(AGENT_CONFIG_DIR, password);
-    res.json({ configured: Boolean(readPairingPassword(AGENT_CONFIG_DIR)) });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not set pairing password' });
-  }
-});
-
-// A 侧口令配对：pending 列表只暴露展示字段；审批使用 B 上报的 salt/hash 做恒定时间比对。
-app.get('/api/pairing/v2/pending', requireAuth, (_req, res) => {
-  res.json({ pending: listPendingPairRequests() });
-});
-
-app.post('/api/pairing/v2/approve', requireAuth, (req, res) => {
-  const id = String(req.body?.id || '').trim();
-  const password = String(req.body?.password || '');
-  if (!id || !password) {
-    res.status(400).json({ error: 'Missing pairing request id or password' });
-    return;
-  }
-  try {
-    const result = approvePendingPairRequest(id, password);
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    if (err instanceof PairRequestError) {
-      res.status(err.status).json({
-        error: err.message,
-        code: err.code,
-        ...(err.attemptsLeft > 0 ? { attemptsLeft: err.attemptsLeft } : {}),
-      });
-      return;
-    }
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not approve pairing' });
-  }
-});
-
-const PAIR_HUB_PREFIX = 'sinan-hub://v1?';
-const PAIR_TTL_MS = 10 * 60_000;
-
-function canonicalV2(payload: Record<string, unknown>): string {
-  return JSON.stringify(
-    Object.fromEntries(Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))),
-  );
-}
-
-// B 侧本地 hub：浏览器不能碰 node:crypto，配对串必须在这里签名。
-app.post('/api/pairing/v2/create', requireAuth, (req, res) => {
-  try {
-    const identity = loadOrCreateIdentity(AGENT_CONFIG_DIR);
-    const host = String(req.body?.host || getAdvertisedOrigin(req)).trim().replace(/\/$/, '');
-    const shortCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-    const expiresAt = Date.now() + PAIR_TTL_MS;
-    const pairing = buildControlledPairingString(
-      host,
-      identity.publicKey,
-      shortCode,
-      expiresAt,
-      identity,
-    );
-    res.json({
-      pairing,
-      host,
-      publicKey: identity.publicKey,
-      fingerprint: identity.fingerprint,
-      shortCode,
-      expiresAt,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not create pairing string' });
-  }
-});
-
-// A 侧：验签 + 短码带外核对 + 过期检查全部硬失败，通过后签发一次性邀请令牌。
-app.post('/api/pairing/v2/accept', requireAuth, (req, res) => {
-  let pairing;
-  try {
-    pairing = parseControlledPairingString(String(req.body?.pairing || ''));
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid pairing string' });
-    return;
-  }
-  const shownCode = String(req.body?.shortCode || '').trim();
-  if (!/^\d{6}$/.test(shownCode) || shownCode !== pairing.shortCode) {
-    res.status(400).json({ error: '短码不匹配，配对被拒绝' });
-    return;
-  }
-  const verdict = verifyControlledPairing(pairing, Date.now());
-  if (verdict !== 'ok') {
-    res.status(400).json({ error: verdict === 'expired' ? '配对串已过期' : '配对串签名无效' });
-    return;
-  }
-  const hub = getAdvertisedOrigin(req).replace(/\/$/, '');
-  const code = issuePairingCode(hub, { ttlMinutes: 10, reusable: false, replace: false });
-  const key = getOrCreateHubSigningKey(
-    path.resolve(process.env.SINAN_DATA_DIR || path.join(process.cwd(), 'data')),
-  );
-  try {
-    const bFingerprint = crypto
-      .createHash('sha256')
-      .update(Buffer.from(pairing.publicKey, 'base64'))
-      .digest('hex');
-    getDbHandle()
-      .prepare("UPDATE pairing_codes SET issuer = 'v2', pubkey_fingerprint = ? WHERE code = ?")
-      .run(bFingerprint, code.code);
-  } catch (err) {
-    console.warn('[pairing-v2] could not store pairing metadata:', err instanceof Error ? err.message : err);
-  }
-  const expiresAt = Date.now() + PAIR_TTL_MS;
-  res.json({
-    invite: buildHubInvite(hub, code.code, key, expiresAt),
-    hubFingerprint: key.fingerprint,
-    hub,
-    expiresAt,
-  });
-});
-
-// B 侧：用户核对 A 的公钥指纹后，才把邀请串里的 hub 地址与一次性令牌写入 agent 配置。
-app.post('/api/pairing/v2/invite', requireAuth, (req, res) => {
-  const raw = String(req.body?.invite || '').trim();
-  if (!raw.startsWith(PAIR_HUB_PREFIX)) {
-    res.status(400).json({ error: '无效的 hub 邀请串' });
-    return;
-  }
-  const params = new URLSearchParams(raw.slice(PAIR_HUB_PREFIX.length));
-  const hubUrl = params.get('hub') || '';
-  const publicKey = params.get('pub') || '';
-  const fingerprint = params.get('fp') || '';
-  const token = params.get('token') || '';
-  const exp = params.get('exp') || '';
-  const signature = params.get('sig') || '';
-  if (
-    !hubUrl ||
-    !publicKey ||
-    !/^[0-9a-f]{64}$/.test(fingerprint) ||
-    !/^[A-Z0-9-]{4,32}$/.test(token) ||
-    !/^\d+$/.test(exp) ||
-    !signature
-  ) {
-    res.status(400).json({ error: 'hub 邀请串字段不完整' });
-    return;
-  }
-  const shownFingerprint = String(req.body?.fingerprint || '').trim();
-  if (shownFingerprint !== fingerprint) {
-    res.status(400).json({ error: 'Hub 指纹不匹配，未保存邀请串' });
-    return;
-  }
-  const expiresAt = Number(exp);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
-    res.status(400).json({ error: 'hub 邀请串已过期' });
-    return;
-  }
-  try {
-    const der = Buffer.from(publicKey, 'base64');
-    const computed = crypto.createHash('sha256').update(der).digest('hex');
-    if (computed !== fingerprint) {
-      res.status(400).json({ error: 'Hub 公钥指纹不匹配' });
-      return;
-    }
-    const pub = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
-    const payload = canonicalV2({ hubUrl, token, publicKey, fingerprint, expiresAt });
-    if (!crypto.verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))) {
-      res.status(400).json({ error: 'hub 邀请串签名无效' });
-      return;
-    }
-    const wsHub = normalizeAgentHub(hubUrl);
-    if (!wsHub) {
-      res.status(400).json({ error: 'Hub address is invalid' });
-      return;
-    }
-    fs.mkdirSync(AGENT_CONFIG_DIR, { recursive: true, mode: 0o700 });
-    const cfgFile = path.join(AGENT_CONFIG_DIR, 'config.json');
-    let cfg: { hubs: Array<Record<string, unknown>> } = { hubs: [] };
-    try {
-      const saved = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { hubs?: Array<Record<string, unknown>> };
-      if (saved && Array.isArray(saved.hubs)) cfg = { hubs: saved.hubs };
-    } catch {}
-    cfg.hubs = cfg.hubs.filter((h) => h.hub !== wsHub);
-    cfg.hubs.push({ hub: wsHub, deviceId: '', deviceToken: '', pairCode: token });
-    fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), { mode: 0o600 });
-    res.json({ ok: true, hub: wsHub, hubFingerprint: fingerprint });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid invite' });
-  }
-});
-
-app.post('/api/pairing/refresh', requireAuth, (req, res) => {
-  const ttlDays = Number(req.body?.ttlDays) || undefined;
-  const ttlMinutes = req.body?.ttlMinutes !== undefined ? Number(req.body.ttlMinutes) : undefined;
-  const reusable = req.body?.reusable !== false;
-  const permanent = req.body?.permanent === true;
-  const next = issuePairingCode(getAdvertisedOrigin(req), { ttlDays, ttlMinutes, reusable, permanent });
-  res.json(next);
+app.post('/api/pairing/refresh', requireAuth, (_req, res) => {
+  res.json(createPairingCode());
 });
 
 app.get('/api/desktop/agent', requireAuth, (_req, res) => {
@@ -1092,7 +821,6 @@ app.delete('/api/devices/:id', requireAuth, (req, res) => {
     dedupeKey: `revoked:${req.params.id}:removed:${Date.now()}`,
   });
   if (req.params.id.startsWith('auto-')) dismissAutoDevice(req.params.id);
-  closeRemoteTunnel(req.params.id);
   stopStdioAgent(req.params.id);
   disconnectAgent(req.params.id);
   deleteDevice(req.params.id);
@@ -1167,43 +895,6 @@ app.post('/api/devices/:id/revoke', requireAuth, (req, res) => {
   res.json(updated);
 });
 
-// 按需解锁：前端在用户真正操作设备前查状态，未解锁才弹口令框。
-app.get('/api/devices/:id/unlock-status', requireAuth, (req, res) => {
-  if (!getDevicePublic(req.params.id)) {
-    res.status(404).json({ error: 'Device not found' });
-    return;
-  }
-  res.json(getUnlockStatus(req.params.id));
-});
-
-app.post('/api/devices/:id/unlock', requireAuth, async (req, res) => {
-  if (!getDevicePublic(req.params.id)) {
-    res.status(404).json({ error: 'Device not found' });
-    return;
-  }
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (!password) {
-    res.status(400).json({ error: 'Missing pairing password' });
-    return;
-  }
-  try {
-    const result = await unlockDevice(req.params.id, password, Boolean(req.body?.remember));
-    if (!result.ok) {
-      const status = result.attemptsLeft === 0
-        ? 429
-        : result.attemptsLeft === undefined
-          ? 502
-          : 403;
-      res.status(status).json(result);
-      return;
-    }
-    res.json(result);
-  } catch {
-    // SSH 错误对象可能带命令上下文；不回显，避免泄露远端信息。
-    res.status(502).json({ error: 'Cannot reach device to verify its pairing password' });
-  }
-});
-
 app.post('/api/devices/:id/run', requireAuth, async (req, res) => {
   const deviceId = req.params.id;
   const command = typeof req.body?.command === 'string' ? req.body.command : '';
@@ -1275,23 +966,17 @@ app.get('/api/devices/:id/agent-session', requireAuth, async (req, res) => {
 
 app.post('/api/devices/:id/join-agent', requireAuth, async (req, res) => {
   try {
-    const result = await installAgentOverSsh(req.params.id, listeningPort, getRequestOrigin(req));
+    const result = await installAgentOverSsh(req.params.id);
     if (result.already) {
       res.json(result);
       return;
     }
-    if (result.mode === 'stdio') {
-      closeRemoteTunnel(req.params.id);
-      await startStdioAgent(req.params.id, broadcast);
-    } else {
-      stopStdioAgent(req.params.id);
-    }
+    await startStdioAgent(req.params.id, broadcast);
     const updated = getDevicePublic(req.params.id);
     if (updated) broadcast({ type: 'device:updated', payload: updated });
     appendAudit({ t: '刚刚', dev: updated?.name || req.params.id, act: 'SSH 接入远程智能体', res: 'ok' });
     res.json(result);
   } catch (err) {
-    closeRemoteTunnel(req.params.id);
     res.status(502).json({ error: err instanceof Error ? err.message : '接入失败' });
   }
 });
@@ -1697,16 +1382,8 @@ app.post('/api/providers/models', requireAuth, async (req, res) => {
 
 /* ---------------- Machines (Step 1: identity resolve only) ---------------- */
 app.get('/api/machines/resolve', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
   const db = getDbHandle();
-  const init = getMachineInitStatus();
-  if (init.status !== 'ok') {
-    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
-    return;
-  }
-  if (!isMachineLayerEnabled(db)) {
-    res.status(404).json({ error: 'machine_layer_disabled' });
-    return;
-  }
   const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
   if (!deviceId) {
     res.status(400).json({ error: 'Missing deviceId' });
@@ -1828,16 +1505,8 @@ app.patch('/api/machines/:id', requireAuth, (req, res) => {
 });
 
 app.get('/api/machines/:id/events', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
   const db = getDbHandle();
-  const init = getMachineInitStatus();
-  if (init.status !== 'ok') {
-    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
-    return;
-  }
-  if (!isMachineLayerEnabled(db)) {
-    res.status(404).json({ error: 'machine_layer_disabled' });
-    return;
-  }
   const numberParam = (value: unknown): number | undefined => {
     if (typeof value !== 'string' || !value.trim()) return undefined;
     const n = Number(value);
@@ -1868,16 +1537,8 @@ app.get('/api/machines/:id/events', requireAuth, (req, res) => {
 });
 
 app.post('/api/machines/:id/events/clear', requireAuth, (req, res) => {
+  if (!machineApiPrecondition(res)) return;
   const db = getDbHandle();
-  const init = getMachineInitStatus();
-  if (init.status !== 'ok') {
-    res.status(503).json({ error: 'machine_layer_unavailable', detail: init.error || init.status });
-    return;
-  }
-  if (!isMachineLayerEnabled(db)) {
-    res.status(404).json({ error: 'machine_layer_disabled' });
-    return;
-  }
   if (clientPlatformFromReq(req) === 'mobile') {
     res.status(403).json({ error: '仅 PC 端允许清理机器事件' });
     return;
@@ -2805,45 +2466,6 @@ app.post('/api/audits', requireAuth, (req, res) => {
   res.json(next);
 });
 
-app.put('/api/channels', requireAuth, (req, res) => {
-  setKv('channels', req.body);
-  res.json({ ok: true });
-});
-
-app.post('/api/channels/:id/probe', requireAuth, async (req, res) => {
-  const channels = listNetworkChannels();
-  const ch = channels.find((c) => c.id === req.params.id);
-  if (!ch) {
-    res.status(404).json({ error: 'Channel not found' });
-    return;
-  }
-
-  let latencyMs: number | undefined;
-  let status: NetworkChannelConfig['status'] = ch.enabled ? 'connected' : 'disconnected';
-  try {
-    const cleaned = ch.endpoint.replace(/^[a-z]+:\/\//i, '').split('/')[0];
-    const [host, portStr] = cleaned.split(':');
-    if (host && !host.startsWith('_')) {
-      const port = Number(portStr) || (ch.endpoint.startsWith('https') || ch.endpoint.startsWith('wss') ? 443 : 22);
-      const r = await probeTcpHost(host, port, 3500);
-      latencyMs = r.latencyMs;
-      if (!r.ok && ch.enabled) status = 'degraded';
-    }
-  } catch {
-    // keep status
-  }
-
-  if (latencyMs === undefined) {
-    latencyMs = ch.kind === 'direct' ? 3 : ch.kind === 'mesh' ? 30 : 70;
-  }
-
-  const next = channels.map((c) =>
-    c.id === ch.id ? { ...c, latencyMs, status: c.enabled ? status : 'disconnected' } : c,
-  );
-  setKv('channels', next);
-  res.json({ latencyMs, channels: next });
-});
-
 /* ---------------- HTTP + WebSocket Server + Vite Integration ---------------- */
 async function startServer() {
   try {
@@ -2879,7 +2501,7 @@ async function startServer() {
           if (authed) return;
           try {
             const msg = JSON.parse(raw.toString('utf8')) as { type?: string; token?: string };
-            if (msg.type === 'auth' && msg.token && verifyClientToken(msg.token)) {
+            if (msg.type === 'auth' && msg.token && verifySessionToken(msg.token)) {
               authed = true;
               clearTimeout(authTimer);
               clientSockets.add(ws);
@@ -2913,7 +2535,7 @@ async function startServer() {
               cols?: number;
               rows?: number;
             };
-            if (msg.type !== 'auth' || !msg.token || !verifyClientToken(msg.token) || !msg.deviceId) {
+            if (msg.type !== 'auth' || !msg.token || !verifySessionToken(msg.token) || !msg.deviceId) {
               ws.send(JSON.stringify({ type: 'ssh:error', message: 'Unauthorized' }));
               ws.close(4003, 'Unauthorized');
               return;
@@ -3070,16 +2692,6 @@ async function startServer() {
         }
       }
     }, 3000);
-    // hub 重启后把上次接入时建的反向隧道补回来
-    setTimeout(() => {
-      for (const d of listDevices()) {
-        if (d.tunnelPort) {
-          void ensureRemoteTunnel(d.id, d.tunnelPort, listeningPort).catch(() => {
-            // agent 自己会重试连接，隧道下次启动再补
-          });
-        }
-      }
-    }, 2500);
   });
 }
 

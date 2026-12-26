@@ -1,5 +1,7 @@
-import net from 'node:net';
 import os from 'node:os';
+import { isLoopbackIp, isTailscaleIp, localIpAddresses, normalizeIp } from './netUtils.ts';
+
+export { isLoopbackIp, isTailscaleIp, normalizeIp } from './netUtils.ts';
 
 /** 只依赖 Node http 请求里用到的字段，方便单测。 */
 export type AutoAuthRequest = {
@@ -21,30 +23,6 @@ function header(req: AutoAuthRequest, name: string): string {
   return Array.isArray(value) ? value[0] || '' : value || '';
 }
 
-export function normalizeIp(raw: string): string {
-  let ip = (raw || '').trim().toLowerCase();
-  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
-  if (ip.startsWith('::ffff:') && net.isIPv4(ip.slice(7))) ip = ip.slice(7);
-  const zone = ip.indexOf('%');
-  if (zone > 0) ip = ip.slice(0, zone);
-  return ip;
-}
-
-export function isLoopbackIp(raw: string): boolean {
-  const ip = normalizeIp(raw);
-  if (ip === '::1') return true;
-  return net.isIPv4(ip) && ip.startsWith('127.');
-}
-
-/** Tailscale 的 CGNAT IPv4 100.64.0.0/10 与 IPv6 fd7a:115c:a1e0::/48。 */
-export function isTailscaleIp(raw: string): boolean {
-  const ip = normalizeIp(raw);
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 100 && b >= 64 && b <= 127;
-  }
-  return ip.startsWith('fd7a:115c:a1e0:');
-}
 
 export function hostnameOf(rawHost: string): string {
   let host = (rawHost || '').trim().toLowerCase();
@@ -65,18 +43,8 @@ function originHostname(origin: string): string | null {
   }
 }
 
-function localAddresses(): Set<string> {
-  const addresses = new Set<string>();
-  for (const infos of Object.values(os.networkInterfaces())) {
-    for (const info of infos || []) {
-      if (info?.address) addresses.add(normalizeIp(info.address));
-    }
-  }
-  return addresses;
-}
-
 function isLocalAddress(ip: string): boolean {
-  return localAddresses().has(normalizeIp(ip));
+  return localIpAddresses().has(normalizeIp(ip));
 }
 
 function trustedHost(client: 'loopback' | 'tailscale', host: string): boolean {
@@ -84,7 +52,7 @@ function trustedHost(client: 'loopback' | 'tailscale', host: string): boolean {
   if (client === 'loopback') {
     // 本机用 127/localhost/主机名/本机网卡 IP 打开都算本机；
     // 外部域名仍不放行，挡住 DNS rebinding。
-    return LOOPBACK_HOSTS.has(host) || localAddresses().has(host);
+    return LOOPBACK_HOSTS.has(host) || localIpAddresses().has(host);
   }
   return isTailscaleIp(host) || host.endsWith('.ts.net') || host.endsWith('.local');
 }
@@ -93,7 +61,7 @@ function trustedHost(client: 'loopback' | 'tailscale', host: string): boolean {
  * 自动登录只信任两种来源：
  * - 本机回环，且 Host/Origin 也是回环（防 DNS rebinding 和本机反向代理）；
  * - Tailscale 地址，或 Tailscale Serve 从回环转发但 Host 是 .ts.net。
- * 局域网、公网和普通反向代理一律不自动登录，仍然需要 SINAN_API_TOKEN。
+ * 局域网、公网和普通反向代理一律不自动登录，需要输入配对码换会话。
  */
 export function isTrustedAutoAuthRequest(req: AutoAuthRequest): boolean {
   const direct = normalizeIp(req.socket?.remoteAddress || '');

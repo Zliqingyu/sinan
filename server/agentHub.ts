@@ -2,7 +2,7 @@ import { AGENT_MJS_SCRIPT } from './agentScript.ts';
 
 import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { DetectedAgent, Device, DirNode, SinanSession } from '../src/types/sinan.ts';
+import type { DetectedAgent, Device, SinanSession } from '../src/types/sinan.ts';
 import { normalizeHostName } from './hostNames.ts';
 import {
   appendAudit,
@@ -10,16 +10,13 @@ import {
   createDeviceToken,
   findDeviceByAgentToken,
   getDevicePublic,
-  getKv,
   getSinanSession,
   listDevices,
-  redeemPairingCode,
-  setKv,
   upsertDevice,
   upsertSinanSession,
+  verifyPairingCode,
   getDbHandle,
 } from './db.ts';
-import { verifyPairingPassword } from './pairingPassword.ts';
 import { ensureAgentIdentity, machineExists, resolveDevice } from './machine/identity.ts';
 import { resolveAgentIdentityFields } from './agentIdentityVerify.ts';
 import { recordMachineEvent } from './machine/events.ts';
@@ -44,84 +41,6 @@ const activeAgents = new Map<string, ConnectedAgent>();
 const termClients = new Map<string, { ws: WebSocket; deviceId: string; onReady?: () => void }>();
 
 const watchdogs = new Map<string, NodeJS.Timeout>();
-
-// 口令配对：A 侧只保存 B 上报的 salt/hash，pending 记录放 KV；明文口令从不经过这里。
-const PAIR_REQUESTS_KEY = 'pairingV2Pending';
-const PAIR_COOLDOWN_KEY = 'pairingV2CooldownUntil';
-const MAX_PAIR_ATTEMPTS = 5;
-const PAIR_COOLDOWN_MS = 5 * 60_000;
-const pendingPairSockets = new Map<string, WebSocket>();
-let hubBroadcast: ((evt: { type: string; payload: unknown }) => void) | null = null;
-
-interface PendingPairRequest {
-  id: string;
-  name: string;
-  hostname: string;
-  os: string;
-  arch: string;
-  user: string;
-  agentNodeId: string;
-  identityPublicKey: string;
-  identityFingerprint: string;
-  identitySignature: string;
-  salt: string;
-  hash: string;
-  nonce: string;
-  workdirs: string[];
-  agents: DetectedAgent[];
-  agentVer: string;
-  uptime: string;
-  requestedAt: string;
-  attempts: number;
-  remoteIp: string;
-  hubHost: string;
-}
-
-export class PairRequestError extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly attemptsLeft: number;
-  constructor(code: string, status: number, message: string, attemptsLeft = 0) {
-    super(message);
-    this.code = code;
-    this.status = status;
-    this.attemptsLeft = attemptsLeft;
-  }
-}
-
-function readPairRequests(): PendingPairRequest[] {
-  const rows = getKv<PendingPairRequest[]>(PAIR_REQUESTS_KEY);
-  return Array.isArray(rows) ? rows : [];
-}
-
-function writePairRequests(rows: PendingPairRequest[]): void {
-  setKv(PAIR_REQUESTS_KEY, rows.slice(-20));
-}
-
-function pairCooldownRemaining(): number {
-  const until = Number(getKv<number>(PAIR_COOLDOWN_KEY) || 0);
-  return Number.isFinite(until) ? Math.max(0, until - Date.now()) : 0;
-}
-
-function notifyHub(evt: { type: string; payload: unknown }): void {
-  if (hubBroadcast) hubBroadcast(evt);
-}
-
-/** 设备页只需展示名字/指纹/时间；salt、hash、签名不下发到浏览器。 */
-export function listPendingPairRequests(): Array<Record<string, unknown>> {
-  return readPairRequests().map((r) => ({
-    id: r.id,
-    name: r.name,
-    hostname: r.hostname,
-    os: r.os,
-    arch: r.arch,
-    agentNodeId: r.agentNodeId,
-    identityFingerprint: r.identityFingerprint,
-    fingerprint: r.identityFingerprint,
-    requestedAt: r.requestedAt,
-    attempts: r.attempts,
-  }));
-}
 
 function stopWatchdog(deviceId: string) {
   const timer = watchdogs.get(deviceId);
@@ -155,10 +74,6 @@ function startWatchdog(deviceId: string, ws: WebSocket) {
 export function isAgentConnected(deviceId: string): boolean {
   const conn = activeAgents.get(deviceId);
   return Boolean(conn && conn.ws.readyState === conn.ws.OPEN);
-}
-
-export function listConnectedAgentIds(): string[] {
-  return Array.from(activeAgents.keys()).filter((id) => isAgentConnected(id));
 }
 
 function nowTime(): string {
@@ -196,7 +111,7 @@ function deviceAlreadyConnected(deviceId: string, ws: WebSocket): boolean {
   return true;
 }
 
-/** 配对码与口令配对共用：建设备、落机器身份、记事件，但不绑定当前 socket。 */
+/** 配对码接入：建设备、落机器身份、记事件。 */
 function createPairedDevice(
   fields: Record<string, unknown>,
   remoteIp: string,
@@ -258,7 +173,6 @@ function createPairedDevice(
         latencyMs: 18,
       },
     ],
-    files: null,
   };
 
   const saved = upsertDevice(device, { agentTokenHash: tokenHash, isReal: true });
@@ -301,60 +215,11 @@ function createPairedDevice(
   return { saved, deviceToken, tokenHash };
 }
 
-/** A 侧审批：错误口令限次，验证通过才签 token 并用原 WSS 回复 paired。 */
-export function approvePendingPairRequest(id: string, password: string): { deviceId: string; name: string } {
-  const remaining = pairCooldownRemaining();
-  if (remaining > 0) {
-    throw new PairRequestError('cooldown', 429, 'Too many failed pairing attempts; try again in 5 minutes');
-  }
-  const rows = readPairRequests();
-  const idx = rows.findIndex((r) => r.id === id);
-  if (idx < 0) throw new PairRequestError('not_found', 404, 'Pairing request is no longer pending');
-  const req = rows[idx];
-  if (typeof password !== 'string' || !verifyPairingPassword(req.hash, req.salt, password)) {
-    const attempts = (req.attempts || 0) + 1;
-    if (attempts >= MAX_PAIR_ATTEMPTS) {
-      writePairRequests(rows.filter((r) => r.id !== id));
-      pendingPairSockets.delete(id);
-      setKv(PAIR_COOLDOWN_KEY, Date.now() + PAIR_COOLDOWN_MS);
-      notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
-      throw new PairRequestError('limit', 429, 'Wrong password 5 times; request invalidated, cooldown 5 minutes');
-    }
-    req.attempts = attempts;
-    rows[idx] = req;
-    writePairRequests(rows);
-    notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
-    const left = MAX_PAIR_ATTEMPTS - attempts;
-    throw new PairRequestError('mismatch', 403, `Pairing password is incorrect (${left} attempts left)`, left);
-  }
-
-  const ws = pendingPairSockets.get(id);
-  if (!ws || ws.readyState !== ws.OPEN) {
-    writePairRequests(rows.filter((r) => r.id !== id));
-    pendingPairSockets.delete(id);
-    notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
-    throw new PairRequestError('unavailable', 410, 'The controlled agent is no longer connected');
-  }
-
-  const { saved, deviceToken } = createPairedDevice({ ...req }, req.remoteIp, req.hubHost);
-  writePairRequests(rows.filter((r) => r.id !== id));
-  pendingPairSockets.delete(id);
-  // 不在此绑定 socket：B 收到 token 后写回 config.json，再用 hello 正式上线。
-  ws.send(JSON.stringify({ type: 'paired', deviceId: saved.id, deviceToken }));
-  notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
-  const paired = getDevicePublic(saved.id) || saved;
-  notifyHub({ type: 'device:paired', payload: paired });
-  notifyHub({ type: 'audits:updated', payload: appendAudit({ t: '刚刚', dev: saved.name, act: '口令配对', res: 'ok' }) });
-  notifyHub({ type: 'connlogs:updated', payload: appendConnLog({ t: nowTime(), line: `wss    password paired · ${saved.name}` }) });
-  return { deviceId: saved.id, name: saved.name };
-}
-
 export function attachAgentSocket(
   ws: WebSocket,
   remoteIp: string,
   broadcast: (evt: { type: string; payload: unknown }) => void,
 ) {
-  hubBroadcast = broadcast;
   const upgradeReq = (ws as unknown as { _req?: { headers?: Record<string, unknown> } })._req;
   const hubHost = String(upgradeReq?.headers?.host || process.env.APP_URL || '').replace(/^https?:\/\//, '');
   let boundDeviceId: string | null = null;
@@ -396,14 +261,6 @@ export function attachAgentSocket(
   };
 
   ws.on('close', () => {
-    // B 批准前断开：清掉它的 pending 申请，避免设备页留下无法批准的旧记录。
-    const rows = readPairRequests();
-    const stale = rows.filter((r) => pendingPairSockets.get(r.id) === ws);
-    if (stale.length) {
-      writePairRequests(rows.filter((r) => !stale.includes(r)));
-      for (const r of stale) pendingPairSockets.delete(r.id);
-      notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
-    }
     if (!boundDeviceId) return;
     stopWatchdog(boundDeviceId);
     const entry = activeAgents.get(boundDeviceId);
@@ -538,7 +395,7 @@ export function attachAgentSocket(
         return;
       }
       const code = String(msg.code || '').trim().toUpperCase();
-      if (!redeemPairingCode(code)) {
+      if (!verifyPairingCode(code)) {
         send({ type: 'error', message: 'Invalid or expired pairing code' });
         ws.close();
         return;
@@ -563,52 +420,6 @@ export function attachAgentSocket(
       broadcast({ type: 'audits:updated', payload: audits });
       const logs = appendConnLog({ t: nowTime(), line: `wss    agent paired · ${saved.name}` });
       broadcast({ type: 'connlogs:updated', payload: logs });
-      return;
-    }
-
-    if (type === 'pair_request') {
-      if (pairCooldownRemaining() > 0) {
-        send({ type: 'error', message: 'Too many failed pairing attempts; try again in 5 minutes' });
-        return;
-      }
-      const salt = String(msg.salt || '');
-      const hash = String(msg.hash || '');
-      if (!/^[0-9a-f]{32}$/.test(salt) || !/^[0-9a-f]{64}$/.test(hash)) {
-        send({ type: 'error', message: 'Pairing password is not configured on the controlled device' });
-        return;
-      }
-      const id = crypto.randomBytes(8).toString('hex');
-      const fingerprint = String(msg.identityFingerprint || '');
-      const rows = readPairRequests().filter((r) => r.identityFingerprint !== fingerprint);
-      for (const old of rows) pendingPairSockets.delete(old.id);
-      const hostname = String(msg.hostname || 'agent-node').replace(/[^a-zA-Z0-9._-]/g, '-');
-      rows.push({
-        id,
-        name: String(msg.deviceName || hostname).slice(0, 80),
-        hostname,
-        os: String(msg.os || ''),
-        arch: String(msg.arch || ''),
-        user: String(msg.user || 'agent'),
-        agentNodeId: String(msg.agentNodeId || ''),
-        identityPublicKey: String(msg.identityPublicKey || ''),
-        identityFingerprint: fingerprint,
-        identitySignature: String(msg.identitySignature || ''),
-        salt,
-        hash,
-        nonce: String(msg.nonce || ''),
-        workdirs: Array.isArray(msg.workdirs) ? msg.workdirs.map((w) => String(w)).slice(0, 8) : ['~'],
-        agents: Array.isArray(msg.agents) ? (msg.agents as DetectedAgent[]) : [],
-        agentVer: String(msg.agentVer || ''),
-        uptime: String(msg.uptime || ''),
-        requestedAt: new Date().toISOString(),
-        attempts: 0,
-        remoteIp,
-        hubHost,
-      });
-      writePairRequests(rows);
-      pendingPairSockets.set(id, ws);
-      send({ type: 'pair_pending', requestId: id, message: 'Waiting for password approval on the controlling machine' });
-      notifyHub({ type: 'pairing:pending', payload: listPendingPairRequests() });
       return;
     }
 
@@ -917,27 +728,37 @@ export function disconnectAgent(deviceId: string) {
   }
 }
 
-export async function requestAgentFs<T = unknown>(
+async function requestAgent<T>(
   deviceId: string,
-  action: 'list' | 'read' | 'mkdir' | 'write' | 'rename' | 'remove' | 'chmod',
-  params: Record<string, unknown>,
+  prefix: string,
+  timeoutMs: number,
+  timeoutMessage: string,
+  payload: Record<string, unknown>,
 ): Promise<T> {
   const conn = activeAgents.get(deviceId);
   if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
     throw new Error('Agent is offline');
   }
-  const reqId = `fs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const reqId = `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       conn.pendingFs.delete(reqId);
-      reject(new Error('Agent filesystem timeout'));
-    }, 10000);
-    conn.pendingFs.set(reqId, {
-      resolve: resolve as (data: unknown) => void,
-      reject,
-      timer,
-    });
-    conn.ws.send(JSON.stringify({ type: 'fs:req', reqId, action, ...params }));
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
+    conn.ws.send(JSON.stringify({ ...payload, reqId }));
+  });
+}
+
+export async function requestAgentFs<T = unknown>(
+  deviceId: string,
+  action: 'list' | 'read' | 'mkdir' | 'write' | 'rename' | 'remove' | 'chmod',
+  params: Record<string, unknown>,
+): Promise<T> {
+  return requestAgent<T>(deviceId, 'fs', 10000, 'Agent filesystem timeout', {
+    type: 'fs:req',
+    action,
+    ...params,
   });
 }
 
@@ -947,22 +768,11 @@ export async function requestAgentExec(
   cwd?: string,
   timeoutMs = 15000,
 ): Promise<{ exitCode: number | null; output: string }> {
-  const conn = activeAgents.get(deviceId);
-  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
-    throw new Error('Agent is offline');
-  }
-  const reqId = `ex-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return new Promise<{ exitCode: number | null; output: string }>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      conn.pendingFs.delete(reqId);
-      reject(new Error('Agent command timeout'));
-    }, timeoutMs + 2000);
-    conn.pendingFs.set(reqId, {
-      resolve: resolve as (data: unknown) => void,
-      reject,
-      timer,
-    });
-    conn.ws.send(JSON.stringify({ type: 'exec:req', reqId, command, cwd, timeoutMs }));
+  return requestAgent(deviceId, 'ex', timeoutMs + 2000, 'Agent command timeout', {
+    type: 'exec:req',
+    command,
+    cwd,
+    timeoutMs,
   });
 }
 
@@ -971,18 +781,9 @@ export async function requestAgentSessions(
   agent: string,
   timeoutMs = 12000,
 ): Promise<Array<{ id: string; agent: string; project: string; mtime: number; size: number; preview?: string }>> {
-  const conn = activeAgents.get(deviceId);
-  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
-    throw new Error('Agent is offline');
-  }
-  const reqId = `cs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      conn.pendingFs.delete(reqId);
-      reject(new Error('List sessions timeout'));
-    }, timeoutMs);
-    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
-    conn.ws.send(JSON.stringify({ type: 'agent:sessions', agent, reqId }));
+  return requestAgent(deviceId, 'cs', timeoutMs, 'List sessions timeout', {
+    type: 'agent:sessions',
+    agent,
   });
 }
 
@@ -992,18 +793,10 @@ export async function requestAgentSession(
   path: string,
   timeoutMs = 15000,
 ): Promise<{ messages: Array<{ role: string; text: string }>; truncated: boolean; agent: string }> {
-  const conn = activeAgents.get(deviceId);
-  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
-    throw new Error('Agent is offline');
-  }
-  const reqId = `as-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      conn.pendingFs.delete(reqId);
-      reject(new Error('Read session timeout'));
-    }, timeoutMs);
-    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
-    conn.ws.send(JSON.stringify({ type: 'agent:session', agent, path, reqId }));
+  return requestAgent(deviceId, 'as', timeoutMs, 'Read session timeout', {
+    type: 'agent:session',
+    agent,
+    path,
   });
 }
 
@@ -1014,19 +807,13 @@ export async function requestAgentPrompt(
   cwd?: string,
   timeoutMs = 180000,
 ): Promise<{ exitCode: number | null; output: string }> {
-  const conn = activeAgents.get(deviceId);
-  if (!conn || conn.ws.readyState !== conn.ws.OPEN) {
-    throw new Error('Agent is offline');
-  }
-  const reqId = `ag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return new Promise<{ exitCode: number | null; output: string }>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      conn.pendingFs.delete(reqId);
-      reject(new Error('Agent prompt timeout'));
-    }, Math.min(timeoutMs, 600000) + 2000);
-    conn.pendingFs.set(reqId, { resolve: resolve as (data: unknown) => void, reject, timer });
-    conn.ws.send(JSON.stringify({ type: 'agent:req', reqId, agentId, prompt, cwd, timeoutMs }));
-  });
+  return requestAgent(
+    deviceId,
+    'ag',
+    Math.min(timeoutMs, 600000) + 2000,
+    'Agent prompt timeout',
+    { type: 'agent:req', agentId, prompt, cwd, timeoutMs },
+  );
 }
 
 export function buildAgentMjsScript(): string {

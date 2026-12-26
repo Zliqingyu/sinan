@@ -32,7 +32,6 @@ const device = (id: string, name: string, extra: Record<string, unknown> = {}) =
   agents: [],
   sec: { extExec: false, roOutside: true, revoked: false },
   endpoints: [],
-  files: null,
   ...extra,
 });
 

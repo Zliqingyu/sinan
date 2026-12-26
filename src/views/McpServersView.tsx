@@ -3,20 +3,9 @@ import { Check, Download, FolderSearch, Plus, Trash2, Upload } from 'lucide-reac
 import { ConfirmDialog } from '../components/ModalSheets';
 import { AppHeader, ToggleSwitch } from '../components/UiPrimitives';
 import type { Lang } from '../i18n/translations';
+import type { McpServerConfig as McpServer } from '../types/sinan';
 import { apiFetch } from '../utils/apiClient';
 import { isMobileClient, useIsMobileClient } from '../utils/platform';
-
-interface McpServer {
-  id: string;
-  name: string;
-  transport?: 'stdio' | 'http' | 'sse';
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  url?: string;
-  headers?: Record<string, string>;
-  enabled: boolean;
-}
 
 interface ParsedCandidate {
   id?: string;

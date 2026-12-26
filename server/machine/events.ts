@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { kvStatusFailed } from './dbHelpers.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { machineExists, resolveDevice } from './identity.ts';
 import {
@@ -190,19 +191,6 @@ export function eventsSchemaValid(db: DatabaseSync): boolean {
   try {
     const cols = db.prepare('PRAGMA table_info(machine_events)').all() as Array<{ name: string }>;
     return [...REQUIRED_EVENT_COLUMNS].every((name) => cols.some((c) => c.name === name));
-  } catch {
-    return false;
-  }
-}
-
-function kvStatusFailed(db: DatabaseSync, key: string): boolean {
-  try {
-    const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
-      | { value: string }
-      | undefined;
-    if (!row) return false;
-    const parsed = JSON.parse(row.value) as { status?: string };
-    return parsed?.status === 'failed';
   } catch {
     return false;
   }

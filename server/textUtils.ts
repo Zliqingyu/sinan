@@ -30,3 +30,9 @@ export function parseImageAttachments(attachments: ChatAttachment[]): { mime: st
   }
   return out.slice(0, 4); // shortcut: max 4 images per turn, raise if users hit it
 }
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

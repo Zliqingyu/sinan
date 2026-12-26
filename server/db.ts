@@ -2,21 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import {
-  INITIAL_AUDIT,
-  INITIAL_CONN_LOGS,
-  INITIAL_DEVICES,
-  INITIAL_KEYCHAIN,
-  INITIAL_KNOWN_HOSTS,
-  INITIAL_NETWORK_CHANNELS,
-  INITIAL_PAIRING,
-  INITIAL_PF_RULES,
-  INITIAL_PRESETS,
-  INITIAL_PROVIDERS,
-  INITIAL_SESSIONS,
-  INITIAL_SNIPPETS,
-  INITIAL_STANDALONE_SESSIONS,
-} from '../src/data/mockData.ts';
+import { INITIAL_PRESETS } from '../src/data/mockData.ts';
 import type {
   ApiProviderConfig,
   AppPrefs,
@@ -25,7 +11,6 @@ import type {
   Device,
   KeychainItem,
   KnownHost,
-  NetworkChannelConfig,
   PairingInfo,
   PortForwardRule,
   PromptPreset,
@@ -162,27 +147,7 @@ db.exec(`
     public_key TEXT NOT NULL DEFAULT ''
   );
 
-  CREATE TABLE IF NOT EXISTS pairing_codes (
-    code TEXT PRIMARY KEY,
-    created_ms INTEGER NOT NULL,
-    expires_ms INTEGER NOT NULL,
-    used INTEGER NOT NULL DEFAULT 0
-  );
 `);
-
-// 老库补列：允许多次使用的长期配对码 + v2 配对串元数据（旧列保留）
-for (const col of [
-  'uses INTEGER NOT NULL DEFAULT 0',
-  'max_uses INTEGER NOT NULL DEFAULT 1',
-  "issuer TEXT NOT NULL DEFAULT ''",
-  "pubkey_fingerprint TEXT NOT NULL DEFAULT ''",
-]) {
-  try {
-    db.exec(`ALTER TABLE pairing_codes ADD COLUMN ${col}`);
-  } catch {
-    // 已存在
-  }
-}
 
 // 老库补列：TOTP 密钥（加密存储）
 try {
@@ -219,13 +184,11 @@ function seedIfEmpty() {
   if (devCount === 0 && !getKv('seeded_v1')) {
     // 真实产品：不塞演示设备/会话；只保留默认偏好和几个提示词预设
     setKv('prefs', DEFAULT_PREFS);
-    setKv('chatTabEnabled', true);
     setKv('audits', []);
     setKv('pfRules', []);
     setKv('snippets', []);
     setKv('knownHosts', []);
     setKv('connLogs', []);
-    setKv('channels', []);
     const insPreset = db.prepare(
       'INSERT OR IGNORE INTO presets (id, name, prompt, sort_order) VALUES (?, ?, ?, ?)',
     );
@@ -234,37 +197,6 @@ function seedIfEmpty() {
     });
     setKv('seeded_v1', true);
   }
-}
-
-// 老版本塞过演示数据；第一次升级时清掉，真实设备/会话不动
-function cleanupDemoSeed() {
-  if (getKv<boolean>('demo_cleanup_v1')) return;
-  const demo = {
-    sessions: new Set(INITIAL_STANDALONE_SESSIONS.map((s) => s.id)),
-    sinan: new Set(INITIAL_SESSIONS.map((s) => s.id)),
-    providers: new Set(INITIAL_PROVIDERS.map((p) => p.id)),
-    keys: new Set(INITIAL_KEYCHAIN.map((_, i) => `key-${i + 1}`)),
-    channels: new Set(INITIAL_NETWORK_CHANNELS.map((c) => c.id)),
-  };
-  db.prepare('DELETE FROM devices WHERE is_real = 0').run();
-  for (const id of demo.sessions) db.prepare('DELETE FROM standalone_sessions WHERE id = ?').run(id);
-  for (const id of demo.sinan) db.prepare('DELETE FROM sinan_sessions WHERE id = ?').run(id);
-  for (const id of demo.providers) {
-    db.prepare("DELETE FROM providers WHERE id = ? AND api_key_enc = ''").run(id);
-  }
-  for (const id of demo.keys) db.prepare('DELETE FROM keychain WHERE id = ?').run(id);
-
-  const storedChannels = getKv<NetworkChannelConfig[]>('channels');
-  if (Array.isArray(storedChannels) && storedChannels.length && storedChannels.every((c) => demo.channels.has(c.id))) {
-    setKv('channels', []);
-  }
-  const pairing = getKv<PairingInfo>('pairing');
-  if (pairing && pairing.code === INITIAL_PAIRING.code) setKv('pairing', null);
-  for (const key of ['audits', 'pfRules', 'snippets', 'knownHosts', 'connLogs']) {
-    const value = getKv<unknown[]>(key);
-    if (Array.isArray(value) && value.length === 0) continue;
-  }
-  setKv('demo_cleanup_v1', true);
 }
 
 
@@ -280,13 +212,6 @@ export function getKv<T = unknown>(key: string): T | null {
   }
 }
 
-export interface MemoryVectorRow {
-  path: string;
-  line: number;
-  text: string;
-  vec: Buffer;
-}
-
 export function setKv(key: string, value: unknown): void {
   db.prepare('INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)').run(
     key,
@@ -295,7 +220,6 @@ export function setKv(key: string, value: unknown): void {
 }
 
 seedIfEmpty();
-cleanupDemoSeed();
 // 机器层：Schema 与回填在同一事务里；失败不阻塞旧功能。
 runMachineMigrations(db);
 
@@ -304,22 +228,6 @@ runMachineMigrations(db);
  * 通道按「手机怎么找到电脑」只分三类：direct / mesh / reverse。
  * 老数据里是 LAN / Tunnel / Tailscale / 公网 / Relay / SSH，读的时候做一次归并。
  */
-export function listNetworkChannels(): NetworkChannelConfig[] {
-  const rows = getKv<NetworkChannelConfig[]>('channels') || [];
-  return rows.map((c) => {
-    const kind = c.kind as string;
-    if (kind === 'direct' || kind === 'mesh' || kind === 'reverse') return c;
-    let next: NetworkChannelConfig['kind'] = 'direct';
-    if (kind === 'Tailscale') next = 'mesh';
-    else if (kind === 'Relay') next = 'reverse';
-    else if (kind === 'Tunnel') {
-      const ep = (c.endpoint || '').toLowerCase();
-      next = /tailscale|headscale|ts\.net/.test(ep) ? 'mesh' : 'reverse';
-    }
-    return { ...c, kind: next };
-  });
-}
-
 export function listDevices(): Device[] {
   const supportsMachineId = devicesSupportMachineId();
   const rows = db
@@ -544,7 +452,6 @@ export function importBackup(raw: unknown): { devices: number; keys: number; pro
       agentConnected: _agentConnected,
       agentRemote: _agentRemote,
       stdioAgent: _stdioAgent,
-      tunnelPort: _tunnelPort,
       nodePath: _nodePath,
       ...clean
     } = d;
@@ -897,55 +804,26 @@ export function deleteKeychainByIndex(idx: number): void {
 }
 
 /* ---------------- Pairing ---------------- */
-export function issuePairingCode(
-  baseUrl: string,
-  opts: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; replace?: boolean; permanent?: boolean } = {},
-): PairingInfo {
-  const permanent = opts.permanent === true || opts.ttlDays === 0;
-  const requested = opts.ttlMinutes ?? (opts.ttlDays ?? 365) * 1440;
-  const minutes = permanent ? 0 : Math.min(525600, Math.max(5, Math.round(requested)));
-  const ttlMs = permanent ? 0 : minutes * 60 * 1000;
-  const maxUses = opts.reusable === false ? 1 : 9999;
-  const code = generatePairingCode();
-  const now = Date.now();
-  // 过期码先清掉；stdio 重试会持续生成内部码
-  db.prepare('DELETE FROM pairing_codes WHERE expires_ms > 0 AND expires_ms < ?').run(now);
-  // 默认同一时间只保留一个有效配对码；内部安装用的码不动用户的
-  if (opts.replace !== false) db.prepare('DELETE FROM pairing_codes').run();
-  db.prepare(
-    'INSERT INTO pairing_codes (code, created_ms, expires_ms, used, uses, max_uses) VALUES (?, ?, ?, 0, 0, ?)',
-  ).run(code, now, permanent ? 0 : now + ttlMs, maxUses);
-  const cleanOrigin = baseUrl.replace(/\/$/, '');
-  const ttlText = permanent ? '永久' : minutes < 60 ? `${minutes} 分钟` : minutes < 1440 ? `${Math.round(minutes / 60)} 小时` : `${Math.round((minutes / 1440) * 10) / 10} 天`;
-  const next: PairingInfo = {
-    code,
-    ttl: permanent ? '永久有效，可多次使用' : `${ttlText}内有效${opts.reusable ? '，可多次使用' : '，仅一次'}`,
-    expiresAt: permanent ? 0 : now + ttlMs,
-    newDevice: '',
-    commands: {
-      windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,
-      linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
-    },
-    scriptPreview: {
-      windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${code}" | iex`,
-      linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${code}" | bash`,
-    },
-  };
-  // replace:false 是内部安装码，不能顶掉界面上给用户看的那个码
-  if (opts.replace !== false) setKv('pairing', next);
+/** 生成并保存唯一配对码；旧码立即失效。 */
+export function createPairingCode(): PairingInfo {
+  const next: PairingInfo = { code: generatePairingCode() };
+  setKv('pairing', next);
   return next;
 }
 
-export function redeemPairingCode(code: string): boolean {
-  const clean = code.trim().toUpperCase();
+/** 取当前配对码；没有就生成一个。 */
+export function ensurePairingCode(): PairingInfo {
+  const current = getKv<PairingInfo>('pairing');
+  if (current?.code) return current;
+  return createPairingCode();
+}
+
+/** 登录和接入共用同一个配对码；忽略大小写。 */
+export function verifyPairingCode(code: string): boolean {
+  const clean = String(code || '').trim().toUpperCase();
   if (!clean) return false;
-  const now = Date.now();
-  const res = db
-    .prepare(
-      'UPDATE pairing_codes SET uses = uses + 1, used = CASE WHEN uses + 1 >= max_uses THEN 1 ELSE 0 END WHERE code = ? AND uses < max_uses AND (expires_ms = 0 OR expires_ms > ?)',
-    )
-    .run(clean, now);
-  return res.changes > 0;
+  const current = ensurePairingCode().code.toUpperCase();
+  return clean === current;
 }
 
 export function createDeviceToken(): { raw: string; hash: string } {
@@ -987,22 +865,11 @@ export function addKnownHostIfMissing(addr: string, fp: string): KnownHost[] {
   return next;
 }
 
-export function getBootstrapState(origin: string) {
-  const pairing = getKv<PairingInfo>('pairing') || issuePairingCode(origin);
-  const cleanOrigin = origin.replace(/\/$/, '');
-  const dynamicPairing: PairingInfo = cleanOrigin
-    ? {
-        ...pairing,
-        commands: {
-          linux: `curl -fsSL "${cleanOrigin}/api/agent/install.sh?code=${pairing.code}" | bash`,
-          windows: `irm "${cleanOrigin}/api/agent/install.ps1?code=${pairing.code}" | iex`,
-        },
-      }
-    : pairing;
+export function getBootstrapState() {
+  const pairing = ensurePairingCode();
 
   return {
     prefs: { ...DEFAULT_PREFS, ...(getKv<Partial<AppPrefs>>('prefs') || {}) },
-    chatTabEnabled: getKv<boolean>('chatTabEnabled') ?? true,
     devices: listDevices(),
     providers: listProvidersMasked(),
     presets: listPresets(),
@@ -1014,7 +881,6 @@ export function getBootstrapState(origin: string) {
     snippets: getKv<SnippetItem[]>('snippets') || [],
     knownHosts: getKv<KnownHost[]>('knownHosts') || [],
     connLogs: getKv<ConnLog[]>('connLogs') || [],
-    channels: listNetworkChannels(),
-    pairing: dynamicPairing,
+    pairing,
   };
 }

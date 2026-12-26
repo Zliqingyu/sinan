@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookHeart, Check, Moon, RefreshCw, X } from 'lucide-react';
+import { Check, Moon, RefreshCw, X } from 'lucide-react';
 import type { Lang } from '../i18n/translations';
 import type { LivingMemoryOverview } from '../types/sinan';
 import {

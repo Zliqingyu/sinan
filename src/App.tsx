@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Compass, Cpu, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { useSinanStreaming } from './hooks/useSinanStreaming';
@@ -11,28 +11,23 @@ import type {
   ApiProviderConfig,
   AppPrefs,
   AuditEntry,
-  ChatAttachment,
   ConnLog,
   Device,
   DeviceChannel,
   KeychainItem,
   KnownHost,
   LivingMemoryOverview,
-  NetworkChannelConfig,
   PairingInfo,
   PortForwardRule,
   PromptPreset,
   RouteState,
-  SessionMessage,
   SinanSession,
   SnippetItem,
   StandaloneMessage,
   StandaloneSession,
   TabId,
   ToastItem,
-  WorkspaceMode,
 } from './types/sinan';
-import { matchesKind } from './utils/channels';
 import { useIsMobileClient } from './utils/platform';
 import { LOCAL_HOST_ID } from './data/cliAgents';
 import {
@@ -44,7 +39,6 @@ import {
   setUnauthorizedHandler,
   tokenKey,
 } from './utils/apiClient';
-import { migrateLegacyToken } from './utils/tokenScope';
 import {
   applyMemoryProposalApi,
   fetchMemoryOverview,
@@ -67,7 +61,6 @@ const DEFAULT_PREFS: AppPrefs = {
 interface BootstrapPayload {
   version?: string;
   prefs: AppPrefs;
-  chatTabEnabled: boolean;
   pairing: PairingInfo;
   devices: Device[];
   providers: ApiProviderConfig[];
@@ -80,7 +73,6 @@ interface BootstrapPayload {
   snippets: SnippetItem[];
   knownHosts: KnownHost[];
   connLogs: ConnLog[];
-  channels: NetworkChannelConfig[];
 }
 
 let notifyAllowed = true;
@@ -100,14 +92,10 @@ export default function App() {
   // 打包成 App 后界面不和 hub 同源，第一次必须先填 hub 地址
   const [hubReady, setHubReady] = useState<boolean>(() => !needsHubSetup());
   const [authPhase, setAuthPhase] = useState<'checking' | 'locked' | 'ready'>('checking');
-  const [tokenInput, setTokenInput] = useState('');
-  const [deviceCodeInput, setDeviceCodeInput] = useState('');
-  const [verifyCodeInput, setVerifyCodeInput] = useState('');
-  const [deviceLoginBusy, setDeviceLoginBusy] = useState(false);
-  const [deviceLoginError, setDeviceLoginError] = useState('');
+  const [pairCodeInput, setPairCodeInput] = useState('');
+  const [pairLoginBusy, setPairLoginBusy] = useState(false);
+  const [pairLoginError, setPairLoginError] = useState('');
   const [prefs, setPrefs] = useState<AppPrefs>(DEFAULT_PREFS);
-  const [chatTabEnabled, setChatTabEnabled] = useState<boolean>(true);
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('agents');
   const isMobile = useIsMobileClient();
   const refreshLocalHost = useCallback(async () => {
     try {
@@ -148,7 +136,6 @@ export default function App() {
   const [knownHosts, setKnownHosts] = useState<KnownHost[]>([]);
   const [connLogs, setConnLogs] = useState<ConnLog[]>([]);
   const [pairing, setPairing] = useState<PairingInfo | null>(null);
-  const [networkChannels, setNetworkChannels] = useState<NetworkChannelConfig[]>([]);
 
 
   const [providers, setProviders] = useState<ApiProviderConfig[]>([]);
@@ -175,8 +162,6 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [streamingSessionId, setStreamingSessionId] = useState<string | null>(null);
-  const sinanStreamTimers = useRef<number[]>([]);
-  const sinanCancelled = useRef(false);
 
   const [standaloneStreamingId, setStandaloneStreamingId] = useState<string | null>(null);
   const [localAgents, setLocalAgents] = useState<Array<{ id: string; name: string; path: string }>>([]);
@@ -216,7 +201,7 @@ export default function App() {
     let active = true;
     const autoAuth = async () => {
       try {
-        const saved = migrateLegacyToken(localStorage, tokenKey());
+        const saved = localStorage.getItem(tokenKey()) || '';
         if (saved) {
           setAuthToken(saved);
           setAuthPhase('ready');
@@ -255,26 +240,21 @@ export default function App() {
     };
   }, []);
 
-  /* ---------------- Device-code login (Sunlogin style) ---------------- */
-  const loginWithDeviceCode = async () => {
-    if (deviceLoginBusy) return;
-    const deviceCode = deviceCodeInput.replace(/\D/g, '');
-    const verifyCode = verifyCodeInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (deviceCode.length !== 9 || verifyCode.length !== 6) {
-      setDeviceLoginError(
-        en
-          ? 'Enter the 9-digit device code and 6-character verification code.'
-          : '请输入 9 位识别码和 6 位验证码。',
-      );
+  /* ---------------- Single pairing-code login ---------------- */
+  const loginWithPairCode = async () => {
+    if (pairLoginBusy) return;
+    const code = pairCodeInput.trim().toUpperCase();
+    if (!code) {
+      setPairLoginError(en ? 'Enter the pairing code shown on the hub.' : '请输入 hub 上显示的配对码。');
       return;
     }
-    setDeviceLoginBusy(true);
-    setDeviceLoginError('');
+    setPairLoginBusy(true);
+    setPairLoginError('');
     try {
-      const res = await fetch(apiUrl('/api/auth/device-login'), {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceCode, verifyCode }),
+        body: JSON.stringify({ code }),
       });
       const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
@@ -285,20 +265,19 @@ export default function App() {
                 ? 'Too many attempts; try again later.'
                 : '尝试过多，请稍后再试。'
               : en
-                ? 'Wrong device code or verification code.'
-                : '识别码或验证码不正确。'),
+                ? 'Wrong pairing code.'
+                : '配对码不正确。'),
         );
       }
       localStorage.setItem(tokenKey(), data.token);
       setAuthToken(data.token);
-      setDeviceCodeInput('');
-      setVerifyCodeInput('');
-      setDeviceLoginError('');
+      setPairCodeInput('');
+      setPairLoginError('');
       setAuthPhase('ready');
     } catch (err) {
-      setDeviceLoginError(err instanceof Error ? err.message : 'failed');
+      setPairLoginError(err instanceof Error ? err.message : 'failed');
     } finally {
-      setDeviceLoginBusy(false);
+      setPairLoginBusy(false);
     }
   };
 
@@ -312,7 +291,6 @@ export default function App() {
         const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
         if (!alive) return;
         setPrefs({ ...DEFAULT_PREFS, ...(data.prefs || {}) });
-        setChatTabEnabled(data.chatTabEnabled);
         if (data.pairing) setPairing(data.pairing);
         if (data.version) setAppVersion(data.version);
         setDevices(data.devices || []);
@@ -352,7 +330,6 @@ export default function App() {
         setSnippets(data.snippets || []);
         setKnownHosts(data.knownHosts || []);
         setConnLogs(data.connLogs || []);
-        setNetworkChannels(data.channels || []);
         void fetchMemoryOverview()
           .then((ov) => {
             if (alive) setMemoryOverview(ov);
@@ -374,7 +351,6 @@ export default function App() {
           return exists ? prev.map((d) => (d.id === dev.id ? dev : d)) : [dev, ...prev];
         });
         setChannelFilter('all');
-        setHist((prev) => prev.filter((r) => !(r.tab === 'devices' && r.view === 'add')));
         setRoute({ tab: 'devices', view: 'detail', id: dev.id, section: 'over' });
         toast(`${dev.name} connected`);
       } else if (evt.type === 'devices:updated') {
@@ -495,6 +471,61 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
+  const createStandaloneChat = useCallback(
+    (opts: {
+      title?: string;
+      localAgent?: string;
+      providerId?: string;
+      modelId?: string;
+      targetDeviceId?: string;
+    }) => {
+      const pool = providersRef.current;
+      let prov = opts.providerId ? pool.find((p) => p.id === opts.providerId && p.enabled) : undefined;
+      if (!prov) {
+        prov =
+          pool.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
+          pool.find((p) => p.enabled && p.models.length > 0) ||
+          pool[0];
+      }
+      const localAgent = opts.localAgent || '';
+      const mId = opts.modelId || prov?.models[0]?.id || 'deepseek-chat';
+      const supportsReasoning = Boolean(prov?.models.find((m) => m.id === mId)?.supportsReasoning);
+      const newId = `chat-${Date.now().toString(36)}`;
+      const created: StandaloneSession = {
+        id: newId,
+        title: opts.title || (en ? 'New Chat' : '新会话'),
+        localAgent: localAgent || undefined,
+        providerId: localAgent ? '' : prov?.id || 'prov-deepseek',
+        modelId: localAgent ? '' : mId,
+        presetId: presets[0]?.id || 'general',
+        deepThinking: localAgent ? false : supportsReasoning,
+        webSearch: false,
+        companionMode: true,
+        targetDeviceId: opts.targetDeviceId,
+        temperature: 0.7,
+        updatedAt: '刚刚',
+        messages: [],
+      };
+      setStandaloneSessions((prev) => [created, ...prev]);
+      void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
+      setActiveStandaloneId(newId);
+      return created;
+    },
+    [en, presets],
+  );
+
+  const deleteStandaloneChat = useCallback(
+    (id: string) => {
+      setStandaloneSessions((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        if (activeStandaloneId === id) setActiveStandaloneId(next[0]?.id || '');
+        return next;
+      });
+      void apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    },
+    [activeStandaloneId],
+  );
+
   const updatePrefs = useCallback((patch: Partial<AppPrefs>) => {
     setPrefs((prev) => ({ ...prev, ...patch }));
     void apiFetch('/api/prefs', { method: 'PUT', body: JSON.stringify(patch) }).catch(() => {});
@@ -528,22 +559,15 @@ export default function App() {
   const switchTab = useCallback((tab: TabId) => {
     setHist([]);
     if (tab === 'devices') setRoute({ tab: 'devices', view: 'list' });
-    else if (tab === 'chat') {
-      setWorkspaceMode('chat');
-      setRoute({ tab: 'sinan', view: 'list' });
-    } else if (tab === 'sinan') setRoute({ tab: 'sinan', view: 'list' });
+    else if (tab === 'chat') setRoute({ tab: 'chat', view: 'chat', id: activeStandaloneId });
+    else if (tab === 'sinan') setRoute({ tab: 'sinan', view: 'list' });
     else setRoute({ tab: 'settings', view: 'list' });
-  }, []);
+  }, [activeStandaloneId]);
 
   const goBack = useCallback(() => {
     const curHist = histRef.current;
     if (!curHist.length) {
-      if (route.tab === 'chat') {
-        setWorkspaceMode('chat');
-        setRoute({ tab: 'sinan', view: 'list' });
-      } else {
-        setRoute({ tab: route.tab, view: 'list' } as RouteState);
-      }
+      setRoute({ tab: 'sinan', view: 'list' });
       return;
     }
     const next = curHist[curHist.length - 1];
@@ -573,14 +597,12 @@ export default function App() {
   }, []);
 
   const {
-    runSinanStream,
     handleStopSinanStream,
     handleCreateSinanSession,
     handleSendSinanMessage,
     handleToolDecision,
   } = useSinanStreaming({
     en,
-    prefs,
     toast,
     addAudit,
     persistSinanSession,
@@ -589,7 +611,6 @@ export default function App() {
     streamingSessionId,
     sessionsRef,
     devicesRef,
-    sinanCancelled,
     route,
     setRoute,
     setHist,
@@ -910,33 +931,27 @@ export default function App() {
     [],
   );
 
-  const refreshPairingCode = useCallback(
-    (opts?: { ttlDays?: number; ttlMinutes?: number; reusable?: boolean; permanent?: boolean }) => {
-      void (async () => {
-        try {
-          const next = await apiFetch<PairingInfo>('/api/pairing/refresh', {
-            method: 'POST',
-            body: JSON.stringify(opts || { ttlDays: 365, reusable: true }),
-          });
-          setPairing(next);
-          toast(en ? 'Pairing code updated' : '配对码已更新');
-        } catch (err) {
-          toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
-        }
-      })();
-    },
-    [toast, en],
-  );
+  const refreshPairingCode = useCallback(() => {
+    void (async () => {
+      try {
+        const next = await apiFetch<PairingInfo>('/api/pairing/refresh', { method: 'POST' });
+        setPairing(next);
+        toast(en ? 'Pairing code updated' : '配对码已更新');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : en ? 'Refresh failed' : '刷新失败', 'err');
+      }
+    })();
+  }, [toast, en]);
 
   const showTabbar =
     authPhase === 'ready' &&
-    ((route.tab === 'devices' && route.view === 'list') ||
+    (route.tab === 'chat' ||
+      (route.tab === 'devices' && route.view === 'list') ||
       (route.tab === 'sinan' && route.view === 'list') ||
       (route.tab === 'settings' && route.view === 'list'));
 
   const showSidebar =
     authPhase === 'ready' &&
-    route.tab !== 'chat' &&
     !(route.tab === 'sinan' && route.view === 'chat') &&
     !(route.tab === 'devices' && route.view === 'term');
 
@@ -997,29 +1012,15 @@ export default function App() {
       const clean = (initialPrompt || '').trim();
       const agentObj =
         visibleLocalAgents.find((a) => a.id === agentId) || localAgents.find((a) => a.id === agentId);
-      const newId = `chat-${Date.now().toString(36)}`;
-      const created: StandaloneSession = {
-        id: newId,
+      const created = createStandaloneChat({
         title: clean ? (clean.length > 16 ? `${clean.slice(0, 16)}…` : clean) : agentObj?.name || agentId,
         localAgent: agentId,
-        providerId: '',
-        modelId: '',
-        presetId: presets[0]?.id || 'general',
-        deepThinking: false,
-        webSearch: false,
-        companionMode: true,
         targetDeviceId: LOCAL_HOST_ID,
-        temperature: 0.7,
-        updatedAt: '刚刚',
-        messages: [],
-      };
-      setStandaloneSessions((prev) => [created, ...prev]);
-      void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
-      setActiveStandaloneId(newId);
-      navigate({ tab: 'chat', view: 'chat', id: newId });
+      });
+      navigate({ tab: 'chat', view: 'chat', id: created.id });
       if (clean) sendLocalAgentPrompt(created, clean);
     },
-    [en, isMobile, localAgents, navigate, presets, sendLocalAgentPrompt, toast, visibleLocalAgents],
+    [createStandaloneChat, en, isMobile, localAgents, navigate, sendLocalAgentPrompt, toast, visibleLocalAgents],
   );
 
   const onlineDevicesCount = displayDevices.filter((d) => d.status === 'online').length;
@@ -1034,10 +1035,11 @@ export default function App() {
     },
     {
       id: 'sinan',
-      label: workspaceMode === 'chat' ? (en ? 'Chat' : '会话') : en ? 'Remote agents' : '远程智能体',
-      badge: workspaceMode === 'agents' && runningSessionsCount > 0 ? runningSessionsCount : undefined,
-      icon: workspaceMode === 'chat' ? MessagesSquare : Compass,
+      label: en ? 'Remote agents' : '远程智能体',
+      badge: runningSessionsCount > 0 ? runningSessionsCount : undefined,
+      icon: Compass,
     },
+    { id: 'chat', label: en ? 'Chat' : '会话', icon: MessagesSquare },
     { id: 'settings', label: en ? 'Settings' : '设置', icon: SlidersHorizontal },
   ];
 
@@ -1078,95 +1080,49 @@ export default function App() {
                 </div>
                 <div className="text-[11px] mt-0.5" style={{ color: 'var(--fg-3)' }}>
                   {en
-                    ? 'Enter the device code and verification code shown on the hub.'
-                    : '输入 hub 上显示的本机识别码和验证码。'}
+                    ? 'Enter the single pairing code shown at the top of the hub Devices page.'
+                    : '输入 hub「设备」页顶部显示的配对码。'}
                 </div>
               </div>
 
               <div className="flex flex-col gap-2">
                 <div className="text-[11px]" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Device code' : '本机识别码'}
+                  {en ? 'Pairing code' : '配对码'}
                 </div>
                 <input
-                  value={deviceCodeInput}
-                  onChange={(event) => setDeviceCodeInput(event.target.value.replace(/[^0-9 ]/g, '').slice(0, 11))}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="123 456 789"
-                  className="w-full rounded-lg border px-3 py-2 text-[17px] font-mono-tabular text-center tracking-[0.15em]"
-                  style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
-                />
-                <div className="text-[11px]" style={{ color: 'var(--fg-2)' }}>
-                  {en ? 'Verification code' : '验证码'}
-                </div>
-                <input
-                  value={verifyCodeInput}
+                  value={pairCodeInput}
                   onChange={(event) =>
-                    setVerifyCodeInput(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+                    setPairCodeInput(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 32))
                   }
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') void loginWithDeviceCode();
+                    if (event.key === 'Enter') void loginWithPairCode();
                   }}
                   autoComplete="off"
-                  placeholder="ABC123"
-                  className="w-full rounded-lg border px-3 py-2 text-[17px] font-mono-tabular text-center tracking-[0.25em]"
+                  autoFocus
+                  placeholder="SN-XXXX-XXXX"
+                  className="w-full rounded-lg border px-3 py-2 text-[17px] font-mono-tabular text-center tracking-[0.12em]"
                   style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
                 />
                 <button
                   type="button"
-                  disabled={deviceLoginBusy}
-                  onClick={() => void loginWithDeviceCode()}
+                  disabled={pairLoginBusy}
+                  onClick={() => void loginWithPairCode()}
                   className="rounded-lg px-4 py-2 text-[13px] cursor-pointer disabled:opacity-40"
                   style={{ background: 'var(--accent)', color: 'var(--bg)' }}
                 >
-                  {deviceLoginBusy ? '…' : en ? 'Connect' : '连接'}
+                  {pairLoginBusy ? '…' : en ? 'Connect' : '连接'}
                 </button>
-                {deviceLoginError && (
+                {pairLoginError && (
                   <div className="text-[11px]" style={{ color: 'var(--danger, #e5484d)' }}>
-                    {deviceLoginError}
+                    {pairLoginError}
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center gap-3 text-[10.5px]" style={{ color: 'var(--fg-3)' }}>
-                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
-                API token
-                <div className="h-px flex-1" style={{ background: 'var(--line)' }} />
-              </div>
-
-              <form
-                className="flex flex-col gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const token = tokenInput.trim();
-                  if (!token) return;
-                  localStorage.setItem(tokenKey(), token);
-                  setAuthToken(token);
-                  setTokenInput('');
-                  setAuthPhase('ready');
-                }}
-              >
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(event) => setTokenInput(event.target.value)}
-                  placeholder={en ? 'API token (for MCP / scripts)' : 'API token（给 MCP / 脚本用）'}
-                  className="w-full rounded-lg border px-3 py-2 text-[12px]"
-                  style={{ borderColor: 'var(--line)', background: 'var(--bg-2)', color: 'var(--fg)' }}
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg px-4 py-2 text-[12px] cursor-pointer"
-                  style={{ background: 'var(--accent-weak)', color: 'var(--accent)' }}
-                >
-                  {en ? 'Use token' : '用 token 连接'}
-                </button>
-              </form>
-
-              <div className="text-[11px] text-center" style={{ color: 'var(--fg-3)' }}>
+              <div className="text-[11px] text-center leading-5" style={{ color: 'var(--fg-3)' }}>
                 {en
-                  ? 'Both codes are at the top of the hub Devices page or under Settings → Phone address.'
-                  : '识别码和验证码在 hub 的设备页顶部或「设置 → 手机连接地址」里。'}
+                  ? 'The same single pairing code also connects another Sinan to this computer. No other code or password is needed.'
+                  : '同一个配对码也用于把另一台 Sinan 接入这台电脑，全软件只用这一个码。'}
               </div>
             </div>
           </div>
@@ -1239,62 +1195,10 @@ export default function App() {
           <SinanTab
             lang={prefs.lang}
             route={route}
-            workspaceMode={chatTabEnabled === false ? 'agents' : workspaceMode}
-            onChangeWorkspaceMode={setWorkspaceMode}
-            chatEnabled={chatTabEnabled !== false}
             devices={displayDevices}
             prefs={prefs}
-            standaloneSessions={standaloneSessions}
-            standaloneStreamingId={standaloneStreamingId}
-            providers={providers}
             localAgents={visibleLocalAgents}
-            onOpenStandaloneSession={(id) => {
-              setActiveStandaloneId(id);
-              setRoute({ tab: 'chat', view: 'chat', id });
-            }}
             onCreateLocalChatSession={handleCreateLocalChatSession}
-            onCreateStandaloneSession={() => {
-              if (chatTabEnabled === false) {
-                toast(en ? 'Enable Chat in Settings first' : '请先在设置里开启 Chat', 'warn');
-                return;
-              }
-              const prov =
-                providers.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
-                providers.find((p) => p.enabled && p.models.length > 0) ||
-                providers[0];
-              const localDefault = !isMobile ? visibleLocalAgents[0]?.id || '' : '';
-              const mId = prov?.models[0]?.id || 'deepseek-chat';
-              const newId = `chat-${Date.now().toString(36)}`;
-              const supportsReasoning = Boolean(prov?.models.find((m) => m.id === mId)?.supportsReasoning);
-              const created: StandaloneSession = {
-                id: newId,
-                title: en ? 'New Chat' : '新会话',
-                localAgent: localDefault || undefined,
-                providerId: localDefault ? '' : prov?.id || 'prov-deepseek',
-                modelId: localDefault ? '' : mId,
-                presetId: presets[0]?.id || 'general',
-                deepThinking: localDefault ? false : supportsReasoning,
-                webSearch: false,
-                companionMode: true,
-                targetDeviceId: !isMobile && localHostDevice ? LOCAL_HOST_ID : undefined,
-                temperature: 0.7,
-                updatedAt: '刚刚',
-                messages: [],
-              };
-              setStandaloneSessions((prev) => [created, ...prev]);
-              void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
-              setActiveStandaloneId(newId);
-              navigate({ tab: 'chat', view: 'chat', id: newId });
-            }}
-            onDeleteStandaloneSession={(id) => {
-              setStandaloneSessions((prev) => prev.filter((s) => s.id !== id));
-              void apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
-              if (activeStandaloneId === id) {
-                const next = standaloneSessions.find((ss) => ss.id !== id);
-                setActiveStandaloneId(next?.id || '');
-              }
-            }}
-            onOpenProvidersManager={() => navigate({ tab: 'settings', view: 'providers' })}
             agents={INITIAL_AGENTS}
             sessions={sessions}
             audits={audits}
@@ -1354,45 +1258,16 @@ export default function App() {
               setRoute({ tab: 'chat', view: 'chat', id });
             }}
             onCreateSession={(providerId, modelId) => {
-              const prov =
-                providers.find((p) => p.id === providerId && p.enabled) ||
-                providers.find((p) => p.enabled && (p.hasKey || p.apiKey.trim()) && p.models.length > 0) ||
-                providers.find((p) => p.enabled && p.models.length > 0) ||
-                providers[0];
-              const localDefault = localAgents[0]?.id || '';
-              const mId = modelId || prov?.models[0]?.id || 'deepseek-chat';
-              const newId = `chat-${Date.now().toString(36)}`;
-              const supportsReasoning = Boolean(
-                prov?.models.find((m) => m.id === mId)?.supportsReasoning,
-              );
-              const created: StandaloneSession = {
-                id: newId,
+              const created = createStandaloneChat({
+                providerId,
+                modelId,
+                localAgent: localAgents[0]?.id || '',
                 title: en ? 'New Chat' : '新对话',
-                localAgent: localDefault || undefined,
-                providerId: localDefault ? '' : prov?.id || 'prov-deepseek',
-                modelId: localDefault ? '' : mId,
-                presetId: presets[0]?.id || 'general',
-                deepThinking: localDefault ? false : supportsReasoning,
-                webSearch: false,
-                companionMode: true,
-                temperature: 0.7,
-                updatedAt: '刚刚',
-                messages: [],
-              };
-              setStandaloneSessions((prev) => [created, ...prev]);
-              void apiFetch('/api/chat/sessions', { method: 'POST', body: JSON.stringify(created) }).catch(() => {});
-              setActiveStandaloneId(newId);
-              setRoute({ tab: 'chat', view: 'chat', id: newId });
+              });
+              setRoute({ tab: 'chat', view: 'chat', id: created.id });
             }}
             onDeleteSession={(id) => {
-              setStandaloneSessions((prev) => {
-                const next = prev.filter((s) => s.id !== id);
-                if (activeStandaloneId === id && next.length) {
-                  setActiveStandaloneId(next[0].id);
-                }
-                return next;
-              });
-              void apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+              deleteStandaloneChat(id);
               toast(en ? 'Deleted' : '已删除');
             }}
             onUpdateSession={(id, patch) =>
@@ -1449,7 +1324,6 @@ export default function App() {
             snippets={snippets}
             knownHosts={knownHosts}
             connLogs={connLogs}
-            chatTabEnabled={chatTabEnabled}
             providers={providers}
             presets={presets}
             prefs={prefs}
@@ -1457,13 +1331,6 @@ export default function App() {
             onBack={goBack}
             onToast={toast}
             onCopy={copyText}
-            onToggleChatTab={(next) => {
-              setChatTabEnabled(next);
-              void apiFetch('/api/chat-tab', {
-                method: 'PUT',
-                body: JSON.stringify({ enabled: next }),
-              }).catch(() => {});
-            }}
             onUpdatePrefs={updatePrefs}
             onAddProvider={(p) => {
               setProviders((prev) => [...prev, p]);
@@ -1583,7 +1450,6 @@ export default function App() {
                     latencyMs: initLatency,
                   },
                 ],
-                files: null,
               };
               setDevices((prev) => [...prev, newHost]);
               void apiFetch<Device>('/api/devices', { method: 'POST', body: JSON.stringify(newHost) })
@@ -1605,206 +1471,6 @@ export default function App() {
               }
             }}
             onConnectSsh={(devId) => navigate({ tab: 'devices', view: 'term', id: devId })}
-            networkChannels={networkChannels}
-            onAddNetworkChannel={(ch) => {
-              const id = `net-${Date.now().toString(36)}`;
-              const defaultLatency = ch.kind === 'direct' ? 3 : ch.kind === 'mesh' ? 34 : 76;
-              const nextList: NetworkChannelConfig[] = [
-                ...networkChannels,
-                {
-                  ...ch,
-                  id,
-                  status: ch.enabled ? 'connected' : 'disconnected',
-                  latencyMs: ch.enabled ? defaultLatency : undefined,
-                },
-              ];
-              setNetworkChannels(nextList);
-              void apiFetch('/api/channels', { method: 'PUT', body: JSON.stringify(nextList) }).catch(() => {});
-              addAudit(en ? 'Local' : '本机', en ? `Add channel ${ch.name}` : `添加通道 ${ch.name}`, 'ok');
-              toast(
-                ch.enabled
-                  ? en
-                    ? `Connected ${ch.name}`
-                    : `已连接 ${ch.name}`
-                  : en
-                    ? `Saved ${ch.name}`
-                    : `已保存 ${ch.name}`,
-              );
-            }}
-            onToggleNetworkChannel={(id, enabled) => {
-              const target = networkChannels.find((c) => c.id === id);
-              const nextChannels = networkChannels.map((c) =>
-                c.id === id
-                  ? { ...c, enabled, status: enabled ? ('connected' as const) : ('disconnected' as const) }
-                  : c,
-              );
-              setNetworkChannels(nextChannels);
-              void apiFetch('/api/channels', { method: 'PUT', body: JSON.stringify(nextChannels) }).catch(() => {});
-              if (target) {
-                const enabledSet = new Set<string>(
-                  nextChannels.filter((c) => c.enabled).map((c) => c.kind),
-                );
-                enabledSet.add('公网');
-                enabledSet.add('SSH');
-                setDevices((prev) =>
-                  prev.map((d) => {
-                    if (d.sec.revoked || d.id === 'node-linux-02') return d;
-                    const activeEp = d.endpoints.find((ep) => ep.active);
-                    if (enabled) {
-                      const matchEp = d.endpoints.find((ep) => matchesKind(ep.channel, target.kind));
-                      if (d.status === 'offline' && matchEp) {
-                        const upd: Device = {
-                          ...d,
-                          status: 'online',
-                          channel: matchEp.channel,
-                          latency: matchEp.latencyMs ?? 42,
-                          diag: `正常 · ${target.name}`,
-                          endpoints: d.endpoints.map((ep) => ({ ...ep, active: ep === matchEp })),
-                        };
-                        persistDevice(upd);
-                        return upd;
-                      }
-                      return d;
-                    }
-                    if (activeEp && !enabledSet.has(activeEp.channel)) {
-                      const fallback = d.endpoints.find(
-                        (ep) => enabledSet.has(ep.channel) && (ep.latencyMs !== undefined || ep.channel === 'SSH'),
-                      );
-                      const upd: Device = fallback
-                        ? {
-                            ...d,
-                            channel: fallback.channel,
-                            latency: fallback.latencyMs ?? 80,
-                            endpoints: d.endpoints.map((ep) => ({ ...ep, active: ep === fallback })),
-                          }
-                        : {
-                            ...d,
-                            status: 'offline',
-                            channel: '离线',
-                            latency: null,
-                            diag: `通道已关闭 · ${target.name}`,
-                          };
-                      persistDevice(upd);
-                      return upd;
-                    }
-                    return d;
-                  }),
-                );
-              }
-              toast(
-                enabled
-                  ? en
-                    ? `Enabled ${target?.name || ''}`
-                    : `已启用 ${target?.name || ''}`
-                  : en
-                    ? `Disabled ${target?.name || ''}`
-                    : `已关闭 ${target?.name || ''}`,
-              );
-            }}
-            onProbeNetworkChannel={(id) => {
-              const target = networkChannels.find((c) => c.id === id);
-              if (!target) return;
-              void apiFetch<{ latencyMs: number; channels: NetworkChannelConfig[] }>(
-                `/api/channels/${encodeURIComponent(id)}/probe`,
-                { method: 'POST' },
-              )
-                .then((res) => {
-                  setNetworkChannels(res.channels);
-                  toast(`${target.name} · ${res.latencyMs}ms`);
-                })
-                .catch(() => {
-                  toast(en ? 'Probe failed' : '探测失败', 'err');
-                });
-            }}
-            onDeleteNetworkChannel={(id) => {
-              const target = networkChannels.find((c) => c.id === id);
-              if (!target || target.builtin) return;
-              const nextChannels = networkChannels.filter((c) => c.id !== id);
-              setNetworkChannels(nextChannels);
-              void apiFetch('/api/channels', { method: 'PUT', body: JSON.stringify(nextChannels) }).catch(() => {});
-              addAudit(en ? 'Local' : '本机', en ? `Remove channel ${target.name}` : `移除通道 ${target.name}`, 'warn');
-              toast(en ? 'Deleted' : '已删除');
-            }}
-            onAddEndpoint={(devId, endpoint) => {
-              setDevices((prev) =>
-                prev.map((d) => {
-                  if (d.id !== devId) return d;
-                  const nextEps = endpoint.active
-                    ? [...d.endpoints.map((ep) => ({ ...ep, active: false })), endpoint]
-                    : [...d.endpoints, endpoint];
-                  const upd: Device = {
-                    ...d,
-                    endpoints: nextEps,
-                    ...(endpoint.active
-                      ? {
-                          channel: endpoint.channel,
-                          status: 'online',
-                          latency: endpoint.latencyMs ?? d.latency ?? 35,
-                        }
-                      : {}),
-                  };
-                  persistDevice(upd);
-                  return upd;
-                }),
-              );
-              toast(en ? 'Endpoint added' : '已添加端点');
-            }}
-            onSelectEndpoint={(devId, epIdx) => {
-              setDevices((prev) =>
-                prev.map((d) => {
-                  if (d.id !== devId) return d;
-                  const chosen = d.endpoints[epIdx];
-                  if (!chosen) return d;
-                  const upd: Device = {
-                    ...d,
-                    status: 'online',
-                    channel: chosen.channel,
-                    latency: chosen.latencyMs ?? d.latency ?? 28,
-                    endpoints: d.endpoints.map((ep, i) => ({ ...ep, active: i === epIdx })),
-                  };
-                  persistDevice(upd);
-                  return upd;
-                }),
-              );
-              toast(en ? 'Preferred channel updated' : '已切换首选通道');
-            }}
-            onProbeEndpoint={(devId, epIdx) => {
-              void handleProbeDevice(devId).then((r) => {
-                const rtt = r.latencyMs || 18;
-                setDevices((prev) =>
-                  prev.map((d) => {
-                    if (d.id !== devId) return d;
-                    const eps = d.endpoints.map((ep, i) => (i === epIdx ? { ...ep, latencyMs: rtt } : ep));
-                    const isActive = eps[epIdx]?.active;
-                    const upd: Device = { ...d, endpoints: eps, ...(isActive ? { latency: rtt } : {}) };
-                    persistDevice(upd);
-                    return upd;
-                  }),
-                );
-                toast(r.ok ? `${rtt}ms` : r.error || (en ? 'Unreachable' : '不可达'), r.ok ? 'ok' : 'warn');
-              });
-            }}
-            onDeleteEndpoint={(devId, epIdx) => {
-              setDevices((prev) =>
-                prev.map((d) => {
-                  if (d.id !== devId || d.endpoints.length <= 1) return d;
-                  const nextEps = d.endpoints.filter((_, i) => i !== epIdx);
-                  if (!nextEps.some((ep) => ep.active) && nextEps[0]) {
-                    nextEps[0] = { ...nextEps[0], active: true };
-                  }
-                  const activeEp = nextEps.find((ep) => ep.active) || nextEps[0];
-                  const upd: Device = {
-                    ...d,
-                    endpoints: nextEps,
-                    channel: activeEp.channel,
-                    latency: activeEp.latencyMs ?? d.latency,
-                  };
-                  persistDevice(upd);
-                  return upd;
-                }),
-              );
-              toast(en ? 'Endpoint deleted' : '已删除通道');
-            }}
             onAddKeychain={(item) => {
               void apiFetch<KeychainItem>('/api/keychain', { method: 'POST', body: JSON.stringify(item) })
                 .then((saved) => {

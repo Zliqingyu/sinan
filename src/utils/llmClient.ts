@@ -32,147 +32,6 @@ export interface StreamCallbacks {
   onError: (message: string) => void;
 }
 
-function buildSimulatedReply(
-  userText: string,
-  provider: ApiProviderConfig,
-  modelId: string,
-  deepThinking: boolean,
-  webSearch: boolean,
-  attachments: ChatAttachment[],
-  presetName: string,
-  lang: 'zh' | 'en',
-): { reasoning?: string; content: string; sources?: WebSource[] } {
-  const lower = userText.toLowerCase();
-  const en = lang === 'en';
-
-  let reasoning: string | undefined;
-  if (deepThinking || /reason|r1|o3|opus|sonnet|pro/i.test(modelId)) {
-    reasoning = [
-      `${provider.name} / ${modelId} (${presetName})`,
-      webSearch
-        ? en
-          ? '1. Query web results and cross-check docs.'
-          : '1. 检索实时网页结果并比对文档版本。'
-        : en
-          ? '1. Analyze constraints and context.'
-          : '1. 分析问题结构与上下文约束。',
-      attachments.length
-        ? en
-          ? `2. Read attachments: ${attachments.map((a) => a.name).join(', ')}.`
-          : `2. 读取附件：${attachments.map((a) => a.name).join('、')}。`
-        : en
-          ? '2. Summarize answer and code.'
-          : '2. 整理结论与可执行代码。',
-    ].join('\n');
-  }
-
-  const sources: WebSource[] | undefined = webSearch
-    ? [
-        { title: 'MDN Web Docs · Fetch & Streaming SSE', url: 'https://developer.mozilla.org/docs/Web/API/Streams_API' },
-        { title: 'SQLite WAL Mode Documentation', url: 'https://sqlite.org/wal.html' },
-      ]
-    : undefined;
-
-  if (attachments.length > 0) {
-    const fileList = attachments.map((a) => `- \`${a.name}\` (${a.size})`).join('\n');
-    const firstSnippet = attachments.find((a) => a.textSnippet)?.textSnippet;
-    return {
-      reasoning,
-      sources,
-      content: en
-        ? `Received attachments:\n${fileList}${firstSnippet ? `\n\nExcerpt:\n\`\`\`\n${firstSnippet.slice(0, 260)}\n\`\`\`` : ''}\n\nSpecify the task for these files.`
-        : `已接收附件：\n${fileList}${firstSnippet ? `\n\n内容摘录：\n\`\`\`\n${firstSnippet.slice(0, 260)}\n\`\`\`` : ''}\n\n请说明需要基于以上文件执行的具体分析或修改。`,
-    };
-  }
-
-  if (/sql|sqlite|wal|数据库|db/.test(lower)) {
-    return {
-      reasoning,
-      sources,
-      content: en
-        ? `Recommended PRAGMA settings for SQLite concurrent writes:\n\n\`\`\`sql\nPRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;\nPRAGMA busy_timeout = 5000;\nPRAGMA foreign_keys = ON;\n\`\`\``
-        : `SQLite 单进程并发写入建议开启以下 PRAGMA：\n\n\`\`\`sql\nPRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;\nPRAGMA busy_timeout = 5000;\nPRAGMA foreign_keys = ON;\n\`\`\``,
-    };
-  }
-
-  return {
-    reasoning,
-    sources,
-    content: en
-      ? `Processed via **${provider.name}** \`${modelId}\`.\n\n- Offline preview fallback (no API key configured).\n- Add an API key in Settings → API & Models for live AI orchestration.`
-      : `已通过 **${provider.name}** \`${modelId}\` 处理。\n\n- 当前未配置 API Key，使用离线预览回复。\n- 在「设置 → API 与模型」填入 Key 后可直连接口。`,
-  };
-}
-
-function runSimulatedStream(
-  userText: string,
-  provider: ApiProviderConfig,
-  modelId: string,
-  deepThinking: boolean,
-  webSearch: boolean,
-  attachments: ChatAttachment[],
-  presetName: string,
-  lang: 'zh' | 'en',
-  signal: AbortSignal,
-  cb: StreamCallbacks,
-) {
-  const start = performance.now();
-  const { reasoning, content, sources } = buildSimulatedReply(
-    userText,
-    provider,
-    modelId,
-    deepThinking,
-    webSearch,
-    attachments,
-    presetName,
-    lang,
-  );
-  let rIdx = 0;
-  let cIdx = 0;
-  let timer: number | undefined;
-
-  const cleanup = () => {
-    if (timer !== undefined) window.clearTimeout(timer);
-  };
-
-  signal.addEventListener('abort', () => {
-    cleanup();
-    cb.onDone({
-      content: content.slice(0, cIdx),
-      reasoning: reasoning ? reasoning.slice(0, rIdx) : undefined,
-      sources,
-      durationMs: Math.round(performance.now() - start),
-    });
-  });
-
-  const step = () => {
-    if (signal.aborted) return;
-
-    if (reasoning && rIdx < reasoning.length) {
-      rIdx = Math.min(reasoning.length, rIdx + 6);
-      cb.onChunk('', reasoning.slice(0, rIdx));
-      timer = window.setTimeout(step, 16);
-      return;
-    }
-
-    if (cIdx < content.length) {
-      cIdx = Math.min(content.length, cIdx + 6);
-      cb.onChunk(content.slice(0, cIdx), reasoning);
-      timer = window.setTimeout(step, 16);
-      return;
-    }
-
-    cb.onDone({
-      content,
-      reasoning,
-      sources,
-      durationMs: Math.round(performance.now() - start),
-    });
-  };
-
-  timer = window.setTimeout(step, 120);
-}
-
 async function attachmentForSend(a: ChatAttachment): Promise<ChatAttachment> {
   if (a.kind !== 'image' || !a.previewUrl || a.previewUrl.startsWith('data:')) return a;
   try {
@@ -195,32 +54,14 @@ async function attachmentForSend(a: ChatAttachment): Promise<ChatAttachment> {
 
 async function runCompanionPreview(params: {
   userText: string;
-  provider: ApiProviderConfig;
-  modelId: string;
-  deepThinking: boolean;
   webSearch: boolean;
   companionMode: boolean;
   targetDeviceId?: string;
-  attachments: ChatAttachment[];
-  presetName: string;
   lang: 'zh' | 'en';
   signal: AbortSignal;
   callbacks: StreamCallbacks;
 }) {
-  const {
-    userText,
-    provider,
-    modelId,
-    deepThinking,
-    webSearch,
-    companionMode,
-    targetDeviceId,
-    attachments,
-    presetName,
-    lang,
-    signal,
-    callbacks,
-  } = params;
+  const { userText, webSearch, companionMode, targetDeviceId, lang, signal, callbacks } = params;
 
   const start = performance.now();
   try {
@@ -251,7 +92,7 @@ async function runCompanionPreview(params: {
     data.deviceActions?.forEach((a) => callbacks.onDeviceAction?.(a));
 
     const content = data.content || '';
-    const reasoning = deepThinking || data.reasoning ? data.reasoning : undefined;
+    const reasoning = data.reasoning;
     let pos = 0;
     const chunkSize = Math.max(8, Math.ceil(content.length / 24));
 
@@ -281,7 +122,7 @@ async function runCompanionPreview(params: {
       deviceActions: data.deviceActions,
       durationMs: data.durationMs ?? Math.round(performance.now() - start),
     });
-  } catch {
+  } catch (err) {
     if (signal.aborted) {
       callbacks.onDone({
         content: lang === 'en' ? '(Stopped)' : '（已停止）',
@@ -289,18 +130,8 @@ async function runCompanionPreview(params: {
       });
       return;
     }
-    runSimulatedStream(
-      userText,
-      provider,
-      modelId,
-      deepThinking,
-      webSearch,
-      attachments,
-      presetName,
-      lang,
-      signal,
-      callbacks,
-    );
+    const msg = err instanceof Error ? err.message : 'Request failed';
+    callbacks.onError(lang === 'en' ? `Preview request failed: ${msg}` : `伙伴预览请求失败：${msg}`);
   }
 }
 
@@ -420,7 +251,6 @@ export async function streamStandaloneChat(params: {
   provider: ApiProviderConfig;
   modelId: string;
   systemPrompt: string;
-  presetName: string;
   deepThinking: boolean;
   webSearch: boolean;
   companionMode?: boolean;
@@ -438,7 +268,6 @@ export async function streamStandaloneChat(params: {
     provider,
     modelId,
     systemPrompt,
-    presetName,
     deepThinking,
     webSearch,
     companionMode = true,
@@ -457,14 +286,9 @@ export async function streamStandaloneChat(params: {
   if (!hasKey) {
     await runCompanionPreview({
       userText,
-      provider,
-      modelId,
-      deepThinking,
       webSearch,
       companionMode,
       targetDeviceId,
-      attachments,
-      presetName,
       lang,
       signal,
       callbacks,
@@ -593,14 +417,9 @@ export async function streamStandaloneChat(params: {
           if (errJson?.error === 'NO_API_KEY') {
             await runCompanionPreview({
               userText,
-              provider,
-              modelId,
-              deepThinking,
               webSearch,
               companionMode,
               targetDeviceId,
-              attachments,
-              presetName,
               lang,
               signal,
               callbacks,
@@ -733,16 +552,6 @@ export async function addMemoryNoteApi(
     method: 'POST',
     body: JSON.stringify({ note }),
   });
-}
-
-export async function searchMemoryRecallApi(
-  query: string,
-  limit = 12,
-): Promise<Array<{ file: string; line: number; text: string; score: number }>> {
-  const res = await apiFetch<{ hits: Array<{ file: string; line: number; text: string; score: number }> }>(
-    `/api/memory/recall?q=${encodeURIComponent(query)}&limit=${limit}`,
-  );
-  return res.hits || [];
 }
 
 export async function applyMemoryProposalApi(

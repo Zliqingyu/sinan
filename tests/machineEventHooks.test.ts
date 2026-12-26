@@ -40,7 +40,6 @@ function device(id: string): Device {
     agents: [],
     sec: { extExec: true, roOutside: false, revoked: false },
     endpoints: [],
-    files: null,
   };
 }
 

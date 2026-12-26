@@ -1,22 +1,20 @@
 #!/usr/bin/env node
 // 司南 MCP 服务器（stdio）：把 hub 的能力暴露给 Claude Code / Codex 等 agent。
 // 配置：
-//   claude mcp add sinan --env SINAN_HUB=http://127.0.0.1:3000 --env SINAN_TOKEN=... \
+//   claude mcp add sinan --env SINAN_HUB=http://127.0.0.1:3000 --env SINAN_PAIRING_CODE=SN-XXXX-XXXX \
 //     -- node /path/to/sinan/scripts/sinan-mcp.mjs
 
 const HUB = (process.env.SINAN_HUB || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-let token = (process.env.SINAN_TOKEN || '').trim();
+let token = '';
 
 async function login() {
   if (token) return;
-  const passcode = (process.env.SINAN_PASSCODE || '').trim();
-  if (!passcode) throw new Error('需要 SINAN_TOKEN，或者 SINAN_PASSCODE');
-  const status = await fetch(`${HUB}/api/auth/status`).then((r) => r.json());
-  const path = status.configured ? '/api/auth/login' : '/api/auth/claim';
-  const res = await fetch(`${HUB}${path}`, {
+  const code = (process.env.SINAN_PAIRING_CODE || process.env.SINAN_PASSCODE || '').trim();
+  if (!code) throw new Error('需要 SINAN_PAIRING_CODE（hub 设备页顶部的配对码）');
+  const res = await fetch(`${HUB}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ passcode }),
+    body: JSON.stringify({ code }),
   });
   if (!res.ok) throw new Error(`登录失败：HTTP ${res.status}`);
   token = (await res.json()).token;

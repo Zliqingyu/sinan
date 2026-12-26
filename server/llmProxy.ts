@@ -1,28 +1,20 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import type { Request, Response } from 'express';
 import type {
-  ApiProviderConfig,
   StandaloneSession,
   ChatAttachment,
   ChatToolEvent,
   MemoryProposal,
-  MemoryProposalTarget,
   PendingDeviceAction,
   StandaloneMessage,
   WebSource,
 } from '../src/types/sinan.ts';
 import {
-  createPendingDeviceAction,
   isLocalTargetId,
-  listComputerFiles,
   listComputersSummary,
-  readComputerFile,
-  resolvePendingDeviceAction,
 } from './computerTools.ts';
 import { requestAgentFs } from './agentHub.ts';
 import {
-  type SseSink,
   attachRun,
   createRun,
   getRun,
@@ -37,24 +29,13 @@ import { summarizeForContext } from './contextSummary.ts';
 import { anthropicAuthHeaders, gatewayBearer, gatewaySessionHeaders, normalizeBase } from './gateway.ts';
 import { executeChatTool, writeSse } from './chatTools.ts';
 import { assertSafeExternalUrl } from './crypto.ts';
-import { getDbHandle, getKv, getProviderInternal, getStandaloneSession, upsertProvider, upsertStandaloneSession } from './db.ts';
+import { getDbHandle, getKv, getProviderInternal, getStandaloneSession, upsertStandaloneSession } from './db.ts';
 import { machineExists, resolveDevice } from './machine/identity.ts';
 import { isMachineLayerEnabled } from './machine/migrations.ts';
 import { buildMachineBrief } from './machine/context.ts';
 import { estimateTokens, modelContextTokens, parseImageAttachments } from './textUtils.ts';
-import {
-  getAgentContext,
-  getAgentGitStatus,
-  noteToday,
-  proposeMemory,
-  readMemoryLines,
-  recallMemory,
-  recallMemorySmart,
-  serverTime,
-  wakeAndBuildCompanionPrompt,
-} from './livingMemory.ts';
-import { fetchWebPageText, searchInternet, searchWithProvider } from './webTools.ts';
-import { callMcpTool, listMcpTools } from './mcpClient.ts';
+import { wakeAndBuildCompanionPrompt } from './livingMemory.ts';
+import { searchInternet } from './webTools.ts';
 import { listMcpServers } from './mcpServers.ts';
 
 interface TokenUsage {
@@ -111,6 +92,38 @@ function historyTokens(messages: StandaloneMessage[]): number {
   }
   for (let i = lastUsage + 1; i < messages.length; i++) total += estimateTokens(messages[i].content) + 8;
   return total;
+}
+
+/** 读一条 SSE 流（data: JSON 行），每次事件先记账 usage 再回调。 */
+async function forEachSseEvent(
+  body: ReadableStream<Uint8Array>,
+  usage: TokenUsage,
+  onEvent: (evt: Record<string, unknown>) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const raw = trimmed.slice(5).trim();
+      if (!raw || raw === '[DONE]') continue;
+      let evt: Record<string, unknown>;
+      try {
+        evt = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      noteUsage(usage, evt);
+      onEvent(evt);
+    }
+  }
 }
 
 /**
@@ -516,6 +529,23 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
   };
   const saveTimer = persistSessionId ? setInterval(saveServerSession, 2000) : null;
 
+  const runTool = (name: string, args: Record<string, unknown>) =>
+    executeChatTool(
+      name,
+      args,
+      targetDeviceId,
+      lang,
+      res,
+      collectedSources,
+      collectedTools,
+      collectedProposals,
+      collectedActions,
+      provider,
+      modelId,
+      clientPlatform,
+      boundMachineId || undefined,
+    );
+
   const emitDone = () => {
     writeSse(sink, {
       type: 'done',
@@ -620,75 +650,43 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           return;
         }
 
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         let stepText = '';
         const pendingCalls = new Map<number, { id: string; name: string; arguments: string }>();
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const raw = trimmed.slice(5).trim();
-            if (!raw || raw === '[DONE]') continue;
-            let evt: Record<string, unknown>;
-            try {
-              evt = JSON.parse(raw) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            noteUsage(usage, evt);
-            const choices = evt.choices as
-              | Array<{
-                  delta?: {
-                    content?: string;
-                    reasoning_content?: string;
-                    tool_calls?: Array<{
-                      index?: number;
-                      id?: string;
-                      function?: { name?: string; arguments?: string };
-                    }>;
-                  };
-                }>
-              | undefined;
-            const delta = choices?.[0]?.delta;
-            if (delta?.reasoning_content) {
-              fullReasoning += delta.reasoning_content;
-              writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
-            }
-            if (delta?.content) {
-              stepText += delta.content;
-              fullContent += delta.content;
-              writeSse(sink, {
-                type: 'delta',
-                content: fullContent,
-                reasoning: fullReasoning || undefined,
-              });
-            }
-            if (Array.isArray(delta?.tool_calls)) {
-              for (const tc of delta.tool_calls) {
-                const idx = tc.index ?? 0;
-                const cur = pendingCalls.get(idx) || {
-                  id: tc.id || `call_${step}_${idx}`,
-                  name: '',
-                  arguments: '',
+        await forEachSseEvent(upstream.body, usage, (evt) => {
+          const choices = evt.choices as
+            | Array<{
+                delta?: {
+                  content?: string;
+                  reasoning_content?: string;
+                  tool_calls?: Array<{
+                    index?: number;
+                    id?: string;
+                    function?: { name?: string; arguments?: string };
+                  }>;
                 };
-                if (tc.id) cur.id = tc.id;
-                if (tc.function?.name) cur.name += tc.function.name;
-                if (tc.function?.arguments) cur.arguments += tc.function.arguments;
-                pendingCalls.set(idx, cur);
-              }
+              }>
+            | undefined;
+          const delta = choices?.[0]?.delta;
+          if (delta?.reasoning_content) {
+            fullReasoning += delta.reasoning_content;
+            writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
+          }
+          if (delta?.content) {
+            stepText += delta.content;
+            fullContent += delta.content;
+            writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning || undefined });
+          }
+          if (Array.isArray(delta?.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              const cur = pendingCalls.get(idx) || { id: tc.id || `call_${step}_${idx}`, name: '', arguments: '' };
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.name += tc.function.name;
+              if (tc.function?.arguments) cur.arguments += tc.function.arguments;
+              pendingCalls.set(idx, cur);
             }
           }
-        }
-
+        });
         if (pendingCalls.size === 0) {
           break;
         }
@@ -714,21 +712,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           } catch {
             parsedArgs = {};
           }
-          const resultStr = await executeChatTool(
-            call.name,
-            parsedArgs,
-            targetDeviceId,
-            lang,
-            res,
-            collectedSources,
-            collectedTools,
-            collectedProposals,
-            collectedActions,
-            provider,
-            modelId,
-            clientPlatform,
-            boundMachineId || undefined,
-          );
+          const resultStr = await runTool(call.name, parsedArgs);
           loopMessages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -818,71 +802,38 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           return;
         }
 
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         let stepText = '';
         const blocks = new Map<
           number,
           { type: string; id?: string; name?: string; inputJson: string; text: string }
         >();
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const raw = trimmed.slice(5).trim();
-            if (!raw) continue;
-            let evt: Record<string, unknown>;
-            try {
-              evt = JSON.parse(raw) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            noteUsage(usage, evt);
-            if (evt.type === 'content_block_start') {
-              const idx = Number(evt.index ?? 0);
-              const cb = evt.content_block as { type?: string; id?: string; name?: string } | undefined;
-              blocks.set(idx, {
-                type: cb?.type || 'text',
-                id: cb?.id,
-                name: cb?.name,
-                inputJson: '',
-                text: '',
-              });
-            } else if (evt.type === 'content_block_delta') {
-              const idx = Number(evt.index ?? 0);
-              const delta = evt.delta as {
-                type?: string;
-                text?: string;
-                thinking?: string;
-                partial_json?: string;
-              };
-              const cur = blocks.get(idx);
-              if (delta?.type === 'thinking_delta' && delta.thinking) {
-                fullReasoning += delta.thinking;
-                writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
-              } else if (delta?.type === 'text_delta' && delta.text) {
-                stepText += delta.text;
-                fullContent += delta.text;
-                if (cur) cur.text += delta.text;
-                writeSse(sink, {
-                  type: 'delta',
-                  content: fullContent,
-                  reasoning: fullReasoning || undefined,
-                });
-              } else if (delta?.type === 'input_json_delta' && delta.partial_json && cur) {
-                cur.inputJson += delta.partial_json;
-              }
+        await forEachSseEvent(upstream.body, usage, (evt) => {
+          if (evt.type === 'content_block_start') {
+            const idx = Number(evt.index ?? 0);
+            const cb = evt.content_block as { type?: string; id?: string; name?: string } | undefined;
+            blocks.set(idx, { type: cb?.type || 'text', id: cb?.id, name: cb?.name, inputJson: '', text: '' });
+          } else if (evt.type === 'content_block_delta') {
+            const idx = Number(evt.index ?? 0);
+            const delta = evt.delta as {
+              type?: string;
+              text?: string;
+              thinking?: string;
+              partial_json?: string;
+            };
+            const cur = blocks.get(idx);
+            if (delta?.type === 'thinking_delta' && delta.thinking) {
+              fullReasoning += delta.thinking;
+              writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
+            } else if (delta?.type === 'text_delta' && delta.text) {
+              stepText += delta.text;
+              fullContent += delta.text;
+              if (cur) cur.text += delta.text;
+              writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning || undefined });
+            } else if (delta?.type === 'input_json_delta' && delta.partial_json && cur) {
+              cur.inputJson += delta.partial_json;
             }
           }
-        }
+        });
 
         const toolUses = Array.from(blocks.values()).filter((b) => b.type === 'tool_use' && b.name);
         if (toolUses.length === 0) {
@@ -907,21 +858,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
             name: tu.name,
             input: parsedArgs,
           });
-          const resultStr = await executeChatTool(
-            tu.name!,
-            parsedArgs,
-            targetDeviceId,
-            lang,
-            res,
-            collectedSources,
-            collectedTools,
-            collectedProposals,
-            collectedActions,
-            provider,
-            modelId,
-            clientPlatform,
-            boundMachineId || undefined,
-          );
+          const resultStr = await runTool(tu.name!, parsedArgs);
           toolResults.push({
             type: 'tool_result',
             tool_use_id: callId,
@@ -1003,54 +940,27 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           return;
         }
 
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         const fnCalls: Array<{ call_id: string; name: string; arguments: string }> = [];
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const raw = trimmed.slice(5).trim();
-            if (!raw || raw === '[DONE]') continue;
-            let evt: Record<string, unknown>;
-            try {
-              evt = JSON.parse(raw) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            noteUsage(usage, evt);
-            if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string') {
-              fullContent += evt.delta;
-              writeSse(sink, {
-                type: 'delta',
-                content: fullContent,
-                reasoning: fullReasoning || undefined,
+        await forEachSseEvent(upstream.body, usage, (evt) => {
+          if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string') {
+            fullContent += evt.delta;
+            writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning || undefined });
+          } else if (evt.type === 'response.reasoning_summary_text.delta' && typeof evt.delta === 'string') {
+            fullReasoning += evt.delta;
+            writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
+          } else if (evt.type === 'response.output_item.done') {
+            const item = evt.item as
+              | { type?: string; call_id?: string; name?: string; arguments?: string }
+              | undefined;
+            if (item?.type === 'function_call' && item.name) {
+              fnCalls.push({
+                call_id: item.call_id || `fc_${Date.now().toString(36)}`,
+                name: item.name,
+                arguments: item.arguments || '{}',
               });
-            } else if (evt.type === 'response.reasoning_summary_text.delta' && typeof evt.delta === 'string') {
-              fullReasoning += evt.delta;
-              writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning });
-            } else if (evt.type === 'response.output_item.done') {
-              const item = evt.item as
-                | { type?: string; call_id?: string; name?: string; arguments?: string }
-                | undefined;
-              if (item?.type === 'function_call' && item.name) {
-                fnCalls.push({
-                  call_id: item.call_id || `fc_${Date.now().toString(36)}`,
-                  name: item.name,
-                  arguments: item.arguments || '{}',
-                });
-              }
             }
           }
-        }
+        });
 
         if (fnCalls.length === 0) break;
 
@@ -1067,21 +977,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
           } catch {
             parsedArgs = {};
           }
-          const resultStr = await executeChatTool(
-            fc.name,
-            parsedArgs,
-            targetDeviceId,
-            lang,
-            res,
-            collectedSources,
-            collectedTools,
-            collectedProposals,
-            collectedActions,
-            provider,
-            modelId,
-            clientPlatform,
-            boundMachineId || undefined,
-          );
+          const resultStr = await runTool(fc.name, parsedArgs);
           inputItems.push({
             type: 'function_call_output',
             call_id: fc.call_id,
@@ -1160,60 +1056,30 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
         return;
       }
 
-      const reader = upstream.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const raw = trimmed.slice(5).trim();
-          if (!raw) continue;
-          let evt: Record<string, unknown>;
-          try {
-            evt = JSON.parse(raw) as Record<string, unknown>;
-          } catch {
-            continue;
+      await forEachSseEvent(upstream.body, usage, (evt) => {
+        const candidates = evt.candidates as
+          | Array<{
+              content?: {
+                parts?: Array<{
+                  text?: string;
+                  thought?: boolean;
+                  functionCall?: { name?: string; args?: Record<string, unknown> };
+                }>;
+              };
+            }>
+          | undefined;
+        const parts = candidates?.[0]?.content?.parts || [];
+        for (const part of parts) {
+          if (part.functionCall?.name) {
+            calls.push({ name: part.functionCall.name, args: part.functionCall.args || {} });
           }
-          noteUsage(usage, evt);
-          const candidates = evt.candidates as
-            | Array<{
-                content?: {
-                  parts?: Array<{
-                    text?: string;
-                    thought?: boolean;
-                    functionCall?: { name?: string; args?: Record<string, unknown> };
-                  }>;
-                };
-              }>
-            | undefined;
-          const parts = candidates?.[0]?.content?.parts || [];
-          for (const part of parts) {
-            if (part.functionCall?.name) {
-              calls.push({
-                name: part.functionCall.name,
-                args: part.functionCall.args || {},
-              });
-            }
-            if (!part.text) continue;
-            if (part.thought) fullReasoning += part.text;
-            else fullContent += part.text;
-            writeSse(sink, {
-              type: 'delta',
-              content: fullContent,
-              reasoning: fullReasoning || undefined,
-            });
-          }
+          if (!part.text) continue;
+          if (part.thought) fullReasoning += part.text;
+          else fullContent += part.text;
+          writeSse(sink, { type: 'delta', content: fullContent, reasoning: fullReasoning || undefined });
         }
-      }
+      });
 
       if (calls.length === 0) break;
 
@@ -1223,21 +1089,7 @@ export async function handleChatStreamRoute(req: Request, res: Response) {
       });
       const responseParts: Array<Record<string, unknown>> = [];
       for (const c of calls) {
-        const resultStr = await executeChatTool(
-          c.name,
-          c.args,
-          targetDeviceId,
-          lang,
-          res,
-          collectedSources,
-          collectedTools,
-          collectedProposals,
-          collectedActions,
-          provider,
-          modelId,
-          clientPlatform,
-          boundMachineId || undefined,
-        );
+        const resultStr = await runTool(c.name, c.args);
         let parsedResp: Record<string, unknown> = { result: resultStr };
         try {
           parsedResp = JSON.parse(resultStr) as Record<string, unknown>;

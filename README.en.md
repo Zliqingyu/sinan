@@ -66,7 +66,7 @@ Windows and macOS installers are not platform-signed yet; the system may warn ab
 
 The server requires **Node.js 22+**. Installers do not bundle a Node runtime.
 
-Opening the hub locally (desktop app or on the server itself) logs in automatically; no API token is needed. Phones and other computers also log in automatically over Tailscale. For LAN or public access, read the device code and verification code at the top of the Devices page or under Settings → Phone address, then enter both on the device's login screen. The verification code can be refreshed at any time.
+Opening the hub locally (desktop app or on the server itself) logs in automatically; no API token is needed. Phones and other computers also log in automatically over Tailscale. For LAN or public access, enter the single **pairing code** shown at the top of the Devices page. The same pairing code also connects another Sinan to this computer and can be copied or reset there.
 
 ## Signing and verification
 
@@ -112,8 +112,8 @@ All three share the same `machine_id` authorization. A device is a connection; a
 
 Sinan can execute commands and read/write files on target machines. **Do not treat it as a service that can be exposed to the public internet without protection.**
 
-- A public deployment must set `SINAN_API_TOKEN` and use HTTPS / a reverse proxy
-- Without an API token, loopback and Tailscale auto-login is on by default; LAN and public sources are never trusted. Do not expose the hub directly to the public internet
+- A public deployment should use HTTPS / a reverse proxy and rotate the pairing code on the Devices page; do not expose the hub directly to the public internet without TLS
+- Loopback and Tailscale auto-login is on by default; LAN and public sources are never trusted automatically and must log in with the pairing code
 - Do not disable the Host allowlist and expose port 3000 directly
 - The data directory contains the database, keys, vault key and signing key; treat backups as sensitive
 - Remote execution and writes outside the working directory are controlled by agent permissions; run target machines with least privilege

@@ -13,15 +13,12 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Download,
-  Upload,
   Eraser,
   ExternalLink,
   FileText,
   FolderUp,
   Globe,
   ImagePlus,
-  Laptop,
   Loader2,
   MessageSquarePlus,
   MessagesSquare,
@@ -55,7 +52,6 @@ import type {
   StandaloneMessage,
   StandaloneSession,
 } from '../types/sinan';
-import { useIsMobileClient } from '../utils/platform';
 import { apiUrl, getAuthToken } from '../utils/apiClient';
 
 interface StandaloneTabProps {
@@ -134,6 +130,55 @@ function getDomain(url: string): string {
   }
 }
 
+const SessionHistoryList: React.FC<{
+  sessions: StandaloneSession[];
+  activeId: string;
+  lang: Lang;
+  en: boolean;
+  dense?: boolean;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+}> = ({ sessions, activeId, lang, en, dense = false, onSelect, onDelete }) => (
+  <div
+    className={dense ? 'sn-scroll flex-1 p-2 space-y-1' : 'divide-y'}
+    style={dense ? undefined : { borderColor: 'var(--divider)' }}
+  >
+    {sessions.map((s) => {
+      const isCur = s.id === activeId;
+      const tokTotal = s.messages.reduce((n, m) => n + (m.usage?.totalTokens || 0), 0);
+      return (
+        <div key={s.id} className={dense ? 'flex items-center gap-1' : 'py-2 flex items-center gap-1.5'}>
+          <button
+            type="button"
+            onClick={() => onSelect(s.id)}
+            className={`flex-1 min-w-0 text-left cursor-pointer ${dense ? 'px-2.5 py-2 rounded-xl' : 'px-1.5 py-1 rounded-lg'}`}
+            style={{ background: isCur ? 'var(--selected-bg)' : 'transparent' }}
+          >
+            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--fg)' }}>
+              {lz(lang, s.title)}
+            </div>
+            <div className="mt-0.5 font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
+              {s.modelId} · {lz(lang, s.updatedAt)}
+              {tokTotal > 0 ? ` · ${tokTotal >= 1000 ? (tokTotal / 1000).toFixed(1) + 'k' : tokTotal} tok` : ''}
+            </div>
+          </button>
+          {sessions.length > 1 && (
+            <button
+              type="button"
+              onClick={() => onDelete(s.id)}
+              aria-label={en ? `Delete ${s.title}` : `删除 ${s.title}`}
+              className={`inline-flex items-center justify-center rounded-lg shrink-0 cursor-pointer ${dense ? 'w-7 h-7 opacity-60 hover:opacity-100' : 'w-8 h-8'}`}
+              style={{ color: 'var(--fg-3)' }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      );
+    })}
+  </div>
+);
+
 export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   lang,
   sessions,
@@ -169,7 +214,6 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
   onToast,
 }) => {
   const en = lang === 'en';
-  const isMobile = useIsMobileClient();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
@@ -603,44 +647,15 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           )}
         </div>
 
-        <div className="sn-scroll flex-1 p-2 space-y-1">
-          {filteredHistory.map((s) => {
-            const isCur = s.id === activeSession.id;
-            const tokTotal = s.messages.reduce((n, m) => n + (m.usage?.totalTokens || 0), 0);
-            return (
-              <div key={s.id} className="flex items-center gap-1 group">
-                <button
-                  type="button"
-                  onClick={() => onSelectSession(s.id)}
-                  className="flex-1 min-w-0 text-left px-2.5 py-2 rounded-xl cursor-pointer transition-colors"
-                  style={{ background: isCur ? 'var(--selected-bg)' : 'transparent' }}
-                >
-                  <div
-                    className="text-[13px] font-semibold truncate"
-                    style={{ color: 'var(--fg)' }}
-                  >
-                    {lz(lang, s.title)}
-                  </div>
-                  <div className="mt-0.5 font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                    {s.modelId} · {lz(lang, s.updatedAt)}
-                    {tokTotal > 0 ? ` · ${tokTotal >= 1000 ? (tokTotal / 1000).toFixed(1) + 'k' : tokTotal} tok` : ''}
-                  </div>
-                </button>
-                {sessions.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSession(s.id)}
-                    aria-label={en ? `Delete ${s.title}` : `删除 ${s.title}`}
-                    className="w-7 h-7 inline-flex items-center justify-center rounded-lg shrink-0 opacity-60 hover:opacity-100 cursor-pointer"
-                    style={{ color: 'var(--fg-3)' }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <SessionHistoryList
+          sessions={filteredHistory}
+          activeId={activeSession.id}
+          lang={lang}
+          en={en}
+          dense
+          onSelect={onSelectSession}
+          onDelete={onDeleteSession}
+        />
       </aside>
       )}
 
@@ -1771,45 +1786,17 @@ export const StandaloneTab: React.FC<StandaloneTabProps> = ({
           />
         </div>
 
-        <div className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-          {filteredHistory.map((s) => {
-            const isCur = s.id === activeSession.id;
-            return (
-              <div key={s.id} className="py-2 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSession(s.id);
-                    setHistoryOpen(false);
-                  }}
-                  className="flex-1 min-w-0 text-left px-1.5 py-1 rounded-lg cursor-pointer"
-                  style={{ background: isCur ? 'var(--selected-bg)' : 'transparent' }}
-                >
-                  <div
-                    className="text-[13.5px] font-semibold truncate"
-                    style={{ color: 'var(--fg)' }}
-                  >
-                    {lz(lang, s.title)}
-                  </div>
-                  <div className="mt-0.5 font-mono-tabular text-[11px] truncate" style={{ color: 'var(--fg-3)' }}>
-                    {s.modelId} · {lz(lang, s.updatedAt)}
-                  </div>
-                </button>
-                {sessions.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSession(s.id)}
-                    aria-label={en ? `Delete ${s.title}` : `删除 ${s.title}`}
-                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg shrink-0 cursor-pointer"
-                    style={{ color: 'var(--fg-3)' }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <SessionHistoryList
+          sessions={filteredHistory}
+          activeId={activeSession.id}
+          lang={lang}
+          en={en}
+          onSelect={(id) => {
+            onSelectSession(id);
+            setHistoryOpen(false);
+          }}
+          onDelete={onDeleteSession}
+        />
       </LeftDrawer>
 
       {/* 5. 预设选择与新增 Sheet */}

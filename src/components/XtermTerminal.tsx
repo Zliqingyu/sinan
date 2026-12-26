@@ -29,7 +29,7 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  const [connState, setConnState] = useState<'connecting' | 'ready' | 'error' | 'demo'>('connecting');
+  const [connState, setConnState] = useState<'connecting' | 'ready' | 'error'>('connecting');
   const [errorMsg, setErrorMsg] = useState('');
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [retrySeq, setRetrySeq] = useState(0);
@@ -59,7 +59,6 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
     fitRef.current = fit;
 
     const sendInput = (data: string) => {
-      if (connState === 'demo') return;
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'ssh:input', data }));
       }
@@ -67,7 +66,6 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
 
     const dispData = term.onData(sendInput);
 
-    let demoLine = '';
     const ro = new ResizeObserver(() => {
       try {
         fit.fit();
@@ -129,9 +127,6 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
       setErrorMsg(en ? 'WebSocket error' : 'WebSocket 连接失败');
     };
 
-    // Keep demoLine referenced cleanly if needed
-    void demoLine;
-
     return () => {
       ro.disconnect();
       dispData.dispose();
@@ -150,19 +145,7 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'ssh:input', data: seq }));
       termRef.current?.focus();
-    } else if (connState === 'demo' && termRef.current) {
-      termRef.current.write(seq === '\r' ? '\r\n$ ' : seq);
     }
-  };
-
-  const enterDemoShell = () => {
-    setConnState('demo');
-    setErrorMsg('');
-    const term = termRef.current;
-    if (!term) return;
-    term.writeln('');
-    term.writeln(`\x1b[33m[Local Demo Preview] ${device.user ? `${device.user}@` : ''}${device.name}\x1b[0m`);
-    term.write(`${device.user ? `${device.user}@` : ''}${device.name}:~$ `);
   };
 
   return (
@@ -176,11 +159,7 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
               ? en
                 ? `Connecting ${device.ip}...`
                 : `正在连接 ${device.ip}...`
-              : connState === 'demo'
-                ? en
-                  ? 'Preview Mode'
-                  : '本地演示模式'
-                : `${device.ip}:${device.port || '22'}`
+              : `${device.ip}:${device.port || '22'}`
         }
         mono
         lang={lang}
@@ -218,24 +197,14 @@ export const XtermTerminal: React.FC<XtermTerminalProps> = ({
           style={{ background: 'var(--err-weak)', borderColor: 'var(--divider)', color: 'var(--err)' }}
         >
           <span className="truncate flex-1">{errorMsg || (en ? 'Unreachable' : '无法连接主机')}</span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setRetrySeq((n) => n + 1)}
-              className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer"
-              style={{ borderColor: 'var(--err)', color: 'var(--fg)' }}
-            >
-              {en ? 'Retry' : '重试'}
-            </button>
-            <button
-              type="button"
-              onClick={enterDemoShell}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
-              style={{ background: 'var(--raised)', color: 'var(--fg-2)' }}
-            >
-              {en ? 'Demo' : '演示'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setRetrySeq((n) => n + 1)}
+            className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold shrink-0 cursor-pointer"
+            style={{ borderColor: 'var(--err)', color: 'var(--fg)' }}
+          >
+            {en ? 'Retry' : '重试'}
+          </button>
         </div>
       )}
 

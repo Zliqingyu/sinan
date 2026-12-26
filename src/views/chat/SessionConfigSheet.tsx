@@ -157,7 +157,7 @@ export const SessionConfigSheet: React.FC<SessionConfigSheetProps> = ({
             <option value="*">{en ? 'All online computers (*)' : '所有在线电脑（*）'}</option>
             {devices.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.name} · {d.os} ({d.agentConnected ? 'WSS' : d.isReal ? 'SSH' : 'Demo'})
+                {d.name} · {d.os} ({d.agentConnected ? 'WSS' : 'SSH'})
               </option>
             ))}
           </select>

@@ -39,7 +39,7 @@ test('linux unit uses non-empty .env values and ignores empty ones', () => {
 test('linux unit loads server.env and keeps its values authoritative', () => {
   const dir = stagedScript(
     'install-service.sh',
-    'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\nSINAN_API_TOKEN=secret\n',
+    'PORT=8420\nSINAN_DATA_DIR=/tmp/custom-data\nSINAN_AGENT_HOME=/tmp/agent-home\n',
     'server.env',
   );
   const unit = dryRun(dir, 'install-service.sh');

@@ -1,7 +1,7 @@
 import type { Client } from 'ssh2';
 import type { WebSocket } from 'ws';
 import { attachAgentSocket } from './agentHub.ts';
-import { getDevicePublic, issuePairingCode } from './db.ts';
+import { ensurePairingCode, getDevicePublic } from './db.ts';
 import { connectSshClient } from './sshManager.ts';
 
 type Broadcast = (evt: { type: string; payload: unknown }) => void;
@@ -96,7 +96,7 @@ export async function startStdioAgent(deviceId: string, broadcast: Broadcast): P
 
   const device = getDevicePublic(deviceId);
   if (!device) throw new Error('设备不存在');
-  const code = existing?.code || issuePairingCode('http://localhost', { ttlDays: 1, reusable: true, replace: false }).code;
+  const code = existing?.code || ensurePairingCode().code;
 
   const { client } = await connectSshClient(deviceId);
   let stream: NodeJS.ReadWriteStream;

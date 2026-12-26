@@ -1,4 +1,4 @@
-import type { DeviceChannel, HostProtocol, SessionStatus } from '../types/sinan';
+import type { DeviceChannel, SessionStatus } from '../types/sinan';
 
 export type Lang = 'zh' | 'en';
 
@@ -130,8 +130,4 @@ export function sesStatusMeta(lang: Lang, status: SessionStatus): { text: string
     default:
       return { text: zh ? '空闲' : 'Idle', bg: 'var(--input)', fg: 'var(--fg-2)' };
   }
-}
-
-export function protoBadge(proto?: HostProtocol): string {
-  return proto || 'SSH';
 }

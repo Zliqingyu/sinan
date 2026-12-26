@@ -7,10 +7,12 @@ import { appendAudit, getDbHandle, getDevicePublic, getKv, listDevices, setKv } 
 import { classifyActionRisk } from './machine/eventTypes.ts';
 import { recordMachineEvent } from './machine/events.ts';
 import { getLocalMachineId } from './machine/identity.ts';
+import { LOCAL_HOST_ID } from '../src/data/cliAgents.ts';
 import { getLocalHostMeta, runLocalAgentOnce } from './localAgentChat.ts';
 import { sftpListDir, sftpMkdir, sftpReadTextFile, sftpWriteFile, sshExecCommand } from './sshManager.ts';
+import { formatSize } from './textUtils.ts';
 
-export const LOCAL_HOST_ID = '__local__';
+export { LOCAL_HOST_ID };
 
 interface StoredPendingAction {
   action: PendingDeviceAction;
@@ -70,7 +72,6 @@ export function buildLocalHostDevice(): Device {
     heartbeat: Array(24).fill(3),
     agents: [],
     sec: { extExec: true, roOutside: false, revoked: false },
-    files: null,
     endpoints: [],
   };
 }
@@ -85,12 +86,6 @@ function resolveLocalPath(rawPath: string | undefined, fallbackCwd?: string): st
     return path.join(meta.homedir, trimmed.slice(2));
   }
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(base, trimmed);
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function resolveDeviceForChat(preferredDeviceId?: string, allowLocalHost = true): Device {
@@ -124,7 +119,7 @@ export function listComputersSummary(includeLocalHost = true): Array<{
   os: string;
   ip: string;
   status: string;
-  transport: 'wss-agent' | 'ssh' | 'demo' | 'local-host';
+  transport: 'wss-agent' | 'ssh' | 'local-host';
   workdirs: string[];
   revoked: boolean;
 }> {
@@ -134,11 +129,7 @@ export function listComputersSummary(includeLocalHost = true): Array<{
     os: d.os,
     ip: d.ip,
     status: isAgentConnected(d.id) ? 'online' : d.status,
-    transport: (isAgentConnected(d.id) ? 'wss-agent' : d.isReal ? 'ssh' : 'demo') as
-      | 'wss-agent'
-      | 'ssh'
-      | 'demo'
-      | 'local-host',
+    transport: (isAgentConnected(d.id) ? 'wss-agent' : 'ssh') as 'wss-agent' | 'ssh' | 'local-host',
     workdirs: d.workdirs,
     revoked: d.sec.revoked,
   }));

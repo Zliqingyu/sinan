@@ -194,22 +194,6 @@ function saveCfg(cfg) {
   fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 
-// 被控端配对口令：只读取 salt + scrypt 哈希；明文不写盘、不打日志，也不监听任何端口。
-const PAIRING_FILE = path.join(CFG_DIR, 'pairing.json');
-function loadPairingPassword() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(PAIRING_FILE, 'utf8'));
-    if (
-      saved &&
-      /^[0-9a-f]{32}$/.test(String(saved.salt || '')) &&
-      /^[0-9a-f]{64}$/.test(String(saved.hash || ''))
-    ) {
-      return { salt: String(saved.salt), hash: String(saved.hash) };
-    }
-  } catch {}
-  return null;
-}
-
 // 断线期间的结果只放内存，重连后补发；进程重启就丢（不落盘）
 
 function detectBin(bin) {
@@ -640,9 +624,7 @@ async function startLink(hub) {
   let pendingKey = null;
   let noCreds = false;
   let authFailed = false;
-  let usedPasswordPairing = false;
 
-  const pairing = loadPairingPassword();
   const effectivePairCode = PAIR_CODE || String(entry.pairCode || '');
   if (effectivePairCode && !entry.deviceToken) {
     ws.sendJson({
@@ -670,28 +652,8 @@ async function startLink(hub) {
       agents,
       uptime: Math.floor(os.uptime() / 60) + 'm',
     });
-  } else if (pairing) {
-    usedPasswordPairing = true;
-    console.log('[sinan-agent] Pairing request sent; approve it on the controlling hub');
-    ws.sendJson({
-      type: 'pair_request',
-      deviceName: os.hostname(),
-      hostname: os.hostname(),
-      os: process.platform,
-      arch: process.arch,
-      user: os.userInfo().username,
-      ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
-      ...identityFields(hub),
-      salt: pairing.salt,
-      hash: pairing.hash,
-      nonce: crypto.randomBytes(8).toString('hex'),
-      workdirs,
-      agents,
-      agentVer: 'sinan-agent-mjs 1.2.0',
-      uptime: Math.floor(os.uptime() / 60) + 'm',
-    });
   } else {
-    console.error('[sinan-agent] No token for', hub, '— set a pairing password or provide --code');
+    console.error('[sinan-agent] No token for', hub, '— provide --code with the pairing code');
     noCreds = true;
     ws.close();
     return;
@@ -708,24 +670,11 @@ async function startLink(hub) {
         upsertHub(next, { hub, deviceId: msg.deviceId, deviceToken: msg.deviceToken, pairCode: '' });
         saveCfg(next);
         console.log('[sinan-agent] Paired as', msg.deviceId);
-        if (usedPasswordPairing) {
-          // token 先落盘，再用 hello 正式上线；口令只用于这一次批准。
-          const saved = (loadCfg().hubs || []).find((h) => h.hub === hub) || {};
-          ws.sendJson({
-            type: 'hello',
-            deviceToken: saved.deviceToken || msg.deviceToken,
-            ...(AGENT_NODE_ID ? { agentNodeId: AGENT_NODE_ID } : {}),
-            ...identityFields(hub),
-            workdirs,
-            agents,
-            uptime: Math.floor(os.uptime() / 60) + 'm',
-          });
-        }
       } else {
         console.log('[sinan-agent] Online as', msg.deviceId);
       }
       ws.flushOutbox();
-      if (msg.hubPub && msg.sid && !(usedPasswordPairing && msg.type === 'paired')) {
+      if (msg.hubPub && msg.sid) {
         try {
           const peer = crypto.createPublicKey({
             key: Buffer.from(String(msg.hubPub), 'base64'),
@@ -759,8 +708,6 @@ async function startLink(hub) {
       ws.flushOutbox();
     } else if (msg.type === 'session:error') {
       console.log('[sinan-agent] hub rejected session key, staying on TLS only');
-    } else if (msg.type === 'pair_pending') {
-      console.log('[sinan-agent] Waiting for the controlling hub to approve this pairing request');
     } else if (msg.type === 'error') {
       console.error('[sinan-agent] Error:', msg.message);
       if (/Unauthorized|Invalid or expired|already active|cooldown|Too many failed/i.test(String(msg.message || ''))) {

@@ -1,38 +1,13 @@
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { Lang } from '../i18n/translations';
-import type { DeviceChannel, DeviceStatus, SessionStatus } from '../types/sinan';
-
-export const CH_LABEL: Record<string, string> = {
-  LAN: '局域网',
-  Tunnel: '隧道 / 内网穿透',
-  Tailscale: 'Tailscale',
-  公网: '公网',
-  Relay: '中继',
-  SSH: 'SSH',
-  离线: '离线',
-};
+import type { DeviceChannel, DeviceStatus } from '../types/sinan';
 
 export function channelBadgeStyle(ch: DeviceChannel | string): { bg: string; fg: string } {
   if (ch === 'LAN' || ch === 'Tunnel' || ch === 'Tailscale' || ch === 'direct' || ch === 'mesh') return { bg: 'var(--ok-weak)', fg: 'var(--ok)' };
   if (ch === '公网' || ch === 'Relay' || ch === 'reverse') return { bg: 'var(--warn-weak)', fg: 'var(--warn)' };
   if (ch === 'SSH') return { bg: 'var(--accent-weak)', fg: 'var(--accent)' };
   return { bg: 'var(--offline-weak)', fg: 'var(--offline)' };
-}
-
-export function sessionStatusMeta(status: SessionStatus): { text: string; bg: string; fg: string } {
-  switch (status) {
-    case 'running':
-      return { text: '运行中', bg: 'var(--running-weak)', fg: 'var(--running)' };
-    case 'waiting':
-      return { text: '等待确认', bg: 'var(--warn-weak)', fg: 'var(--warn)' };
-    case 'stopped':
-      return { text: '已停止', bg: 'var(--offline-weak)', fg: 'var(--offline)' };
-    case 'error':
-      return { text: '错误', bg: 'var(--err-weak)', fg: 'var(--err)' };
-    default:
-      return { text: '空闲', bg: 'var(--input)', fg: 'var(--fg-2)' };
-  }
 }
 
 export const AppHeader: React.FC<{

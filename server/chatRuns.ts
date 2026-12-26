@@ -158,10 +158,6 @@ export function stopRun(id: string): boolean {
   return true;
 }
 
-export function runEventCount(run: ChatRun): number {
-  return run.events.length;
-}
-
 function lastEventIdOf(req: Request): number {
   const q = Number(req.query?.after ?? req.query?.lastEventId ?? NaN);
   if (Number.isFinite(q) && q >= 0) return Math.floor(q);

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { LOCAL_HOST_ID } from '../../src/data/cliAgents.ts';
 import { listDevices } from '../db.ts';
 import { estimateTokens } from '../textUtils.ts';
 import { getLocalMachineId, machineExists } from './identity.ts';
@@ -71,7 +72,7 @@ export function getMachineSummary(
     }));
   if (machineId === getLocalMachineId(db)) {
     connections.unshift({
-      id: '__local__',
+      id: LOCAL_HOST_ID,
       name: 'Local Hub',
       transport: 'local',
       status: 'online',

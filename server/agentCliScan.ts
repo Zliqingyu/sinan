@@ -1,4 +1,5 @@
 import type { Device, DetectedAgent } from '../src/types/sinan.ts';
+import { CLI_AGENTS } from '../src/data/cliAgents.ts';
 import { getDevicePublic, upsertDevice } from './db.ts';
 import { sshExecCommand } from './sshManager.ts';
 
@@ -9,22 +10,13 @@ interface CliSpec {
   install?: string;
 }
 
-/** 和 src/data/cliAgents.ts 的 id 对齐；install 只放官方、非交互的命令。 */
-export const CLI_SPECS: CliSpec[] = [
-  { id: 'claude', name: 'Claude Code', bin: 'claude', install: 'npm install -g @anthropic-ai/claude-code' },
-  { id: 'pi', name: 'pi', bin: 'pi' },
-  { id: 'codex', name: 'Codex', bin: 'codex', install: 'npm install -g @openai/codex' },
-  { id: 'gemini', name: 'Gemini CLI', bin: 'gemini', install: 'npm install -g @google/gemini-cli' },
-  { id: 'opencode', name: 'OpenCode', bin: 'opencode', install: 'curl -fsSL https://opencode.ai/install | bash' },
-  { id: 'grok', name: 'Grok Build', bin: 'grok' },
-  { id: 'kimi', name: 'Kimi Code', bin: 'kimi' },
-  { id: 'copilot', name: 'Copilot CLI', bin: 'copilot', install: 'npm install -g @github/copilot' },
-  { id: 'dsh', name: 'DSH', bin: 'dsh' },
-  { id: 'omp', name: 'Oh My Pi', bin: 'omp' },
-  { id: 'agy', name: 'Antigravity CLI', bin: 'agy' },
-  { id: 'mcode', name: 'MiniMax Code', bin: 'mcode' },
-  { id: 'hermes', name: 'Hermes', bin: 'hermes' },
-];
+/** 别名与 bin 都由 src/data/cliAgents.ts 单一维护；install 只放官方、非交互的命令。 */
+export const CLI_SPECS: CliSpec[] = CLI_AGENTS.map((a) => ({
+  id: a.id,
+  name: a.name,
+  bin: a.id,
+  install: a.install,
+}));
 
 export function installCommandFor(id: string): string | null {
   return CLI_SPECS.find((s) => s.id === id)?.install || null;
